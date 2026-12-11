@@ -46,6 +46,7 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	late final Translations$common$en common = Translations$common$en.internal(_root);
 	late final Translations$screens$en screens = Translations$screens$en.internal(_root);
 	late final Translations$update$en update = Translations$update$en.internal(_root);
+	late final Translations$watchlist$en watchlist = Translations$watchlist$en.internal(_root);
 	late final Translations$supporter$en supporter = Translations$supporter$en.internal(_root);
 	late final Translations$settings$en settings = Translations$settings$en.internal(_root);
 	late final Translations$themeEditor$en themeEditor = Translations$themeEditor$en.internal(_root);
@@ -416,6 +417,42 @@ class Translations$update$en {
 
 	/// en: 'Failed to check for updates'
 	String get checkFailed => 'Failed to check for updates';
+}
+
+// Path: watchlist
+class Translations$watchlist$en {
+	Translations$watchlist$en.internal(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Plex Watchlist'
+	String get title => 'Plex Watchlist';
+
+	/// en: 'Your Plex watchlist is empty'
+	String get empty => 'Your Plex watchlist is empty';
+
+	/// en: 'Add movies and shows to your Plex watchlist to see them here'
+	String get emptyDescription => 'Add movies and shows to your Plex watchlist to see them here';
+
+	/// en: 'Failed to load Plex watchlist'
+	String get loadFailed => 'Failed to load Plex watchlist';
+
+	/// en: 'Not available on your servers'
+	String get notOnServers => 'Not available on your servers';
+
+	/// en: 'Remove from Plex Watchlist'
+	String get remove => 'Remove from Plex Watchlist';
+
+	/// en: 'Added to Plex Watchlist'
+	String get added => 'Added to Plex Watchlist';
+
+	/// en: 'Removed from Plex Watchlist'
+	String get removed => 'Removed from Plex Watchlist';
+
+	/// en: 'Couldn't update Plex watchlist'
+	String get actionFailed => 'Couldn't update Plex watchlist';
 }
 
 // Path: supporter
@@ -8257,6 +8294,15 @@ extension on Translations {
 			'update.viewRelease' => 'View Release',
 			'update.latestVersion' => 'You are on the latest version',
 			'update.checkFailed' => 'Failed to check for updates',
+			'watchlist.title' => 'Plex Watchlist',
+			'watchlist.empty' => 'Your Plex watchlist is empty',
+			'watchlist.emptyDescription' => 'Add movies and shows to your Plex watchlist to see them here',
+			'watchlist.loadFailed' => 'Failed to load Plex watchlist',
+			'watchlist.notOnServers' => 'Not available on your servers',
+			'watchlist.remove' => 'Remove from Plex Watchlist',
+			'watchlist.added' => 'Added to Plex Watchlist',
+			'watchlist.removed' => 'Removed from Plex Watchlist',
+			'watchlist.actionFailed' => 'Couldn't update Plex watchlist',
 			'supporter.title' => 'Theme & Icon Pack',
 			'supporter.intro' => 'An optional one-time purchase that adds cosmetic extras:',
 			'supporter.presetThemes' => 'Preset themes',
@@ -8625,6 +8671,8 @@ extension on Translations {
 			'themeEditor.locked' => 'Unlock with the Theme & Icon Pack',
 			'themeEditor.savedLocked' => 'Saved — unlocks with the Theme & Icon Pack',
 			'themeEditor.title' => 'Custom Theme',
+			_ => null,
+		} ?? switch (path) {
 			'themeEditor.startFrom' => 'Start from',
 			'themeEditor.startFromDescription' => 'Copy all colors from another theme',
 			'themeEditor.colors' => 'Colors',
@@ -8634,8 +8682,6 @@ extension on Translations {
 			'themeEditor.slots.outline' => 'Outline',
 			'themeEditor.slots.text' => 'Text',
 			'themeEditor.slots.textMuted' => 'Secondary text',
-			_ => null,
-		} ?? switch (path) {
 			'themeEditor.slots.accent' => 'Accent',
 			'themeEditor.opacity' => 'Opacity',
 			'themeEditor.hexHint' => '#RRGGBB or #AARRGGBB',
@@ -9139,6 +9185,8 @@ extension on Translations {
 			'profiles.borrowFromProfile' => ({required Object displayName}) => 'From ${displayName}',
 			'profiles.borrowConnectionBorrowed' => 'Connection borrowed.',
 			'profiles.borrowFailed' => 'Failed to borrow connection.',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.incorrectPin' => 'Incorrect PIN.',
 			'profiles.incorrectPinTryAgain' => 'Incorrect PIN. Please try again.',
 			'profiles.sourceProfileMissingParentAccount' => 'Source profile is missing its parent account.',
@@ -9148,8 +9196,6 @@ extension on Translations {
 			'profiles.profileNameHint' => 'e.g. Guests, Kids, Family Room',
 			'profiles.pinProtectionOptional' => 'PIN protection (optional)',
 			'profiles.pinExplain' => '4-digit PIN required to switch profiles.',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.continueButton' => 'Continue',
 			'profiles.pinsDontMatch' => 'PINs don\'t match',
 			'profiles.tokenIdentityMismatch' => 'The Plex profile token resolved to an unexpected server',
@@ -9653,6 +9699,8 @@ extension on Translations {
 			'liveTv.recordNotAvailable' => 'Recording not available for this program',
 			'liveTv.recordingCancelled' => 'Recording canceled',
 			'liveTv.recordingRuleDeleted' => 'Recording rule deleted',
+			_ => null,
+		} ?? switch (path) {
 			'liveTv.processRecordingRules' => 'Re-evaluate rules',
 			'liveTv.recordingInProgress' => 'Recording now',
 			'liveTv.recordingsCount' => ({required Object count}) => '${count} scheduled',
@@ -9662,8 +9710,6 @@ extension on Translations {
 			'liveTv.guideReloadRequested' => 'Guide refresh requested',
 			'liveTv.guideReloadFailed' => 'Couldn\'t refresh the guide',
 			'liveTv.rulesProcessRequested' => 'Rule re-evaluation requested',
-			_ => null,
-		} ?? switch (path) {
 			'liveTv.rulesProcessFailed' => 'Couldn\'t re-evaluate recording rules',
 			'liveTv.recordShow' => 'Record show',
 			'liveTv.recordSettings.startEarly' => 'Start early (seconds)',
@@ -10167,6 +10213,8 @@ extension on Translations {
 			'performanceOverlay.dropped' => 'Dropped',
 			'performanceOverlay.dvRpus' => 'DV RPUs',
 			'performanceOverlay.dvRpuAverage' => 'DV RPU Avg',
+			_ => null,
+		} ?? switch (path) {
 			'performanceOverlay.dvSampleAverage' => 'DV Sample Avg',
 			'performanceOverlay.maxLuma' => 'Max Luma',
 			'performanceOverlay.minLuma' => 'Min Luma',
@@ -10176,8 +10224,6 @@ extension on Translations {
 			'performanceOverlay.cacheLimit' => 'Cache Limit',
 			'performanceOverlay.speed' => 'Speed',
 			'performanceOverlay.player' => 'Player',
-			_ => null,
-		} ?? switch (path) {
 			'performanceOverlay.playMethod' => 'Play Method',
 			'performanceOverlay.memory' => 'Memory',
 			'performanceOverlay.uiFps' => 'UI FPS',

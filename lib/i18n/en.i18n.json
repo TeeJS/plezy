@@ -152,6 +152,17 @@
     "latestVersion": "You are on the latest version",
     "checkFailed": "Failed to check for updates"
   },
+  "watchlist": {
+    "title": "Plex Watchlist",
+    "empty": "Your Plex watchlist is empty",
+    "emptyDescription": "Add movies and shows to your Plex watchlist to see them here",
+    "loadFailed": "Failed to load Plex watchlist",
+    "notOnServers": "Not available on your servers",
+    "remove": "Remove from Plex Watchlist",
+    "added": "Added to Plex Watchlist",
+    "removed": "Removed from Plex Watchlist",
+    "actionFailed": "Couldn't update Plex watchlist"
+  },
   "supporter": {
     "title": "Theme & Icon Pack",
     "intro": "An optional one-time purchase that adds cosmetic extras:",

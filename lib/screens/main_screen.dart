@@ -32,6 +32,7 @@ import '../mixins/refreshable.dart';
 import '../widgets/overlay_sheet.dart';
 import '../mixins/tab_visibility_aware.dart';
 import '../navigation/navigation_tabs.dart';
+import '../connection/connection.dart';
 import '../navigation/profile_navigation_scope.dart';
 import '../navigation/settings_shortcut.dart';
 import '../profiles/active_profile_binder.dart';
@@ -76,6 +77,7 @@ import 'libraries/libraries_screen.dart';
 import 'livetv/live_tv_screen.dart';
 import 'search_screen.dart';
 import 'downloads/downloads_screen.dart';
+import 'watchlist/watchlist_screen.dart';
 import 'settings/settings_screen.dart';
 import 'profile/profile_switch_screen.dart';
 import 'video_player_screen.dart';
@@ -440,6 +442,11 @@ class _MainScreenState extends State<MainScreen>
   RouteObserver<PageRoute<dynamic>>? _profileRouteObserver;
   bool _lastHasLiveTv = false;
   bool _lastHasExplore = false;
+
+  /// Whether a Plex.tv account is connected. Gates the Watchlist tab. Tracked
+  /// via [_connectionsSub] on the ConnectionRegistry.
+  bool _hasPlexAccount = false;
+  StreamSubscription<List<Connection>>? _connectionsSub;
 
   /// Whether a reconnection attempt is in progress
   bool _isReconnecting = false;
@@ -971,6 +978,23 @@ class _MainScreenState extends State<MainScreen>
       _multiServerProvider!.addListener(_handleLiveTvChanged);
     }
 
+    // Track Plex.tv account presence to gate the Watchlist tab. Drift's
+    // watch() emits the current value immediately on subscription. Not gated on
+    // online state: didChangeDependencies doesn't re-run on the offline→online
+    // transition, so an offline launch would otherwise never subscribe and the
+    // Watchlist tab would stay missing until an app restart. The tab remains
+    // hidden while offline via getVisibleTabs' onlineOnly filter regardless.
+    _connectionsSub ??= context.read<ConnectionRegistry>().watchConnections().listen((connections) {
+      final hasPlexAccount = connections.whereType<PlexAccountConnection>().any((c) => c.accountToken.isNotEmpty);
+      if (hasPlexAccount != _hasPlexAccount && mounted) {
+        setState(() {
+          _hasPlexAccount = hasPlexAccount;
+          _screens = _buildScreens(_isOffline);
+          _currentTab = _normalizeTabForMode(_currentTab, _isOffline);
+        });
+      }
+    });
+
     // Listen for catalog sources (Explore tab) appearing/disappearing when a
     // provider like Trakt is connected or disconnected mid-session.
     final catalogSources = context.read<CatalogSourcesProvider>();
@@ -1068,6 +1092,7 @@ class _MainScreenState extends State<MainScreen>
     }
     _offlineModeProvider?.removeListener(_handleOfflineStatusChanged);
     _multiServerProvider?.removeListener(_handleLiveTvChanged);
+    _connectionsSub?.cancel();
     _catalogSourcesProvider?.removeListener(_handleCatalogSourcesChanged);
     _showExploreTabListenable?.removeListener(_handleCatalogSourcesChanged);
     if (_bindingSettleListener != null) {
@@ -1259,6 +1284,7 @@ class _MainScreenState extends State<MainScreen>
       NavigationTabId.liveTv => LiveTvScreen(key: _screenKeys[tab]),
       NavigationTabId.search => SearchScreen(key: _screenKeys[tab]),
       NavigationTabId.downloads => DownloadsScreen(key: _screenKeys[tab]),
+      NavigationTabId.watchlist => WatchlistScreen(key: _screenKeys[tab]),
       NavigationTabId.settings => SettingsScreen(key: _screenKeys[tab]),
     };
   }
@@ -1275,6 +1301,7 @@ class _MainScreenState extends State<MainScreen>
     isOffline: isOffline,
     hasLiveTv: _hasLiveTv,
     hasExplore: _lastHasExplore,
+    hasPlexAccount: _hasPlexAccount,
     preferredStartup: SettingsService.instanceOrNull?.read(SettingsService.startupSection),
   );
 
@@ -1952,7 +1979,12 @@ class _MainScreenState extends State<MainScreen>
   bool get _hasLiveTv => _lastHasLiveTv;
 
   List<NavigationTab> _getVisibleTabs(bool isOffline) {
-    return NavigationTab.getVisibleTabs(isOffline: isOffline, hasLiveTv: _hasLiveTv, hasExplore: _lastHasExplore);
+    return NavigationTab.getVisibleTabs(
+      isOffline: isOffline,
+      hasLiveTv: _hasLiveTv,
+      hasExplore: _lastHasExplore,
+      hasPlexAccount: _hasPlexAccount,
+    );
   }
 
   List<NavigationTab> _getBottomNavigationTabs(BuildContext context) {
@@ -2194,6 +2226,7 @@ class _MainScreenState extends State<MainScreen>
                                 isSidebarFocused: _isSidebarFocused,
                                 alwaysExpanded: alwaysExpanded,
                                 isReconnecting: _isReconnecting,
+                                hasWatchlist: _hasPlexAccount,
                                 onDestinationSelected: (tab) {
                                   final restorePreviousFocus = tab == _currentTab;
                                   _selectTab(tab);

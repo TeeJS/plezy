@@ -394,6 +394,9 @@ class SideNavigationRail extends StatefulWidget {
   final bool isSidebarFocused;
   final bool alwaysExpanded;
   final bool isReconnecting;
+
+  /// Whether to show the Watchlist entry (Plex-account-level feature).
+  final bool hasWatchlist;
   final ValueChanged<NavigationTabId> onDestinationSelected;
   final ValueChanged<String> onLibrarySelected;
 
@@ -416,6 +419,7 @@ class SideNavigationRail extends StatefulWidget {
     this.isSidebarFocused = false,
     this.alwaysExpanded = false,
     this.isReconnecting = false,
+    this.hasWatchlist = false,
     required this.onDestinationSelected,
     required this.onLibrarySelected,
     this.onNavigateToContent,
@@ -472,6 +476,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   static const _kLibraries = 'libraries';
   static const _kSearch = 'search';
   static const _kDownloads = 'downloads';
+  static const _kWatchlist = 'watchlist';
   static const _kSettings = 'settings';
   static const _kReconnect = 'reconnect';
   static const _kFullscreen = 'fullscreen';
@@ -499,6 +504,11 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   bool get _isFloatingPanel => _interactionExpanded && !widget.alwaysExpanded;
 
   bool get _showDownloads => !PlatformDetector.isAppleTV();
+
+  /// Watchlist is a Plex-account feature and online-only. Gate on both so the
+  /// rail can't render a tab that `getVisibleTabs` excludes while offline —
+  /// tapping such a tab resolves to index -1 and desyncs the selection.
+  bool get _showWatchlist => widget.hasWatchlist && !widget.isOfflineMode;
 
   /// macOS has the system green button; mobile/TV have no OS fullscreen toggle.
   bool get _showFullscreenToggle => Platform.isWindows || Platform.isLinux;
@@ -641,6 +651,8 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
         return _kSearch;
       case NavigationTabId.downloads:
         return _showDownloads ? _kDownloads : null;
+      case NavigationTabId.watchlist:
+        return _showWatchlist ? _kWatchlist : null;
       case NavigationTabId.settings:
         return _kSettings;
       case NavigationTabId.liveTv:
@@ -685,6 +697,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
       if (hasExplore) _kExplore,
       _kSearch,
       if (_showDownloads) _kDownloads,
+      if (_showWatchlist) _kWatchlist,
       _kSettings,
       _kReconnect,
       if (hasHiddenLibraries) _kHiddenLibraries,
@@ -781,6 +794,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
         _kSearch,
       ],
       if (_showDownloads) _kDownloads,
+      if (_showWatchlist) _kWatchlist,
       _kSettings,
       if (_showFullscreenToggle) _kFullscreen,
     ];
@@ -1086,6 +1100,20 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                         isSelected: widget.selectedTab == NavigationTabId.downloads,
                                         onTap: () => widget.onDestinationSelected(NavigationTabId.downloads),
                                         focusNode: _focusTracker.get(_kDownloads),
+                                        isCollapsed: isCollapsed,
+                                      ),
+                                      const SizedBox(height: _itemGap),
+                                    ],
+                                    // Fork: Plex Watchlist (Plex account,
+                                    // online only).
+                                    if (_showWatchlist) ...[
+                                      _buildNavItem(
+                                        icon: Symbols.bookmark_rounded,
+                                        selectedIcon: Symbols.bookmark_rounded,
+                                        label: Translations.of(context).watchlist.title,
+                                        isSelected: widget.selectedTab == NavigationTabId.watchlist,
+                                        onTap: () => widget.onDestinationSelected(NavigationTabId.watchlist),
+                                        focusNode: _focusTracker.get(_kWatchlist),
                                         isCollapsed: isCollapsed,
                                       ),
                                       const SizedBox(height: _itemGap),
