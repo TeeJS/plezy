@@ -116,7 +116,7 @@ require(
     re.search(
         r"(?ms)          - arch: x64\n"
         r"            runner: windows-latest\n"
-        r"            flutter_setup: action\n"
+        r"            flutter_setup: git\n"  # TeeJS fork: see build.yml
         r"            native_cache_path: build/windows/x64/_deps\n",
         windows,
     )
