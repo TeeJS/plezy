@@ -598,14 +598,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # TeeJS fork: git setup, as in build-windows. subosito/flutter-action needs unzip,
+      # which the windows-latest runner lacks when no SDK is cached.
       - name: Setup Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-          cache-key: "${{ env.TRUSTED_BUILD_CACHE_VERSION }}-flutter-:os:-:channel:-:version:-:arch:-:hash:"
-          pub-cache: false
+        uses: ./.github/actions/setup-flutter-git
 
       - name: Install dependencies
         shell: pwsh
