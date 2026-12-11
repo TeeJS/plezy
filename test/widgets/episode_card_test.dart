@@ -20,6 +20,7 @@ import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/collapsible_text.dart';
 import 'package:plezy/widgets/episode_card.dart';
+import 'package:plezy/widgets/media_progress_bar.dart';
 import 'package:provider/provider.dart';
 
 import '../test_helpers/media_items.dart';
@@ -110,6 +111,22 @@ void main() {
     expect(metadataWrap, findsOneWidget);
     expect(find.descendant(of: metadataWrap, matching: find.text('EAC3 5.1')), findsOneWidget);
   });
+
+  testWidgets('downloaded episode shows the resume progress bar', (tester) async {
+    final episode = testMediaItem(
+      id: 'resumable_episode',
+      backend: MediaBackend.plex,
+      kind: MediaKind.episode,
+      title: 'Halfway There',
+      index: 5,
+      durationMs: 40 * 60 * 1000,
+      viewOffsetMs: 20 * 60 * 1000,
+    );
+
+    await _pumpEpisodeCard(tester, episode);
+
+    expect(find.byType(MediaProgressBar), findsOneWidget);
+  });
 }
 
 Future<void> _pumpEpisodeCard(WidgetTester tester, MediaItem episode) async {
@@ -135,7 +152,7 @@ Future<void> _pumpEpisodeCard(WidgetTester tester, MediaItem episode) async {
       child: ChangeNotifierProvider<DownloadProvider>.value(
         value: downloadProvider,
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 360,

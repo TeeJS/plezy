@@ -40,11 +40,14 @@ class TranslationsNl extends Translations with BaseTranslations<AppLocale, Trans
 
 	// Translations
 	@override late final _Translations$app$nl app = _Translations$app$nl._(_root);
+	@override late final _Translations$appIcon$nl appIcon = _Translations$appIcon$nl._(_root);
 	@override late final _Translations$auth$nl auth = _Translations$auth$nl._(_root);
 	@override late final _Translations$common$nl common = _Translations$common$nl._(_root);
 	@override late final _Translations$screens$nl screens = _Translations$screens$nl._(_root);
 	@override late final _Translations$update$nl update = _Translations$update$nl._(_root);
+	@override late final _Translations$supporter$nl supporter = _Translations$supporter$nl._(_root);
 	@override late final _Translations$settings$nl settings = _Translations$settings$nl._(_root);
+	@override late final _Translations$themeEditor$nl themeEditor = _Translations$themeEditor$nl._(_root);
 	@override late final _Translations$search$nl search = _Translations$search$nl._(_root);
 	@override late final _Translations$hotkeys$nl hotkeys = _Translations$hotkeys$nl._(_root);
 	@override late final _Translations$fileInfo$nl fileInfo = _Translations$fileInfo$nl._(_root);
@@ -60,6 +63,7 @@ class TranslationsNl extends Translations with BaseTranslations<AppLocale, Trans
 	@override late final _Translations$dialog$nl dialog = _Translations$dialog$nl._(_root);
 	@override late final _Translations$profiles$nl profiles = _Translations$profiles$nl._(_root);
 	@override late final _Translations$connections$nl connections = _Translations$connections$nl._(_root);
+	@override late final _Translations$accountPreferences$nl accountPreferences = _Translations$accountPreferences$nl._(_root);
 	@override late final _Translations$discover$nl discover = _Translations$discover$nl._(_root);
 	@override late final _Translations$errors$nl errors = _Translations$errors$nl._(_root);
 	@override late final _Translations$libraries$nl libraries = _Translations$libraries$nl._(_root);
@@ -101,6 +105,24 @@ class _Translations$app$nl extends Translations$app$en {
 	@override String get title => 'Plezy';
 }
 
+// Path: appIcon
+class _Translations$appIcon$nl extends Translations$appIcon$en {
+	_Translations$appIcon$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'App-icoon';
+	@override String get defaultIcon => 'Standaard';
+	@override String get current => 'Huidig icoon';
+	@override String get locked => 'Onderdeel van het Thema- en iconenpakket';
+	@override String get lockedHint => 'Alternatieve iconen zijn onderdeel van het Thema- en iconenpakket.';
+	@override String get changeFailed => 'Het app-icoon kon niet worden gewijzigd';
+	@override String get launcherHint => 'Het nieuwe icoon verschijnt op je beginscherm zodra je Plezy verlaat.';
+	@override String get tvLauncherHint => 'De nieuwe banner verschijnt zodra je Plezy verlaat. Android TV kan de oude blijven tonen totdat de tv opnieuw is opgestart.';
+	@override late final _Translations$appIcon$names$nl names = _Translations$appIcon$names$nl._(_root);
+}
+
 // Path: auth
 class _Translations$auth$nl extends Translations$auth$en {
 	_Translations$auth$nl._(TranslationsNl root) : this._root = root, super.internal(root);
@@ -117,6 +139,7 @@ class _Translations$auth$nl extends Translations$auth$en {
 	@override String get useBrowser => 'Gebruik browser';
 	@override String get or => 'of';
 	@override String connectToMediaBrowser({required Object product}) => 'Verbinding maken met ${product}';
+	@override String get quickConnect => 'Quick Connect';
 	@override String get useQuickConnect => 'Quick Connect gebruiken';
 	@override String get quickConnectInstructions => 'Open Quick Connect in Jellyfin en voer deze code in.';
 	@override String get quickConnectWaiting => 'Wachten op goedkeuring…';
@@ -165,6 +188,7 @@ class _Translations$common$nl extends Translations$common$en {
 	@override String get mute => 'Dempen';
 	@override String get ok => 'OK';
 	@override String get off => 'Uit';
+	@override String get options => 'Opties';
 	@override String seasonNumber({required Object number}) => 'Seizoen ${number}';
 	@override String episodeNumberTitle({required Object number, required Object title}) => 'Aflevering ${number} - ${title}';
 	@override String chapterNumber({required Object number}) => 'Hoofdstuk ${number}';
@@ -182,6 +206,7 @@ class _Translations$common$nl extends Translations$common$en {
 	@override String get notAvailable => 'N/A';
 	@override String get url => 'URL';
 	@override String get letterKeys => 'ABC';
+	@override late final _Translations$common$mediaKind$nl mediaKind = _Translations$common$mediaKind$nl._(_root);
 }
 
 // Path: screens
@@ -214,6 +239,33 @@ class _Translations$update$nl extends Translations$update$en {
 	@override String get checkFailed => 'Kon niet controleren op updates';
 }
 
+// Path: supporter
+class _Translations$supporter$nl extends Translations$supporter$en {
+	_Translations$supporter$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'Thema- en iconenpakket';
+	@override String get intro => 'Een optionele eenmalige aankoop met cosmetische extra\'s:';
+	@override String get presetThemes => 'Kant-en-klare thema\'s';
+	@override String get presetThemesDescription => 'Sintel, Gletsjer, Woud, Pruim en Papier';
+	@override String get customTheme => 'Aangepast thema';
+	@override String get customThemeDescription => 'Kies elke kleur zelf';
+	@override String get appIcons => 'App-iconen';
+	@override String get appIconsDescription => 'Kies een alternatief Plezy-icoon';
+	@override String buy({required Object price}) => 'Kopen voor ${price}';
+	@override String get loadingPrice => 'Prijs laden...';
+	@override String get restore => 'Aankopen herstellen';
+	@override String get pending => 'Je aankoop wacht op betaling of goedkeuring. De extra\'s worden ontgrendeld zodra de store de aankoop afrondt.';
+	@override String get thankYouTitle => 'Bedankt voor je aankoop';
+	@override String get thankYouBody => 'Het Thema- en iconenpakket is ontgrendeld.';
+	@override String get tileSubtitle => 'Ontgrendel thema\'s en app-iconen met een eenmalige aankoop';
+	@override String get tileSubtitleThemesOnly => 'Ontgrendel thema\'s met een eenmalige aankoop';
+	@override String get tileUnlocked => 'Ontgrendeld — bedankt voor je aankoop';
+	@override late final _Translations$supporter$errors$nl errors = _Translations$supporter$errors$nl._(_root);
+}
+
 // Path: settings
 class _Translations$settings$nl extends Translations$settings$en {
 	_Translations$settings$nl._(TranslationsNl root) : this._root = root, super.internal(root);
@@ -244,10 +296,19 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get lightTheme => 'Licht';
 	@override String get darkTheme => 'Donker';
 	@override String get oledTheme => 'OLED';
+	@override String get emberTheme => 'Sintel';
+	@override String get glacierTheme => 'Gletsjer';
+	@override String get forestTheme => 'Woud';
+	@override String get plumTheme => 'Pruim';
+	@override String get paperTheme => 'Papier';
 	@override String get libraryDensity => 'Bibliotheekdichtheid';
 	@override String get displayScale => 'Weergaveschaal';
 	@override String get compact => 'Compact';
 	@override String get comfortable => 'Comfortabel';
+	@override String get gridSpacing => 'Rasterafstand';
+	@override String get gridSpacingTight => 'Compact';
+	@override String get gridSpacingNormal => 'Normaal';
+	@override String get gridSpacingSpacious => 'Ruim';
 	@override String get tvCornerSpotlightBackdrop => 'Uitgelichte achtergrond in de hoek';
 	@override String get tvCornerSpotlightBackdropDescription => 'Toon de uitgelichte afbeelding rechtsboven in plaats van schermvullend';
 	@override String get viewMode => 'Weergavemodus';
@@ -270,6 +331,8 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get alwaysKeepSidebarOpenDescription => 'Zijbalk blijft uitgevouwen en inhoudsgebied past zich aan';
 	@override String get showUnwatchedCount => 'Aantal ongekeken tonen';
 	@override String get showUnwatchedCountDescription => 'Toon aantal ongekeken afleveringen bij series en seizoenen';
+	@override String get showWatchedIndicators => 'Bekeken-markeringen tonen';
+	@override String get showWatchedIndicatorsDescription => 'Toon een vinkje op bekeken films, series en afleveringen';
 	@override String get showEpisodeNumberOnCards => 'Afleveringsnummer op kaarten tonen';
 	@override String get showEpisodeNumberOnCardsDescription => 'Toon seizoen- en afleveringsnummer op afleveringskaarten';
 	@override String get showSeasonPostersOnTabs => 'Toon seizoensposters op tabbladen';
@@ -291,16 +354,19 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get mpv => 'mpv';
 	@override String get hardwareDecoding => 'Hardwaredecodering';
 	@override String get hardwareDecodingDescription => 'Gebruik hardwareversnelling indien beschikbaar';
-	@override String get bufferSize => 'Buffergrootte';
-	@override String bufferSizeMB({required Object size}) => '${size}MB';
-	@override String get bufferSizeAuto => 'Automatisch (aanbevolen)';
-	@override String bufferSizeWarning({required Object heap, required Object size}) => '${heap}MB geheugen beschikbaar. Een buffer van ${size}MB kan afspelen beïnvloeden.';
 	@override String get playbackBuffer => 'Afspeelbuffer';
 	@override String get playbackBufferAuto => 'Auto (aanbevolen)';
 	@override String get playbackBufferLarge => 'Groot';
 	@override String get playbackBufferExtraLarge => 'Extra groot';
 	@override String get playbackBufferDescription => 'Buffert meer tegen onstabiele verbindingen. Ook beperkt door de buffergrootte.';
 	@override String get defaultQualityTitle => 'Standaardkwaliteit';
+	@override String get cellularQualityTitle => 'Standaardkwaliteit bij mobiele data';
+	@override String get cellularQualitySameAsDefault => 'Zelfde als standaardkwaliteit';
+	@override String get directPlayCoveredQuality => 'Kleinere video\'s op originele kwaliteit afspelen';
+	@override String get directPlayCoveredQualityDescription => 'Speel video\'s die al binnen de kwaliteitslimiet vallen direct af in plaats van ze te transcoderen';
+	@override String get videoCodecs => 'Videocodecs';
+	@override String get videoCodecsDescription => 'Niet-aangevinkte codecs worden door de server getranscodeerd';
+	@override String get videoCodecsAlwaysAccepted => 'Altijd geaccepteerd';
 	@override String get musicQualityTitle => 'Muziekkwaliteit';
 	@override String get subtitleStyling => 'Ondertitelopmaak';
 	@override String get subtitleStylingDescription => 'Pas de weergave van ondertitels aan';
@@ -312,8 +378,11 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String minutesUnit({required Object minutes}) => '${minutes} minuten';
 	@override String get rememberTrackSelections => 'Trackselecties per serie of film onthouden';
 	@override String get rememberTrackSelectionsDescription => 'Onthoud audio- en ondertitelkeuzes per titel';
+	@override String get rememberTrackSelectionsBackendRule => 'Plex slaat elke keuze per bestand op de server op; Jellyfin schakelt ook de accountoptie \'Selecties onthouden\' in; Emby wordt niet ondersteund';
 	@override String get followServerTrackSelections => 'Trackselecties van de server per aflevering gebruiken';
 	@override String get followServerTrackSelectionsDescription => 'Pas bij het wisselen van aflevering de op de server geselecteerde audio en ondertitels toe in plaats van de huidige keuze over te nemen';
+	@override String get resumeMusicOnLaunch => 'Muzieksessie onthouden';
+	@override String get resumeMusicOnLaunchDescription => 'Open bij het starten van de app het laatste nummer gepauzeerd waar het gebleven was';
 	@override String get showChapterMarkersOnTimeline => 'Hoofdstukmarkeringen op tijdlijn tonen';
 	@override String get showChapterMarkersOnTimelineDescription => 'Verdeel de tijdlijn bij hoofdstukgrenzen';
 	@override String get specialsOrdering => 'Specials in afleveringsvolgorde';
@@ -329,7 +398,7 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get videoPlayerNavigation => 'Videospelernavigatie';
 	@override String get videoPlayerNavigationDescription => 'Gebruik de pijltjestoetsen om door de videospelerbediening te navigeren';
 	@override String get watchTogetherRelay => 'Relay voor Samen kijken';
-	@override String get watchTogetherRelayDescription => 'Stel een aangepaste relay in. Iedereen moet dezelfde server gebruiken.';
+	@override String get watchTogetherRelayDescription => 'Openbare Open Watch Party-relays, tenzij je een eigen relay instelt';
 	@override String get watchTogetherRelayHint => 'https://mijn-relay.voorbeeld.nl';
 	@override String get watchTogetherRelayInvalid => 'Voer een geldige HTTP- of HTTPS-basis-URL voor de relay in.';
 	@override String get crashReporting => 'Crashrapportage';
@@ -355,6 +424,7 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get importSettingsInvalidFile => 'Dit bestand is geen geldige Plezy-export';
 	@override String get importSettingsNoUser => 'Meld je aan voordat je instellingen importeert';
 	@override String get shortcutsReset => 'Sneltoetsen gereset naar standaard';
+	@override String get resetShortcutsConfirm => 'Hiermee worden je aangepaste sneltoetsen vervangen door de standaardinstellingen. Doorgaan?';
 	@override String get about => 'Over';
 	@override String get aboutDescription => 'App-informatie en licenties';
 	@override String get updates => 'Updates';
@@ -367,11 +437,24 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String shortcutAlreadyAssigned({required Object action}) => 'Sneltoets al toegewezen aan ${action}';
 	@override String shortcutUpdated({required Object action}) => 'Sneltoets bijgewerkt voor ${action}';
 	@override String get saveFailed => 'Wijzigingen konden niet worden opgeslagen. Probeer het opnieuw.';
-	@override String get autoSkip => 'Automatisch overslaan';
-	@override String get autoSkipIntro => 'Intro automatisch overslaan';
-	@override String get autoSkipIntroDescription => 'Intromarkeringen na enkele seconden automatisch overslaan';
-	@override String get autoSkipCredits => 'Aftiteling automatisch overslaan';
-	@override String get autoSkipCreditsDescription => 'Aftiteling automatisch overslaan en de volgende aflevering afspelen';
+	@override String get autoPlayAndSkip => 'Automatisch afspelen en overslaan';
+	@override String get autoPlayNextEpisode => 'Volgende aflevering automatisch afspelen';
+	@override String get autoPlayNextEpisodeDescription => 'Start de volgende aflevering automatisch wanneer een aflevering eindigt';
+	@override String get shuffleStartsFromBeginning => 'Willekeurig afspelen begint vooraan';
+	@override String get shuffleStartsFromBeginningDescription => 'Start elke aflevering bij willekeurig afspelen vanaf het begin in plaats van te hervatten';
+	@override String get playNextCountdown => 'Aftellen voor volgende aflevering';
+	@override String get playNextCountdownImmediate => 'Direct afspelen';
+	@override String get skipIntroMode => 'Intro overslaan';
+	@override String get skipIntroModeOffDescription => 'Speel intro\'s normaal af zonder overslaan-knop';
+	@override String get skipIntroModeButtonDescription => 'Toon een overslaan-knop wanneer een intro begint';
+	@override String get skipIntroModeAutoDescription => 'Sla intro\'s automatisch over na de onderstaande vertraging';
+	@override String get skipCreditsMode => 'Aftiteling overslaan';
+	@override String get skipCreditsModeOffDescription => 'Speel de aftiteling normaal af zonder overslaan-knop';
+	@override String get skipCreditsModeButtonDescription => 'Toon een overslaan-knop wanneer de aftiteling begint';
+	@override String get skipCreditsModeAutoDescription => 'Sla de aftiteling automatisch over en speel de volgende aflevering af';
+	@override String get skipMarkerModeOff => 'Uit';
+	@override String get skipMarkerModeButton => 'Knop tonen';
+	@override String get skipMarkerModeAuto => 'Automatisch';
 	@override String get forceSkipMarkerFallback => 'Reservemarkeringen afdwingen';
 	@override String get forceSkipMarkerFallbackDescription => 'Gebruik patronen in hoofdstuktitels, zelfs wanneer Plex markeringen heeft';
 	@override String get autoSkipDelay => 'Vertraging voor automatisch overslaan';
@@ -408,22 +491,34 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get manageLibrariesDescription => 'Bibliotheken herordenen en verbergen';
 	@override String get companionRemoteServer => 'Companion Remote-server';
 	@override String get companionRemoteServerDescription => 'Sta mobiele apparaten op je netwerk toe om deze app te bedienen';
+	@override String get companionRemoteServerStartFailed => 'Kan de Companion Remote-server niet starten';
+	@override String get companionRemoteServerStopFailed => 'Kan de Companion Remote-server niet stoppen';
 	@override String get autoPip => 'Automatische beeld-in-beeld';
 	@override String get autoPipDescription => 'Schakel over naar beeld-in-beeld als je tijdens het afspelen de app verlaat';
 	@override String get matchContentFrameRate => 'Inhoudsframesnelheid afstemmen';
 	@override String get matchContentFrameRateDescription => 'Stem schermverversing af op videocontent';
+	@override String get matchContentResolution => 'Aanpassen aan resolutie van content';
+	@override String get matchContentResolutionDescription => 'Schakelt het beeldscherm naar de eigen resolutie van de video, zodat je tv het opschalen doet. Menu\'s en ondertitels worden tijdens het afspelen ook opgeschaald';
 	@override String get matchRefreshRate => 'Verversingssnelheid afstemmen';
 	@override String get matchRefreshRateDescription => 'Stem schermverversing af in volledig scherm';
 	@override String get matchDynamicRange => 'Dynamisch bereik afstemmen';
 	@override String get matchDynamicRangeDescription => 'Schakel HDR in voor HDR-content en daarna terug naar SDR';
 	@override String get displaySwitchDelay => 'Vertraging bij schermwisseling';
 	@override String get tunneledPlayback => 'Getunnelde weergave';
-	@override String get tunneledPlaybackDescription => 'Gebruik videotunneling. Schakel uit als HDR-afspelen zwart beeld geeft.';
+	@override String get tunneledPlaybackDescription => 'Gebruik videotunneling. Schakel uit als HDR-afspelen zwart beeld geeft of beweging hapert.';
 	@override String get audioPassthrough => 'Audio-doorvoer';
 	@override String get audioPassthroughDescription => 'Stuur Dolby/DTS-audio zonder hercodering naar je receiver of tv en behoud surroundgeluid. Schakel uit als je geen geluid hebt.';
-	@override String get audioPassthroughDescriptionAppleTv => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. DTS en TrueHD worden nog steeds als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.';
-	@override String get audioDownmix => 'Downmixen naar stereo';
-	@override String get audioDownmixDescription => 'Mix surroundgeluid terug naar twee kanalen voor stereoluidsprekers of een koptelefoon';
+	@override String get audioPassthroughDescriptionApple => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. DTS en TrueHD worden nog steeds als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.';
+	@override String get audioPassthroughDescriptionAppleSpatial => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. Op iOS, iPadOS en tvOS 26 of nieuwer worden TrueHD Atmos en DTS:X als ruimtelijke audio afgespeeld. Andere DTS- en TrueHD-sporen worden als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.';
+	@override String get audioPassthroughOverriddenByNormalization => 'Uit zolang volumenormalisatie aan staat';
+	@override String get audioChannelLimit => 'Audiokanalen';
+	@override String get audioChannelLimitDescription => 'Downmix gedecodeerde audio voor luidsprekers, koptelefoons of HDMI-opstellingen die niet elk kanaal kunnen afspelen';
+	@override String get audioChannelLimitOriginal => 'Origineel';
+	@override String get audioChannelLimitOriginalDescription => 'Speel elk kanaal van het spoor af';
+	@override String get audioChannelLimitSurround51 => 'Tot 5.1';
+	@override String get audioChannelLimitSurround51Description => 'Downmix 7.1 naar 5.1 voor tv\'s en receivers die alleen 5.1-PCM accepteren. Doorvoer wordt niet beïnvloed.';
+	@override String get audioChannelLimitStereo => 'Stereo';
+	@override String get audioChannelLimitStereoDescription => 'Downmix naar twee kanalen voor stereoluidsprekers of koptelefoons. Schakelt doorvoer uit.';
 	@override String get downmixCenterBoost => 'Versterking middenkanaal';
 	@override String downmixCenterBoostValue({required Object db}) => '${db} dB';
 	@override String get downmixCenterBoostLabel => 'Versterking (dB)';
@@ -431,7 +526,7 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get audioDownmixNormalize => 'Volume normaliseren bij downmix';
 	@override String get audioDownmixNormalizeDescription => 'Verlaagt de mix om clipping te voorkomen. Zet uit om het originele volume te behouden (kan vervormen bij luide scènes).';
 	@override String get dvConversionMode => 'Dolby Vision-conversie';
-	@override String get dvConversionModeDescription => 'Kies hoe ExoPlayer Dolby Vision Profile 7-bestanden verwerkt.';
+	@override String get dvConversionModeDescription => 'Kies hoe Dolby Vision Profile 7-bestanden worden verwerkt.';
 	@override String get dvConversionAuto => 'Automatisch';
 	@override String get dvConversionNative => 'Native / uitgeschakeld';
 	@override String get dvConversionDv81 => 'P7 → P8.1';
@@ -440,6 +535,24 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get dvConversionNativeDescription => 'Dwing native DV7 af en voorkom een nieuwe poging met DV-conversie';
 	@override String get dvConversionDv81Description => 'Dwing directe RPU-conversie naar Dolby Vision-profiel 8.1 af';
 	@override String get dvConversionHevcStripDescription => 'Verwijder Dolby Vision RPU/EL-lagen en bied gewone HEVC aan';
+	@override String get disableDolbyVision => 'Dolby Vision uitschakelen';
+	@override String get disableDolbyVisionDescription => 'Speel de HDR10- of HLG-laag van het bestand af in plaats van Dolby Vision, indien aanwezig';
+	@override String get hdrSdrConversion => 'HDR-naar-SDR-conversie';
+	@override String get hdrSdrConversionDescription => 'Kies wat HDR-video omzet als het scherm geen HDR kan weergeven.';
+	@override String get hdrSdrConversionAuto => 'Automatisch';
+	@override String get hdrSdrConversionAutoDescription => 'Apparaat vanaf Android 9, speler op oudere versies';
+	@override String get hdrSdrConversionDevice => 'Apparaat';
+	@override String get hdrSdrConversionDeviceDescription => 'De videohardware van het apparaat zet het om. Het snelst, maar de kleuren hangen af van het apparaat';
+	@override String get hdrSdrConversionPlayer => 'Speler';
+	@override String get hdrSdrConversionPlayerDescription => 'De speler zet het om. Consistente kleuren, maar 4K kan haperen op eenvoudige tv-boxen';
+	@override String get deinterlace => 'Deinterlacing';
+	@override String get deinterlaceDescription => 'Verwijder kamartefacten uit interlaced video (alleen mpv-speler)';
+	@override String get deinterlaceOff => 'Uit';
+	@override String get deinterlaceOffDescription => 'Toon interlaced video zoals deze wordt gedecodeerd';
+	@override String get deinterlaceVideo => 'Video';
+	@override String get deinterlaceVideoDescription => 'Maak van elk veld een volledig beeld. Voor video die voor tv is opgenomen, zoals sport, nieuws en concerten';
+	@override String get deinterlaceFilm => 'Film';
+	@override String get deinterlaceFilmDescription => 'Herstel de originele beelden van film en animatie die met telecine naar 29,97 fps zijn omgezet, gebruikelijk op NTSC-DVD\'s. Video die voor tv is opgenomen, gaat haperen. Live-tv gebruikt Video';
 	@override String get requireProfileSelectionOnOpen => 'Vraag om profiel bij openen';
 	@override String get requireProfileSelectionOnOpenDescription => 'Toon profielselectie telkens wanneer de app wordt geopend';
 	@override String get forceTvMode => 'Tv-modus afdwingen';
@@ -457,26 +570,81 @@ class _Translations$settings$nl extends Translations$settings$en {
 	@override String get showExploreTabDescription => 'Toon het tabblad Ontdekken met content uit Plex Discover en gekoppelde trackers';
 	@override String get liveTvDefaultFavorites => 'Standaard favoriete zenders';
 	@override String get liveTvDefaultFavoritesDescription => 'Toon alleen favoriete zenders bij het openen van Live TV';
+	@override String get general => 'Algemeen';
+	@override String get generalDescription => 'Taal, opstart- en venstergedrag';
+	@override String get languageAndRegion => 'Taal en regio';
+	@override String get startup => 'Opstarten';
 	@override String get display => 'Weergave';
+	@override String get libraryAndCards => 'Bibliotheek en kaarten';
 	@override String get homeScreen => 'Startscherm';
 	@override String get navigation => 'Navigatie';
 	@override String get window => 'Venster';
-	@override String get content => 'Inhoud';
+	@override String get liveTv => 'Live-tv';
 	@override String get player => 'Speler';
-	@override String get subtitlesAndConfig => 'Ondertitels en instellingen';
+	@override String get videoAndDisplay => 'Video en weergave';
+	@override String get audio => 'Audio';
+	@override String get quality => 'Kwaliteit';
+	@override String get subtitles => 'Ondertitels';
 	@override String get seekAndTiming => 'Spoelen en timing';
 	@override String get behavior => 'Gedrag';
+	@override String get gestures => 'Gebaren';
+	@override String get gestureBrightnessSwipe => 'Vegen voor helderheid';
+	@override String get gestureBrightnessSwipeDescription => 'Veeg op de linkerrand omhoog of omlaag om de helderheid aan te passen';
+	@override String get gestureVolumeSwipe => 'Vegen voor volume';
+	@override String get gestureVolumeSwipeDescription => 'Veeg op de rechterrand omhoog of omlaag om het volume aan te passen';
+	@override String get gesturePinchToZoom => 'Knijpen om te zoomen';
+	@override String get gesturePinchToZoomDescription => 'Knijp op de video om in of uit te zoomen';
+	@override String get rememberBrightnessLevel => 'Helderheidsniveau onthouden';
+	@override String get rememberBrightnessLevelDescription => 'Start het afspelen met de helderheid die met de laatste veeg is ingesteld';
+	@override String get controls => 'Bediening';
 	@override String get rememberPlayerChanges => 'Spelerwijzigingen onthouden';
 	@override String get rememberPlayerChangesDescription => 'Waar een wijziging tijdens het afspelen wordt opgeslagen en opnieuw toegepast';
 	@override String get scopePlaybackSpeed => 'Afspeelsnelheid';
 	@override String get scopeShaderPreset => 'Shadervoorinstelling';
 	@override String get scopeAspectRatio => 'Beeldverhouding';
+	@override String get scopeZoom => 'Zoom';
 	@override String get scopeSyncOffsets => 'Audio- en ondertitelsynchronisatie';
 	@override String get playerScopeOff => 'Niet opslaan';
 	@override String get playerScopeGlobal => 'Overal';
 	@override String get playerScopeLibrary => 'Per bibliotheek';
 	@override String get playerScopeTitle => 'Per serie of film';
 	@override String get exportDialogTitle => 'Plezy-instellingen exporteren';
+}
+
+// Path: themeEditor
+class _Translations$themeEditor$nl extends Translations$themeEditor$en {
+	_Translations$themeEditor$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get builtIn => 'Ingebouwd';
+	@override String get presets => 'Voorinstellingen';
+	@override String get custom => 'Aangepast';
+	@override String get customEmpty => 'Nog niet gemaakt';
+	@override String get editCustom => 'Aangepast thema bewerken';
+	@override String get editCustomDescription => 'Kies elke kleur zelf';
+	@override String get locked => 'Ontgrendelen met het Thema- en iconenpakket';
+	@override String get savedLocked => 'Opgeslagen — wordt ontgrendeld met het Thema- en iconenpakket';
+	@override String get title => 'Aangepast thema';
+	@override String get startFrom => 'Beginnen vanaf';
+	@override String get startFromDescription => 'Kopieer alle kleuren van een ander thema';
+	@override String get colors => 'Kleuren';
+	@override String get preview => 'Voorbeeld';
+	@override late final _Translations$themeEditor$slots$nl slots = _Translations$themeEditor$slots$nl._(_root);
+	@override String get opacity => 'Dekking';
+	@override String get hexHint => '#RRGGBB of #AARRGGBB';
+	@override String get fromOtherThemes => 'Uit andere thema\'s';
+	@override String swatchLabel({required Object color, required Object theme}) => '${color} van ${theme}';
+	@override late final _Translations$themeEditor$contrast$nl contrast = _Translations$themeEditor$contrast$nl._(_root);
+	@override String lowContrast({required Object pair, required Object ratio, required Object minimum}) => '${pair}: ${ratio}:1, onder de aanbevolen ${minimum}:1';
+	@override String get discardTitle => 'Wijzigingen negeren?';
+	@override String get discardMessage => 'Je niet-opgeslagen kleurwijzigingen gaan verloren.';
+	@override String get discard => 'Negeren';
+	@override String previewCardTitle({required Object number}) => 'Aflevering ${number}';
+	@override String previewCardSubtitle({required Object minutes}) => 'Nog ${minutes} min';
+	@override String get previewSwitch => 'Automatisch afspelen';
+	@override String get previewMutedText => 'Secundaire tekst ziet er zo uit';
 }
 
 // Path: search
@@ -490,6 +658,7 @@ class _Translations$search$nl extends Translations$search$en {
 	@override String get tryDifferentTerm => 'Probeer een andere zoekterm';
 	@override String get searchYourMedia => 'Zoek in je media';
 	@override String get enterTitleActorOrKeyword => 'Voer een titel, acteur of trefwoord in';
+	@override String get people => 'Personen';
 }
 
 // Path: hotkeys
@@ -818,14 +987,15 @@ class _Translations$videoControls$nl extends Translations$videoControls$en {
 	@override String get rotationLockButton => 'Rotatievergrendeling';
 	@override String get lockScreen => 'Scherm vergrendelen';
 	@override String get screenLockButton => 'Schermvergrendeling';
-	@override String get longPressToUnlock => 'Lang indrukken om te ontgrendelen';
 	@override String get timelineSlider => 'Videotijdlijn';
 	@override String get volumeSlider => 'Volumeniveau';
 	@override String endsAt({required Object time}) => 'Eindigt om ${time}';
 	@override String get pipActive => 'Afspelen in beeld-in-beeld';
 	@override String get pipFailed => 'Beeld-in-beeld kon niet worden gestart';
 	@override String get screenshotSaved => 'Schermafbeelding opgeslagen';
+	@override String get screenshotFailed => 'Schermafbeelding maken mislukt';
 	@override String zoomPercent({required Object percent}) => 'Zoom ${percent}%';
+	@override String volumePercent({required Object percent}) => 'Volume ${percent}%';
 	@override late final _Translations$videoControls$pipErrors$nl pipErrors = _Translations$videoControls$pipErrors$nl._(_root);
 	@override String get chapters => 'Hoofdstukken';
 	@override String get noChaptersAvailable => 'Geen hoofdstukken beschikbaar';
@@ -838,6 +1008,7 @@ class _Translations$videoControls$nl extends Translations$videoControls$en {
 	@override String get subtitleDownloaded => 'Ondertitel gedownload';
 	@override String get subtitleDownloadedNotApplied => 'De ondertiteling is gedownload, maar kon niet worden geselecteerd';
 	@override String get subtitleDownloadFailed => 'Ondertitel downloaden mislukt';
+	@override String get subtitleDownloadTimedOut => 'De ondertiteling verscheen niet op tijd. Het downloaden is mogelijk mislukt';
 	@override String get searchLanguages => 'Talen zoeken...';
 	@override String get skipIntro => 'Intro overslaan';
 	@override String get skipCredits => 'Aftiteling overslaan';
@@ -877,6 +1048,9 @@ class _Translations$messages$nl extends Translations$messages$en {
 	@override String get playbackDataInvalid => 'De server heeft ongeldige afspeelinformatie geretourneerd.';
 	@override String get playbackCancelled => 'Het afspelen is geannuleerd.';
 	@override String get playbackFailed => 'Het afspelen kon niet worden gestart.';
+	@override String playbackFailedDetail({required Object error}) => 'Het afspelen kon niet worden gestart: ${error}';
+	@override String get audioOutputFailed => 'De audio-uitvoer reageert niet meer. Controleer de audioverbinding van de tv of receiver; als andere apps ook geen geluid hebben, start het apparaat dan opnieuw op.';
+	@override String get mediaUnavailable => 'Deze inhoud is niet langer beschikbaar.';
 	@override String errorLoadingFileInfo({required Object error}) => 'Fout bij laden van bestandsinformatie: ${error}';
 	@override String get errorLoadingSeries => 'Fout bij laden van serie';
 	@override String get musicNotSupported => 'Muziek afspelen wordt nog niet ondersteund';
@@ -911,6 +1085,8 @@ class _Translations$messages$nl extends Translations$messages$en {
 	@override String get mediaUnreadableBody => 'De server heeft dit item gevonden maar kon het bestand niet lezen (HTTP 404). Het bestand is waarschijnlijk verplaatst of verwijderd, of de opslag is offline. Vraag de serverbeheerder om het bestand te controleren en de bibliotheek opnieuw te scannen.';
 	@override String get serverBusyTitle => 'Stream niet beschikbaar';
 	@override String get serverBusyBody => 'De server bleef weigeren dit bestand te streamen (HTTP 503). Mogelijk wordt de server opnieuw opgestart, is deze bezet of is de opslag van het bestand offline. Probeer het over een moment opnieuw — als dit blijft gebeuren, vraag dan de servereigenaar om de server en de opslag van het bestand te controleren.';
+	@override String get playbackNotAllowedTitle => 'Afspelen niet toegestaan';
+	@override String get playbackNotAllowedBody => 'De server weigerde dit item te streamen (HTTP 403). Je account heeft mogelijk geen toestemming om het af te spelen, of de server staat afspelen alleen toe op het eigen lokale netwerk.';
 	@override String get logsUploaded => 'Logbestanden geüpload';
 	@override String get logsUploadFailed => 'Uploaden van logbestanden mislukt';
 	@override String get logId => 'Logboek-ID';
@@ -920,6 +1096,7 @@ class _Translations$messages$nl extends Translations$messages$en {
 	@override String get playbackDataNotPrepared => 'Het afspelen is gestart voordat de gegevens gereed waren';
 	@override String get streamSelectionUnavailable => 'Streamselectie is niet beschikbaar voor deze bron';
 	@override String get streamSelectionFailed => 'Kon de geselecteerde streams niet toepassen';
+	@override String get trackSelectionNotRemembered => 'Deze trackkeuze geldt alleen voor het huidige afspelen.';
 	@override String get serverUnavailableForProfile => 'Er is geen server beschikbaar voor het actieve profiel';
 }
 
@@ -946,6 +1123,8 @@ class _Translations$subtitlingStyling$nl extends Translations$subtitlingStyling$
 	@override String get overrideStrip => 'Opmaak verwijderen';
 	@override String get positionTop => 'Bovenaan';
 	@override String get positionBottom => 'Onderaan';
+	@override String get useMargins => 'Marges gebruiken';
+	@override String get useMarginsDescription => 'Sta tekstondertitels toe in de ruimte buiten de video. Ondertitels met opmaak kunnen hun oorspronkelijke plaatsing behouden.';
 	@override String get anchorToScreen => 'Aan scherm verankeren';
 	@override String get anchorToScreenDescription => 'Toon tekstondertitels in de zwarte balken onder breedbeeldvideo';
 	@override String get bold => 'Vet';
@@ -976,6 +1155,9 @@ class _Translations$mpvConfig$nl extends Translations$mpvConfig$en {
 	@override String get presetDeleted => 'Voorinstelling verwijderd';
 	@override String get confirmDeletePreset => 'Weet je zeker dat je deze voorinstelling wilt verwijderen?';
 	@override String get configPlaceholder => 'gpu-api=vulkan\nhwdec=auto\n# comment';
+	@override String get lineHint => 'option=value';
+	@override String get addLine => 'Regel toevoegen';
+	@override String get removeLine => 'Regel verwijderen';
 	@override String get embeddedVoHint => 'vo, gpu-context en gpu-api worden genegeerd op Linux: ingebedde video wordt altijd weergegeven via vo=libmpv op het videovlak, en gpu-next (nodig voor compute-shaders zoals ArtCNN) kan niet ingebed draaien.';
 }
 
@@ -1006,6 +1188,8 @@ class _Translations$profiles$nl extends Translations$profiles$en {
 	@override String get signOut => 'Afmelden';
 	@override String get signOutPlexTitle => 'Afmelden bij Plex?';
 	@override String signOutPlexMessage({required Object displayName}) => '${displayName} en alle Plex Home-gebruikers verwijderen? Je kunt altijd opnieuw inloggen.';
+	@override String get signOutPlexDeleteDownloads => 'Ook downloads verwijderen';
+	@override String get signOutPlexDeleteDownloadsDescription => 'Anders blijven ze op dit apparaat staan en komen ze terug wanneer je opnieuw inlogt bij dit account.';
 	@override String get signedOutPlex => 'Afgemeld bij Plex.';
 	@override String get signOutFailed => 'Afmelden mislukt.';
 	@override String get sectionTitle => 'Profielen';
@@ -1042,7 +1226,7 @@ class _Translations$profiles$nl extends Translations$profiles$en {
 	@override String borrowAddTo({required Object displayName}) => 'Toevoegen aan ${displayName}';
 	@override String get borrowExplain => 'Leen de verbinding van een ander profiel. Voor profielen met pincodebeveiliging is een pincode vereist.';
 	@override String get borrowEmpty => 'Nog niets te lenen.';
-	@override String get borrowEmptySubtitle => 'Verbind Plex of Jellyfin eerst met een ander profiel.';
+	@override String get borrowEmptySubtitle => 'Verbind Plex, Jellyfin of Emby eerst met een ander profiel.';
 	@override String get borrowLoadFailed => 'Beschikbare verbindingen konden niet worden geladen. Probeer het opnieuw.';
 	@override String borrowFromProfile({required Object displayName}) => 'Van ${displayName}';
 	@override String get borrowConnectionBorrowed => 'Verbinding geleend.';
@@ -1070,13 +1254,58 @@ class _Translations$connections$nl extends Translations$connections$en {
 	// Translations
 	@override String get sectionTitle => 'Verbindingen';
 	@override String get addConnection => 'Verbinding toevoegen';
-	@override String get addConnectionSubtitleNoProfile => 'Meld je aan met Plex of verbind een Jellyfin-server';
-	@override String addConnectionSubtitleScoped({required Object displayName}) => 'Toevoegen aan ${displayName}: Plex, Jellyfin of een andere profielverbinding';
+	@override String get addConnectionSubtitleNoProfile => 'Meld je aan met Plex of verbind een Jellyfin- of Emby-server';
+	@override String addConnectionSubtitleScoped({required Object displayName}) => 'Toevoegen aan ${displayName}: Plex, Jellyfin, Emby of een andere profielverbinding';
 	@override String sessionExpiredOne({required Object name}) => 'Sessie verlopen voor ${name}';
 	@override String sessionExpiredMany({required Object count}) => 'Sessie verlopen voor ${count} servers';
+	@override String accessDeniedOne({required Object name}) => '${name} weigerde toegang voor dit account';
+	@override String accessDeniedMany({required Object count}) => '${count} servers weigerden toegang voor dit account';
 	@override String get signInAgain => 'Opnieuw aanmelden';
 	@override String editMediaBrowserTitle({required Object product}) => '${product}-verbinding bewerken';
 	@override String editMediaBrowserIntro({required Object serverName}) => 'Voeg URL\'s toe aan ${serverName} of verwijder ze. Plezy gebruikt de bereikbare URL met de laagste latentie.';
+}
+
+// Path: accountPreferences
+class _Translations$accountPreferences$nl extends Translations$accountPreferences$en {
+	_Translations$accountPreferences$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get sectionTitle => 'Accountvoorkeuren';
+	@override String hubSubtitleSingle({required Object account}) => 'Audio-, ondertitel- en bibliotheekopties opgeslagen op ${account}';
+	@override String hubSubtitleMultiple({required Object count}) => 'Audio-, ondertitel- en bibliotheekopties opgeslagen op ${count} accounts';
+	@override String get pickAccount => 'Elk account slaat zijn eigen voorkeuren op. Kies het account dat je wilt bewerken.';
+	@override String get storedOnAccount => 'Deze opties worden op het account zelf opgeslagen, zodat elke app die ermee is aangemeld ze gebruikt — ook Plezy op je andere apparaten.';
+	@override String get noAccounts => 'Geen accounts om te configureren';
+	@override String get noAccountsHint => 'Log in bij Plex of verbind een Jellyfin- of Emby-server en de voorkeuren die op dat account zijn opgeslagen, verschijnen hier.';
+	@override String get unavailable => 'Dit account is niet bereikbaar';
+	@override String get loadFailed => 'Deze voorkeuren konden niet worden geladen';
+	@override String get noPreference => 'Geen voorkeur';
+	@override String get notSet => 'Niet ingesteld';
+	@override late final _Translations$accountPreferences$groups$nl groups = _Translations$accountPreferences$groups$nl._(_root);
+	@override String get preferredAudioLanguage => 'Voorkeurstaal voor audio';
+	@override String get autoSelectAudio => 'Kies audio op taal';
+	@override String get autoSelectAudioDescription => 'Bij \'Uit\' wordt de audiotrack gebruikt die het bestand als standaard markeert.';
+	@override String get preferredSubtitleLanguage => 'Voorkeurstaal voor ondertitels';
+	@override String get subtitleMode => 'Ondertitels inschakelen';
+	@override late final _Translations$accountPreferences$subtitleModes$nl subtitleModes = _Translations$accountPreferences$subtitleModes$nl._(_root);
+	@override String get subtitleAccessibility => 'SDH-ondertitels';
+	@override late final _Translations$accountPreferences$subtitleAccessibilityOptions$nl subtitleAccessibilityOptions = _Translations$accountPreferences$subtitleAccessibilityOptions$nl._(_root);
+	@override String get forcedSubtitles => 'Geforceerde ondertitels';
+	@override late final _Translations$accountPreferences$forcedSubtitleOptions$nl forcedSubtitleOptions = _Translations$accountPreferences$forcedSubtitleOptions$nl._(_root);
+	@override String get displayMissingEpisodes => 'Ontbrekende afleveringen tonen';
+	@override String get displayMissingEpisodesDescription => 'Toon afleveringen die de server kent maar waarvoor geen bestand aanwezig is.';
+	@override String get hidePlayedInLatest => 'Bekeken items verbergen in \'Nieuwste\'';
+	@override String get hidePlayedInLatestDescription => 'Laat items die je al hebt bekeken buiten de \'Nieuwste\'-rijen van de server.';
+	@override String get displayCollectionsView => 'Collecties-weergave tonen';
+	@override String get displayCollectionsViewDescription => 'Bied de collecties-weergave van de server naast je bibliotheken aan.';
+	@override String get rewatchingInNextUp => 'Opnieuw bekeken series in \'Volgende\' houden';
+	@override String get rewatchingInNextUpDescription => 'Als je een serie afrondt en opnieuw start, blijft \'Volgende\' de herkijk volgen in plaats van de serie te laten vallen.';
+	@override String get watchedIndicator => 'Bekeken-indicatoren';
+	@override late final _Translations$accountPreferences$watchedIndicatorOptions$nl watchedIndicatorOptions = _Translations$accountPreferences$watchedIndicatorOptions$nl._(_root);
+	@override String get mediaReviewsVisibility => 'Beoordelingen en recensies';
+	@override late final _Translations$accountPreferences$mediaReviewsOptions$nl mediaReviewsOptions = _Translations$accountPreferences$mediaReviewsOptions$nl._(_root);
 }
 
 // Path: discover
@@ -1114,6 +1343,7 @@ class _Translations$discover$nl extends Translations$discover$en {
 		one: '${n} titel',
 		other: '${n} titels',
 	);
+	@override late final _Translations$discover$person$nl person = _Translations$discover$person$nl._(_root);
 }
 
 // Path: errors
@@ -1135,6 +1365,13 @@ class _Translations$errors$nl extends Translations$errors$en {
 	@override String failedToSwitchProfile({required Object displayName}) => 'Kon niet wisselen naar ${displayName}';
 	@override String failedToDeleteProfile({required Object displayName}) => 'Kon ${displayName} niet verwijderen';
 	@override String get failedToRate => 'Beoordeling kon niet worden bijgewerkt';
+	@override String get reasonTimedOut => 'de verbinding is verlopen';
+	@override String get reasonUnreachable => 'de server kon niet worden bereikt';
+	@override String get reasonRefused => 'de server heeft het verzoek geweigerd';
+	@override String get reasonNotFound => 'het item staat niet meer op de server';
+	@override String get reasonServerError => 'de server heeft een fout gemeld';
+	@override String get reasonCancelled => 'het verzoek is geannuleerd';
+	@override String get reasonUnexpected => 'er is een onverwachte fout opgetreden';
 }
 
 // Path: libraries
@@ -1189,6 +1426,7 @@ class _Translations$libraries$nl extends Translations$libraries$en {
 	@override late final _Translations$libraries$groupings$nl groupings = _Translations$libraries$groupings$nl._(_root);
 	@override late final _Translations$libraries$filterCategories$nl filterCategories = _Translations$libraries$filterCategories$nl._(_root);
 	@override late final _Translations$libraries$sortLabels$nl sortLabels = _Translations$libraries$sortLabels$nl._(_root);
+	@override late final _Translations$libraries$advancedFilters$nl advancedFilters = _Translations$libraries$advancedFilters$nl._(_root);
 }
 
 // Path: about
@@ -1201,7 +1439,7 @@ class _Translations$about$nl extends Translations$about$en {
 	@override String get title => 'Over';
 	@override String get openSourceLicenses => 'Opensourcelicenties';
 	@override String versionLabel({required Object version}) => 'Versie ${version}';
-	@override String get appDescription => 'Een mooie Plex- en Jellyfin-client voor Flutter';
+	@override String get appDescription => 'Een mooie Plex-, Jellyfin- en Emby-client voor Flutter';
 	@override String get viewLicensesDescription => 'Licenties van bibliotheken van derden bekijken';
 }
 
@@ -1214,6 +1452,7 @@ class _Translations$serverSelection$nl extends Translations$serverSelection$en {
 	// Translations
 	@override String noServersFoundForAccount({required Object username, required Object email}) => 'Geen servers gevonden voor ${username} (${email})';
 	@override String failedToLoadServers({required Object error}) => 'Kon servers niet laden: ${error}';
+	@override String get noValidServers => 'Er zijn geen bruikbare servers gevonden voor dit account';
 }
 
 // Path: hubDetail
@@ -1333,6 +1572,10 @@ class _Translations$explore$nl extends Translations$explore$en {
 	@override String get notInLibrary => 'Niet in je bibliotheek';
 	@override String get inTheseLibraries => 'In deze bibliotheken';
 	@override String get checkingLibrary => 'Je bibliotheek controleren...';
+	@override String libraryCheckFailed({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('nl'))(n,
+		one: 'Kon ${n} server niet controleren',
+		other: 'Kon ${n} servers niet controleren',
+	);
 	@override String get emptyTitle => 'Hier is nog niets';
 	@override String emptyMessage({required Object source}) => 'Rijen van ${source} verschijnen hier zodra ze inhoud hebben.';
 	@override String searchHint({required Object source}) => 'Zoeken in ${source}';
@@ -1377,6 +1620,11 @@ class _Translations$liveTv$nl extends Translations$liveTv$en {
 	@override String get unknownChannel => 'Onbekend kanaal';
 	@override String get live => 'LIVE';
 	@override String get reloadGuide => 'Gids herladen';
+	@override String get searchGuide => 'Zoeken in gids';
+	@override String get searchHint => 'Zoek zenders en programma\'s';
+	@override String searchNoResults({required Object query}) => 'Geen overeenkomsten voor "${query}"';
+	@override String get channelsSection => 'Zenders';
+	@override String get programsSection => 'Programma\'s';
 	@override String get now => 'Nu';
 	@override String get today => 'Vandaag';
 	@override String get tomorrow => 'Morgen';
@@ -1430,13 +1678,18 @@ class _Translations$liveTv$nl extends Translations$liveTv$en {
 	@override String get editRuleAction => 'Bewerken';
 	@override String get recordingRuleUpdated => 'Opnameregel bijgewerkt';
 	@override String get guideReloadRequested => 'Vernieuwing van de gids aangevraagd';
+	@override String get guideReloadFailed => 'Gids herladen mislukt';
 	@override String get rulesProcessRequested => 'Nieuwe evaluatie van regels aangevraagd';
+	@override String get rulesProcessFailed => 'Opnameregels opnieuw uitvoeren mislukt';
 	@override String get recordShow => 'Programma opnemen';
+	@override late final _Translations$liveTv$recordSettings$nl recordSettings = _Translations$liveTv$recordSettings$nl._(_root);
 	@override String startingInMinutes({required Object minutes}) => 'Begint over ${minutes} min';
 	@override String dayAtTime({required Object day, required Object time}) => '${day} om ${time}';
 	@override String invalidPlaybackData({required Object product}) => '${product} heeft ongeldige afspeelgegevens voor Live-tv geretourneerd';
 	@override String get failedToStartChannel => 'Kon de livezender niet starten';
 	@override String get failedToBuildStreamUrl => 'Kon de stream-URL niet samenstellen';
+	@override String playbackStartFailed({required Object reason}) => 'Kon het kanaal niet starten: ${reason}';
+	@override String channelSwitchFailed({required Object reason}) => 'Kon niet van kanaal wisselen: ${reason}';
 }
 
 // Path: collections
@@ -1536,6 +1789,8 @@ class _Translations$music$nl extends Translations$music$en {
 	@override String get repeatAll => 'Alles herhalen';
 	@override String get repeatOne => 'Eén herhalen';
 	@override String get instantMixNoServer => 'Er is geen server beschikbaar voor een instantmix';
+	@override String get instantMixFailed => 'De instantmix kon niet worden geladen';
+	@override String get instantMixEmpty => 'De instantmix leverde geen nummers op';
 	@override String noAudioUrl({required Object track}) => 'Er is geen audio-URL beschikbaar voor ${track}';
 	@override late final _Translations$music$discography$nl discography = _Translations$music$discography$nl._(_root);
 }
@@ -1549,70 +1804,113 @@ class _Translations$watchTogether$nl extends Translations$watchTogether$en {
 	// Translations
 	@override String get title => 'Samen kijken';
 	@override String get description => 'Kijk synchroon met vrienden en familie';
-	@override String get createSession => 'Sessie maken';
-	@override String get creating => 'Sessie maken...';
-	@override String get joinSession => 'Deelnemen aan sessie';
-	@override String get joining => 'Deelnemen...';
-	@override String get controlMode => 'Bedieningsmodus';
-	@override String get controlModeQuestion => 'Wie kan het afspelen bedienen?';
-	@override String get hostOnly => 'Alleen host';
-	@override String get anyone => 'Iedereen';
-	@override String get hostingSession => 'Sessie hosten';
-	@override String get inSession => 'In sessie';
-	@override String get sessionCode => 'Sessiecode';
-	@override String get openSessionControls => 'Bediening voor Samen kijken openen';
-	@override String get copySessionCode => 'Sessiecode kopiëren';
-	@override String get hostControlsPlayback => 'Host bedient het afspelen';
-	@override String get anyoneCanControl => 'Iedereen kan het afspelen bedienen';
-	@override String get hostControls => 'Host bedient';
-	@override String get anyoneControls => 'Iedereen bedient';
-	@override String get participants => 'Deelnemers';
-	@override String get host => 'Host';
-	@override String get hostBadge => 'HOST';
-	@override String get youAreHost => 'Jij bent de host';
-	@override String get watchingWithOthers => 'Kijken met anderen';
-	@override String get endSession => 'Sessie beëindigen';
-	@override String get leaveSession => 'Sessie verlaten';
-	@override String get endSessionQuestion => 'Sessie beëindigen?';
-	@override String get leaveSessionQuestion => 'Sessie verlaten?';
-	@override String get endSessionConfirm => 'Dit beëindigt de sessie voor alle deelnemers.';
-	@override String get leaveSessionConfirm => 'Je wordt uit de sessie verwijderd.';
-	@override String get endSessionConfirmOverlay => 'Dit beëindigt de kijksessie voor alle deelnemers.';
-	@override String get leaveSessionConfirmOverlay => 'Je wordt losgekoppeld van de kijksessie.';
-	@override String get end => 'Beëindigen';
-	@override String get leave => 'Verlaten';
-	@override String get syncing => 'Synchroniseren...';
-	@override String get joinWatchSession => 'Deelnemen aan kijksessie';
-	@override String get enterCodeHint => 'Voer de code van 5 tekens in';
-	@override String get pasteFromClipboard => 'Plakken vanaf klembord';
-	@override String get pleaseEnterCode => 'Voer een sessiecode in';
-	@override String get codeMustBe5Chars => 'De sessiecode moet 5 tekens lang zijn';
-	@override String get joinInstructions => 'Voer de sessiecode van de host in om deel te nemen.';
-	@override String get failedToCreate => 'Sessie maken mislukt';
-	@override String get failedToJoin => 'Deelnemen aan sessie mislukt';
-	@override String get sessionCodeCopied => 'Sessiecode naar het klembord gekopieerd';
-	@override String get relayUnreachable => 'De relayserver is onbereikbaar. Een blokkering door je internetprovider kan Samen kijken verhinderen.';
-	@override String get reconnectingToHost => 'Opnieuw verbinden met host...';
-	@override String get currentPlayback => 'Wat nu wordt afgespeeld';
-	@override String get joinCurrentPlayback => 'Deelnemen aan huidige weergave';
-	@override String get joinCurrentPlaybackDescription => 'Ga terug naar wat de host nu kijkt';
-	@override String get failedToOpenCurrentPlayback => 'Wat nu wordt afgespeeld kon niet worden geopend';
-	@override String participantJoined({required Object name}) => '${name} is toegetreden';
-	@override String participantLeft({required Object name}) => '${name} heeft de sessie verlaten';
-	@override String participantPaused({required Object name}) => '${name} heeft gepauzeerd';
-	@override String participantResumed({required Object name}) => '${name} heeft hervat';
-	@override String participantSeeked({required Object name}) => '${name} heeft de afspeelpositie gewijzigd';
-	@override String participantBuffering({required Object name}) => '${name} is aan het bufferen';
-	@override String participantNeedsUpdate({required Object name}) => '${name} gebruikt een oudere appversie — synchronisatie niet beschikbaar';
-	@override String resumingWithout({required Object name}) => 'Hervatten zonder ${name}';
-	@override String get waitingForParticipants => 'Wachten tot anderen klaar zijn met laden...';
-	@override String waitingForName({required Object name}) => 'Wachten op ${name}...';
+	@override String get createRoom => 'Kamer maken';
+	@override String get creatingRoom => 'Kamer maken...';
+	@override String get joinRoom => 'Deelnemen aan kamer';
+	@override String get joiningRoom => 'Deelnemen aan kamer...';
+	@override String get connecting => 'Verbinden...';
+	@override String get relayPublic => 'Kamers gebruiken de openbare Open Watch Party-relays.';
+	@override String relayCustom({required Object url}) => 'Kamers gebruiken je relay op ${url}.';
 	@override String get recentRooms => 'Recente kamers';
+	@override String get roomActions => 'Acties voor kamer';
 	@override String get renameRoom => 'Kamer hernoemen';
 	@override String get removeRoom => 'Verwijderen';
-	@override String get guestSwitchUnavailable => 'Kon niet schakelen — server niet beschikbaar voor synchronisatie';
-	@override String get guestSwitchFailed => 'Kon niet schakelen — inhoud niet gevonden op deze server';
-	@override String get defaultDisplayName => 'Gebruiker';
+	@override String get enterRoomCode => 'Voer de code van 6 tekens van de host in.';
+	@override String get roomCode => 'Kamercode';
+	@override String get paste => 'Plakken';
+	@override String get noCodeInClipboard => 'Het klembord bevat geen kamercode';
+	@override String get copyCode => 'Code kopiëren';
+	@override String get codeCopied => 'Kamercode gekopieerd';
+	@override String get shareInvite => 'Uitnodiging delen';
+	@override String get inviteCopied => 'Uitnodiging gekopieerd. Plak deze in een bericht.';
+	@override String inviteMessage({required Object code}) => 'Neem deel aan mijn Samen kijken-kamer in Plezy: open Samen kijken, kies "Deelnemen aan kamer" en voer ${code} in.';
+	@override String get openSessionControls => 'Bediening voor Samen kijken openen';
+	@override String get reconnecting => 'Opnieuw verbinden...';
+	@override String get reconnectingDescription => 'De verbinding is verbroken. Je neemt automatisch weer deel aan de kamer.';
+	@override String get connected => 'Verbonden';
+	@override String get disconnected => 'Verbinding verbroken';
+	@override String get youAreHost => 'Jij bent de host';
+	@override String hostedBy({required Object name}) => 'Gehost door ${name}';
+	@override String get hostControlsPlayback => 'Host bedient het afspelen';
+	@override String get anyoneCanControl => 'Iedereen kan het afspelen bedienen';
+	@override String get roomLocked => 'Kamer vergrendeld';
+	@override String get nowPlaying => 'Speelt nu';
+	@override String get nothingPlaying => 'Er wordt niets afgespeeld';
+	@override String get nothingPlayingHost => 'Speel iets af uit een bibliotheek om het met de kamer te delen.';
+	@override String get nothingPlayingGuest => 'Als de host iets afspeelt, wordt het hier geopend.';
+	@override String get notShareable => 'Er is geen catalogusovereenkomst voor deze video, dus alleen wie toegang heeft tot dezelfde server kan hem afspelen.';
+	@override String get searching => 'Deze video zoeken in je bibliotheken...';
+	@override String get yourCopy => 'Jouw kopie';
+	@override String get sharingYourCopy => 'Je deelt je eigen kopie';
+	@override String playingOtherLength({required Object difference}) => 'Jouw kopie wordt afgespeeld, ${difference}';
+	@override String get mismatchTitle => 'Jouw kopie heeft een andere lengte';
+	@override String mismatchDescription({required Object difference}) => 'Je best passende kopie is ${difference} dan de video van de kamer. Mogelijk is het een andere montage of versie.';
+	@override String get playAnyway => 'Toch afspelen';
+	@override String get chooseAnotherCopy => 'Andere kopie kiezen';
+	@override String get dontPlay => 'Niet afspelen';
+	@override String get unavailableTitle => 'Je hebt deze video niet';
+	@override String get unavailableDescription => 'Plezy kon hem niet vinden in je bibliotheken. Kies zelf een kopie of zoek opnieuw.';
+	@override String get chooseCopy => 'Kopie kiezen';
+	@override String get searchAgain => 'Opnieuw zoeken';
+	@override String get noCandidates => 'Geen kopieën gevonden in je bibliotheken.';
+	@override String get choiceFailed => 'Kan deze kopie niet afspelen voor de kamer';
+	@override String lengthLonger({required Object duration}) => '${duration} langer';
+	@override String lengthShorter({required Object duration}) => '${duration} korter';
+	@override String get lengthSame => 'Even lang';
+	@override String get lengthUnknown => 'Lengte onbekend';
+	@override String get joinCurrentPlayback => 'Deelnemen aan huidige weergave';
+	@override String get joinCurrentPlaybackDescription => 'Ga terug naar wat de host nu kijkt';
+	@override String get stopMedia => 'Video stoppen voor iedereen';
+	@override String get syncOffset => 'Synchronisatieverschuiving';
+	@override String get syncOffsetDescription => 'Verschuif je video als die voor- of achterloopt op de kamer.';
+	@override String offsetHint({required Object difference}) => 'Jouw kopie is ${difference} dan de video van de kamer.';
+	@override String applyDifference({required Object offset}) => '${offset} toepassen';
+	@override String get offsetMinusSecond => '-1 s';
+	@override String get offsetMinusTenth => '-100 ms';
+	@override String get offsetPlusTenth => '+100 ms';
+	@override String get offsetPlusSecond => '+1 s';
+	@override String get participants => 'Deelnemers';
+	@override String participantCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('nl'))(n,
+		one: '${n} deelnemer',
+		other: '${n} deelnemers',
+	);
+	@override String get hostBadge => 'HOST';
+	@override String nameYou({required Object name}) => '${name} (jij)';
+	@override String get playerIdle => 'Inactief';
+	@override String get playerLoading => 'Laden';
+	@override String get playerReady => 'Klaar';
+	@override String get playerBuffering => 'Bufferen';
+	@override String get matchSearching => 'Zoeken';
+	@override String get matchMatched => 'Heeft de video';
+	@override String get matchMismatched => 'Andere lengte';
+	@override String get matchUnavailable => 'Heeft de video niet';
+	@override String participantOffset({required Object offset}) => 'Verschuiving ${offset}';
+	@override String get makeHost => 'Tot host maken';
+	@override String get makeHostQuestion => 'Host overdragen?';
+	@override String makeHostConfirm({required Object name}) => '${name} bedient dan het afspelen en de sessie voor iedereen.';
+	@override String get transfer => 'Overdragen';
+	@override String get removeParticipant => 'Uit kamer verwijderen';
+	@override String removeParticipantQuestion({required Object name}) => '${name} verwijderen?';
+	@override String removeParticipantConfirm({required Object name}) => '${name} wordt uit de kamer verwijderd en kan met de code opnieuw deelnemen, tenzij je de kamer vergrendelt.';
+	@override String get remove => 'Verwijderen';
+	@override String get roomSettings => 'Kamerinstellingen';
+	@override String get letEveryoneControl => 'Iedereen het afspelen laten bedienen';
+	@override String get lockRoom => 'Kamer vergrendelen';
+	@override String get lockRoomDescription => 'Nieuwe deelnemers kunnen niet meer toetreden';
+	@override String get leaveRoom => 'Kamer verlaten';
+	@override String get leaveRoomQuestion => 'Kamer verlaten?';
+	@override String get leaveRoomConfirm => 'Je kunt opnieuw deelnemen met de kamercode.';
+	@override String get leave => 'Verlaten';
+	@override String get endRoom => 'Kamer sluiten';
+	@override String get endRoomQuestion => 'Kamer sluiten?';
+	@override String get endRoomConfirm => 'Hiermee wordt de kamer voor iedereen gesloten.';
+	@override String get end => 'Beëindigen';
+	@override String get playBlockedTitle => 'Afspelen is niet gestart';
+	@override String get playBlockedDescription => 'Druk op afspelen om samen met de kamer te kijken.';
+	@override late final _Translations$watchTogether$notices$nl notices = _Translations$watchTogether$notices$nl._(_root);
+	@override late final _Translations$watchTogether$ended$nl ended = _Translations$watchTogether$ended$nl._(_root);
+	@override late final _Translations$watchTogether$errors$nl errors = _Translations$watchTogether$errors$nl._(_root);
+	@override String untitledEpisode({required Object number}) => 'Aflevering ${number}';
 }
 
 // Path: downloads
@@ -1636,10 +1934,14 @@ class _Translations$downloads$nl extends Translations$downloads$en {
 	@override String get downloadQueued => 'Download in wachtrij';
 	@override String get downloadResumed => 'Download hervat';
 	@override String get serverErrorBitrate => 'Serverfout: bestand overschrijdt mogelijk de externe bitrate-limiet';
-	@override String get storageFull => 'Downloads zijn gestopt omdat de opslag van het apparaat vol is. Maak ruimte vrij en probeer het opnieuw.';
+	@override String get storageFull => 'Downloads zijn gestopt om de beschikbare opslagruimte te beschermen. Maak ruimte vrij of kies een andere downloadlocatie en probeer het opnieuw.';
+	@override String get storageUnavailable => 'Downloads zijn gestopt omdat de beschikbare opslag niet kon worden gecontroleerd. Controleer de downloadlocatie en probeer het opnieuw.';
 	@override String episodesQueued({required Object count}) => '${count} afleveringen in wachtrij voor download';
 	@override String get downloadDeleted => 'Download verwijderd';
 	@override String deleteConfirm({required Object title}) => '"${title}" van dit apparaat verwijderen?';
+	@override String get deleteCollectionDownloads => 'Downloads verwijderen';
+	@override String deleteCollectionDownloadsConfirm({required Object title}) => 'Alle downloads in "${title}" van dit apparaat verwijderen?';
+	@override String get collectionDownloadsDeleted => 'Downloads verwijderd';
 	@override String get cancelledDownloadTitle => 'Geannuleerde download';
 	@override String get cancelledDownloadMessage => 'Deze download is geannuleerd. Wat wil je doen?';
 	@override String get allEpisodesAlreadyDownloaded => 'Alle afleveringen zijn al gedownload';
@@ -1657,6 +1959,8 @@ class _Translations$downloads$nl extends Translations$downloads$en {
 	@override String get noDownloadsTree => 'Geen downloads';
 	@override String get pauseAll => 'Alles pauzeren';
 	@override String get resumeAll => 'Alles hervatten';
+	@override String get retryAll => 'Alles opnieuw proberen';
+	@override String get retryFailed => 'Mislukte downloads opnieuw proberen';
 	@override String get deleteAll => 'Alles verwijderen';
 	@override String get selectVersion => 'Versie selecteren';
 	@override String get allEpisodes => 'Alle afleveringen';
@@ -1693,17 +1997,27 @@ class _Translations$downloads$nl extends Translations$downloads$en {
 	@override String get syncRuleAvailable => 'Beschikbaar';
 	@override String get syncRuleOffline => 'Offline';
 	@override String get syncRuleSignInRequired => 'Inloggen vereist';
+	@override String get syncRuleAccessDenied => 'Toegang geweigerd';
 	@override String get syncRuleNotAvailableForProfile => 'Niet beschikbaar voor huidig profiel';
 	@override String get syncRuleUnknownServer => 'Onbekende server';
 	@override String get syncRuleListCreated => 'Synchronisatieregel aangemaakt';
 	@override late final _Translations$downloads$backgroundWarning$nl backgroundWarning = _Translations$downloads$backgroundWarning$nl._(_root);
+	@override String get options => 'Downloadopties';
+	@override late final _Translations$downloads$groupings$nl groupings = _Translations$downloads$groupings$nl._(_root);
+	@override String get unknownLibrary => 'Onbekende bibliotheek';
 	@override String get unknownShow => 'Onbekende serie';
 	@override String get unknownSeason => 'Onbekend seizoen';
 	@override String get unknownAlbum => 'Onbekend album';
 	@override String completedOfTotal({required Object completed, required Object total}) => '${completed}/${total} voltooid';
 	@override String get errorFileNotFound => 'Bestand niet gevonden (404)';
+	@override String get errorDownloadNotAllowed => 'Downloaden niet toegestaan door de server (403)';
 	@override String get errorDownloadFailed => 'Download mislukt';
-	@override String errorPostProcessing({required Object error}) => 'Nabewerking mislukt: ${error}';
+	@override String errorDownloadFailedWithReason({required Object reason}) => 'Download mislukt: ${reason}';
+	@override String errorHttpStatus({required Object status}) => 'Download mislukt (HTTP ${status})';
+	@override String errorPostProcessing({required Object reason}) => 'Nabewerking mislukt: ${reason}';
+	@override String get reasonFileNotSaved => 'het bestand kon niet op dit apparaat worden opgeslagen';
+	@override String get reasonCannotResume => 'de gedeeltelijke download kon niet worden hervat';
+	@override String get reasonDeviceStorageFull => 'dit apparaat heeft geen opslagruimte meer';
 	@override String get notificationDownloading => 'Downloaden...';
 	@override String get notificationComplete => 'Download voltooid';
 	@override String get notificationPaused => 'Download gepauzeerd';
@@ -1780,7 +2094,7 @@ class _Translations$videoSettings$nl extends Translations$videoSettings$en {
 	@override String get audioOutputSpatial => 'Ruimtelijke audio';
 	@override String get audioOutputStereo => 'Stereo';
 	@override String get audioNormalization => 'Volume normaliseren';
-	@override String get audioDownmix => 'Downmixen naar stereo';
+	@override String get audioNormalizationDisablesPassthrough => 'Decodeert audio naar PCM; doorvoer is uit zolang dit aan staat';
 }
 
 // Path: performanceOverlay
@@ -1797,10 +2111,18 @@ class _Translations$performanceOverlay$nl extends Translations$performanceOverla
 	@override String get decoder => 'Decoder';
 	@override String get rawDecoder => 'Raw-decoder';
 	@override String get tunneling => 'Tunneling';
+	@override String get passthrough => 'Doorvoer';
 	@override String get aspect => 'Verhouding';
 	@override String get rotation => 'Rotatie';
 	@override String get dvSource => 'DV-bron';
 	@override String get dvPath => 'DV-pad';
+	@override String get dvRouteDecoder => 'Dolby Vision-decoder';
+	@override String get dvRouteDecoderP81 => 'Dolby Vision-decoder (P7→8.1)';
+	@override String get dvRouteBaseLayer => 'Basislaag';
+	@override String get dvRouteBaseLayerHdr10 => 'HDR10-basislaag';
+	@override String get dvRouteBaseLayerHlg => 'HLG-basislaag';
+	@override String get dvRouteBaseLayerSdr => 'SDR-basislaag';
+	@override String get dvRouteReshaped => 'RPU-reshaping (gpu-next)';
 	@override String get p7Conversion => 'P7-conv.';
 	@override String get sampleRate => 'Samplefrequentie';
 	@override String get pixelFormat => 'Pixelformaat';
@@ -1943,6 +2265,7 @@ class _Translations$metadataEdit$nl extends Translations$metadataEdit$en {
 	@override String get country => 'Land';
 	@override String get collection => 'Collectie';
 	@override String get label => 'Label';
+	@override String get quickTag => 'Snel taggen...';
 }
 
 // Path: matchScreen
@@ -2025,6 +2348,10 @@ class _Translations$seerr$nl extends Translations$seerr$en {
 	@override String get qualityProfile => 'Kwaliteitsprofiel';
 	@override String get rootFolder => 'Hoofdmap';
 	@override String get languageProfile => 'Taalprofiel';
+	@override String get tags => 'Tags';
+	@override String get noTags => 'Geen tags';
+	@override String defaultOption({required Object name}) => '${name} (standaard)';
+	@override String get animeNote => 'Deze serie is een anime.';
 	@override String get requestSubmitted => 'Aanvraag verzonden';
 	@override String requestFailed({required Object error}) => 'Aanvraag mislukt: ${error}';
 	@override String get requestsLoadFailed => 'Aanvraagopties konden niet worden geladen';
@@ -2033,8 +2360,12 @@ class _Translations$seerr$nl extends Translations$seerr$en {
 	@override String get statusPartiallyAvailable => 'Gedeeltelijk beschikbaar';
 	@override String get statusRequested => 'Aangevraagd';
 	@override String get statusProcessing => 'Verwerken';
+	@override String get statusBlocklisted => 'Op de blokkeerlijst';
 	@override String couldNotReach({required Object url, required Object error}) => 'Kon ${url} niet bereiken: ${error}';
 	@override String noInstanceAtUrl({required Object url, required Object status}) => 'Geen Seerr-instantie op ${url} (HTTP ${status})';
+	@override String get behindAuthProxy => 'Een authenticerende reverse proxy (SSO of HTTP-auth) heeft geantwoord in plaats van Seerr. Plezy kan hierdoor niet inloggen: laat het /api/v1-pad van Seerr de proxy omzeilen voor deze app, of gebruik een adres dat Seerr direct bereikt.';
+	@override String get invalidUrl => 'Voer een serveradres in, zoals https://seerr.example.com';
+	@override String get quickConnectUnsupported => 'Deze Seerr-instantie ondersteunt Quick Connect niet. Hiervoor is Seerr 3.4 of nieuwer nodig.';
 	@override String get notInitialized => 'De eerste configuratie van deze Seerr-instantie is niet voltooid';
 	@override String get noPlexTokenForReauth => 'Er is geen Plex-token beschikbaar om opnieuw in te loggen';
 	@override String get noStoredCredentials => 'Er zijn geen opgeslagen inloggegevens beschikbaar om opnieuw in te loggen';
@@ -2043,6 +2374,8 @@ class _Translations$seerr$nl extends Translations$seerr$en {
 	@override String get freshCookieRejected => 'Seerr heeft de nieuwe sessiecookie geweigerd';
 	@override String get noUserInformation => 'Seerr heeft geen gebruikersgegevens geretourneerd';
 	@override String get sessionRejectedAfterReauth => 'De sessie is na het opnieuw inloggen geweigerd';
+	@override String get permissionDenied => 'Seerr heeft deze actie geweigerd: je account heeft niet langer de vereiste machtiging';
+	@override String get permissionRevoked => 'Je hebt geen toestemming meer om dit aan te vragen';
 }
 
 // Path: services
@@ -2054,6 +2387,7 @@ class _Translations$services$nl extends Translations$services$en {
 	// Translations
 	@override String get title => 'Diensten';
 	@override String get hubSubtitle => 'Synchroniseer kijkvoortgang en vraag nieuwe titels aan.';
+	@override String get integrations => 'Integraties';
 	@override String get notConnected => 'Niet verbonden';
 	@override String connectedAs({required Object username}) => 'Verbonden als @${username}';
 	@override String get scrobble => 'Voortgang automatisch volgen';
@@ -2062,6 +2396,7 @@ class _Translations$services$nl extends Translations$services$en {
 	@override String disconnectConfirmBody({required Object service}) => 'Plezy werkt ${service} niet meer bij. Je kunt op elk moment opnieuw verbinding maken.';
 	@override String connectFailed({required Object service}) => 'Verbinding maken met ${service} is mislukt. Probeer het opnieuw.';
 	@override late final _Translations$services$names$nl names = _Translations$services$names$nl._(_root);
+	@override late final _Translations$services$simklReconnect$nl simklReconnect = _Translations$services$simklReconnect$nl._(_root);
 	@override late final _Translations$services$deviceCode$nl deviceCode = _Translations$services$deviceCode$nl._(_root);
 	@override late final _Translations$services$oauthProxy$nl oauthProxy = _Translations$services$oauthProxy$nl._(_root);
 	@override late final _Translations$services$pendingAuth$nl pendingAuth = _Translations$services$pendingAuth$nl._(_root);
@@ -2105,6 +2440,7 @@ class _Translations$addServer$nl extends Translations$addServer$en {
 	@override String get borrowFromAnotherProfileSubtitle => 'Hergebruik de verbinding van een ander profiel. Voor profielen met pincodebeveiliging is een pincode vereist.';
 	@override String get invalidCredentials => 'Ongeldige gebruikersnaam of ongeldig wachtwoord';
 	@override String get authResponseNotJson => 'Het authenticatieantwoord was geen geldige JSON';
+	@override String get authResponseIncomplete => 'Het aanmeldingsantwoord van de server was onvolledig';
 	@override String get quickConnectRejected => 'Quick Connect is door de server geweigerd';
 	@override String get quickConnectNotJson => 'Het Quick Connect-antwoord was geen geldige JSON';
 	@override String get quickConnectMissingFields => 'In het Quick Connect-antwoord ontbreekt een code of geheim';
@@ -2121,6 +2457,38 @@ class _Translations$addServer$nl extends Translations$addServer$en {
 	@override String redirectDifferentHost({required Object product}) => 'De server heeft doorgestuurd naar een andere host. Voer de uiteindelijke ${product}-URL rechtstreeks in.';
 	@override String get redirectInsecure => 'De server heeft van HTTPS doorgestuurd naar een onbeveiligde URL';
 	@override String redirectUnsupportedEnterFinal({required Object product}) => 'De server heeft doorgestuurd naar een niet-ondersteunde URL. Voer de uiteindelijke ${product}-URL rechtstreeks in.';
+}
+
+// Path: appIcon.names
+class _Translations$appIcon$names$nl extends Translations$appIcon$names$en {
+	_Translations$appIcon$names$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get midnight => 'Middernacht';
+	@override String get ember => 'Sintel';
+	@override String get paper => 'Papier';
+	@override String get oled => 'OLED';
+	@override String get line => 'Lijn';
+	@override String get ocean => 'Oceaan';
+	@override String get ultraviolet => 'Ultraviolet';
+	@override String get matcha => 'Matcha';
+	@override String get sunset => 'Zonsondergang';
+	@override String get gold => 'Goud';
+	@override String get titanium => 'Titanium';
+	@override String get glass => 'Glas';
+	@override String get crt => 'CRT';
+	@override String get vhs => 'VHS';
+	@override String get synthwave => 'Synthwave';
+	@override String get pixel => 'Pixel';
+	@override String get neon => 'Neon';
+	@override String get sticker => 'Sticker';
+	@override String get ticket => 'Kaartje';
+	@override String get pop => 'Pop';
+	@override String get strata => 'Lagen';
+	@override String get facet => 'Facet';
+	@override String get tilde => 'Tilde';
 }
 
 // Path: common.ratingSource
@@ -2141,6 +2509,75 @@ class _Translations$common$ratingSource$nl extends Translations$common$ratingSou
 	@override String get trakt => 'Trakt';
 	@override String get rottenTomatoesCritic => 'Rotten Tomatoes-critici';
 	@override String get rottenTomatoesAudience => 'Rotten Tomatoes-publiek';
+	@override String get metacritic => 'Metacritic';
+	@override String get letterboxd => 'Letterboxd';
+}
+
+// Path: common.mediaKind
+class _Translations$common$mediaKind$nl extends Translations$common$mediaKind$en {
+	_Translations$common$mediaKind$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get movie => 'Film';
+	@override String get show => 'Serie';
+	@override String get season => 'Seizoen';
+	@override String get episode => 'Aflevering';
+	@override String get artist => 'Artiest';
+	@override String get album => 'Album';
+	@override String get track => 'Nummer';
+	@override String get collection => 'Collectie';
+	@override String get playlist => 'Afspeellijst';
+	@override String get clip => 'Clip';
+	@override String get photo => 'Foto';
+	@override String get folder => 'Map';
+}
+
+// Path: supporter.errors
+class _Translations$supporter$errors$nl extends Translations$supporter$errors$en {
+	_Translations$supporter$errors$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get storeUnavailable => 'Aankopen zijn niet beschikbaar. Controleer of je bent aangemeld bij de store en of aankopen op dit apparaat zijn toegestaan.';
+	@override String get productNotFound => 'Het Thema- en iconenpakket is momenteel niet beschikbaar in jouw store.';
+	@override String get productQueryFailed => 'De prijs kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.';
+	@override String get purchaseFailed => 'De aankoop is niet gelukt. Probeer het opnieuw.';
+	@override String get restoreFailed => 'De store kon niet worden bereikt om je aankoop te herstellen. Probeer het opnieuw.';
+	@override String get nothingToRestore => 'Er is geen aankoop van het Thema- en iconenpakket gevonden voor dit store-account.';
+}
+
+// Path: themeEditor.slots
+class _Translations$themeEditor$slots$nl extends Translations$themeEditor$slots$en {
+	_Translations$themeEditor$slots$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get bg => 'Achtergrond';
+	@override String get surface => 'Oppervlak';
+	@override String get outline => 'Rand';
+	@override String get text => 'Tekst';
+	@override String get textMuted => 'Secundaire tekst';
+	@override String get accent => 'Accent';
+}
+
+// Path: themeEditor.contrast
+class _Translations$themeEditor$contrast$nl extends Translations$themeEditor$contrast$en {
+	_Translations$themeEditor$contrast$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get textOnBg => 'Tekst op achtergrond';
+	@override String get textOnSurface => 'Tekst op oppervlak';
+	@override String get textMutedOnBg => 'Secundaire tekst op achtergrond';
+	@override String get textMutedOnSurface => 'Secundaire tekst op oppervlak';
+	@override String get accentOnBg => 'Accent op achtergrond';
+	@override String get accentOnSurface => 'Accent op oppervlak';
+	@override String get labelOnAccent => 'Knoptekst op accent';
 }
 
 // Path: hotkeys.actions
@@ -2190,7 +2627,105 @@ class _Translations$videoControls$pipErrors$nl extends Translations$videoControl
 	@override String get notSupported => 'Dit apparaat ondersteunt de beeld-in-beeldmodus niet';
 	@override String get voSwitchFailed => 'Omschakelen van de video-uitvoer voor beeld-in-beeld is mislukt';
 	@override String get failed => 'Beeld-in-beeld kon niet worden gestart';
+	@override String get prepareFailed => 'Beeld-in-beeld kon niet worden voorbereid';
 	@override String unknown({required Object error}) => 'Er is een fout opgetreden: ${error}';
+}
+
+// Path: accountPreferences.groups
+class _Translations$accountPreferences$groups$nl extends Translations$accountPreferences$groups$en {
+	_Translations$accountPreferences$groups$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get audioAndSubtitles => 'Audio en ondertitels';
+	@override String get libraryDisplay => 'Bibliotheek';
+	@override String get personalMedia => 'Persoonlijke media';
+}
+
+// Path: accountPreferences.subtitleModes
+class _Translations$accountPreferences$subtitleModes$nl extends Translations$accountPreferences$subtitleModes$en {
+	_Translations$accountPreferences$subtitleModes$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get none => 'Handmatig geselecteerd';
+	@override String get noneDescription => 'Schakel ondertitels nooit automatisch in.';
+	@override String get defaultMode => 'Trackvlaggen volgen';
+	@override String get defaultModeDescription => 'Gebruik de standaard- en geforceerde vlaggen die op elke ondertiteltrack zijn opgeslagen.';
+	@override String get always => 'Altijd ingeschakeld';
+	@override String get alwaysDescription => 'Schakel een ondertiteltrack in de voorkeurstaal in zodra er een beschikbaar is.';
+	@override String get onlyForced => 'Alleen geforceerde ondertitels';
+	@override String get onlyForcedDescription => 'Laad alleen de tracks die als geforceerd zijn gemarkeerd.';
+	@override String get smart => 'Weergeven bij anderstalig geluid';
+	@override String get smartDescription => 'Schakel ondertitels alleen in wanneer de audio in een andere taal is.';
+}
+
+// Path: accountPreferences.subtitleAccessibilityOptions
+class _Translations$accountPreferences$subtitleAccessibilityOptions$nl extends Translations$accountPreferences$subtitleAccessibilityOptions$en {
+	_Translations$accountPreferences$subtitleAccessibilityOptions$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get preferNonSdh => 'Voorkeur voor niet-SDH-ondertitels';
+	@override String get preferSdh => 'Voorkeur voor SDH-ondertitels';
+	@override String get onlySdh => 'Alleen SDH-ondertitels';
+	@override String get onlyNonSdh => 'Alleen niet-SDH-ondertitels';
+}
+
+// Path: accountPreferences.forcedSubtitleOptions
+class _Translations$accountPreferences$forcedSubtitleOptions$nl extends Translations$accountPreferences$forcedSubtitleOptions$en {
+	_Translations$accountPreferences$forcedSubtitleOptions$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get preferNonForced => 'Voorkeur voor niet-geforceerde ondertitels';
+	@override String get preferForced => 'Voorkeur voor geforceerde ondertitels';
+	@override String get onlyForced => 'Alleen geforceerde ondertitels';
+	@override String get onlyNonForced => 'Alleen niet-geforceerde ondertitels';
+}
+
+// Path: accountPreferences.watchedIndicatorOptions
+class _Translations$accountPreferences$watchedIndicatorOptions$nl extends Translations$accountPreferences$watchedIndicatorOptions$en {
+	_Translations$accountPreferences$watchedIndicatorOptions$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get none => 'Nooit';
+	@override String get moviesAndShows => 'Films en tv-series';
+	@override String get movies => 'Alleen films';
+	@override String get shows => 'Alleen tv-series';
+}
+
+// Path: accountPreferences.mediaReviewsOptions
+class _Translations$accountPreferences$mediaReviewsOptions$nl extends Translations$accountPreferences$mediaReviewsOptions$en {
+	_Translations$accountPreferences$mediaReviewsOptions$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get usersAndCritics => 'Gebruikers en critici';
+	@override String get usersOnly => 'Alleen gebruikers';
+	@override String get criticsOnly => 'Alleen critici';
+	@override String get nobody => 'Verborgen';
+}
+
+// Path: discover.person
+class _Translations$discover$person$nl extends Translations$discover$person$en {
+	_Translations$discover$person$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get born => 'Geboren';
+	@override String get died => 'Overleden';
+	@override String get birthplace => 'Geboorteplaats';
+	@override String dateWithAge({required Object date, required Object age}) => '${date} (${age} jaar)';
+	@override String dateWithAgeAtDeath({required Object date, required Object age}) => '${date} (op ${age}-jarige leeftijd)';
 }
 
 // Path: libraries.tabs
@@ -2239,6 +2774,7 @@ class _Translations$libraries$filterCategories$nl extends Translations$libraries
 	@override String get unwatched => 'Onbekeken';
 	@override String get unplayed => 'Niet afgespeeld';
 	@override String get favorites => 'Favorieten';
+	@override String get filePath => 'Bestandspad';
 }
 
 // Path: libraries.sortLabels
@@ -2268,6 +2804,44 @@ class _Translations$libraries$sortLabels$nl extends Translations$libraries$sortL
 	@override String get dateShared => 'Gedeeld op';
 	@override String get latestEpisodeAirDate => 'Laatste afleveringsuitzending';
 	@override String get lastEpisodeDateAdded => 'Datum laatst toegevoegde aflevering';
+	@override String get dateDownloaded => 'Gedownload op';
+	@override String get size => 'Grootte';
+	@override String get library => 'Bibliotheek';
+}
+
+// Path: libraries.advancedFilters
+class _Translations$libraries$advancedFilters$nl extends Translations$libraries$advancedFilters$en {
+	_Translations$libraries$advancedFilters$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get include => 'Opnemen';
+	@override String get exclude => 'Uitsluiten';
+	@override String get any => 'Maakt niet uit';
+	@override String get yes => 'Ja';
+	@override String get no => 'Nee';
+	@override String not({required Object value}) => 'Niet ${value}';
+	@override String valueCount({required Object count}) => '${count} geselecteerd';
+	@override String valueCountExcluded({required Object count}) => '${count} uitgesloten';
+	@override String get searchValues => 'Waarden zoeken';
+	@override String get noValues => 'Geen waarden';
+	@override String get matchContains => 'Bevat';
+	@override String get matchNotContains => 'Bevat niet';
+	@override String get matchIs => 'Is';
+	@override String get matchIsNot => 'Is niet';
+	@override String get matchBeginsWith => 'Begint met';
+	@override String get matchEndsWith => 'Eindigt op';
+	@override String get textHint => 'Typ om te filteren';
+	@override String get from => 'Van';
+	@override String get to => 'Tot';
+	@override String range({required Object from, required Object to}) => '${from} tot ${to}';
+	@override String atLeast({required Object value}) => '${value} en hoger';
+	@override String atMost({required Object value}) => 'Tot ${value}';
+	@override String dateLastDays({required Object count}) => 'Afgelopen ${count} dagen';
+	@override String get dateLastYear => 'Afgelopen jaar';
+	@override String dateOlderThanDays({required Object count}) => 'Ouder dan ${count} dagen';
+	@override String get dateOlderThanYear => 'Ouder dan een jaar';
 }
 
 // Path: explore.rows
@@ -2419,6 +2993,7 @@ class _Translations$explore$creditRole$nl extends Translations$explore$creditRol
 	final TranslationsNl _root; // ignore: unused_field
 
 	// Translations
+	@override String get actor => 'Acteur';
 	@override String get director => 'Regisseur';
 	@override String get writer => 'Schrijver';
 	@override String get producer => 'Producent';
@@ -2435,7 +3010,7 @@ class _Translations$explore$relation$nl extends Translations$explore$relation$en
 	// Translations
 	@override String get prequel => 'Prequel';
 	@override String get sequel => 'Sequel';
-	@override String get sideStory => 'Side story';
+	@override String get sideStory => 'Zijverhaal';
 	@override String get spinOff => 'Spin-off';
 	@override String get alternativeVersion => 'Alternatieve versie';
 	@override String get summary => 'Samenvatting';
@@ -2462,7 +3037,7 @@ class _Translations$explore$detail$nl extends Translations$explore$detail$en {
 	@override String addedOn({required Object date}) => 'Toegevoegd op ${date}';
 	@override String get yourRating => 'Jouw beoordeling';
 	@override String get budget => 'Budget';
-	@override String get revenue => 'Box office';
+	@override String get revenue => 'Opbrengst';
 	@override String get contentAdvisory => 'Leeftijdsadvies';
 	@override String get tags => 'Tags';
 	@override String get revealSpoilerTags => 'Spoilertags tonen';
@@ -2470,6 +3045,8 @@ class _Translations$explore$detail$nl extends Translations$explore$detail$en {
 	@override String get watchOn => 'Bekijk op';
 	@override String get watchTrailer => 'Trailer bekijken';
 	@override String openOn({required Object site}) => 'Openen op ${site}';
+	@override String get trailerUnavailable => 'Kan de trailer niet openen op dit apparaat';
+	@override String get linkUnavailable => 'Kan de link niet openen op dit apparaat';
 	@override String get crew => 'Crew';
 	@override String get ratings => 'Beoordelingen';
 	@override String get schedule => 'Uitzendschema';
@@ -2485,6 +3062,23 @@ class _Translations$explore$detail$nl extends Translations$explore$detail$en {
 	@override String get background => 'Achtergrond';
 }
 
+// Path: liveTv.recordSettings
+class _Translations$liveTv$recordSettings$nl extends Translations$liveTv$recordSettings$en {
+	_Translations$liveTv$recordSettings$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get startEarly => 'Eerder beginnen (seconden)';
+	@override String get endLate => 'Later stoppen (seconden)';
+	@override String get newOnly => 'Alleen nieuwe afleveringen';
+	@override String get anyChannel => 'Op elke zender opnemen';
+	@override String get anyTime => 'Op elk tijdstip opnemen';
+	@override String get skipInLibrary => 'Afleveringen overslaan die al in de bibliotheek staan';
+	@override String get keepUpTo => 'Te bewaren afleveringen';
+	@override String get keepUpToHint => '0 bewaart alle afleveringen';
+}
+
 // Path: music.discography
 class _Translations$music$discography$nl extends Translations$music$discography$en {
 	_Translations$music$discography$nl._(TranslationsNl root) : this._root = root, super.internal(root);
@@ -2495,6 +3089,77 @@ class _Translations$music$discography$nl extends Translations$music$discography$
 	@override String get singlesAndEps => 'Singles en EP\'s';
 	@override String get live => 'Live';
 	@override String get compilations => 'Compilaties';
+}
+
+// Path: watchTogether.notices
+class _Translations$watchTogether$notices$nl extends Translations$watchTogether$notices$en {
+	_Translations$watchTogether$notices$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String pressedPlay({required Object name}) => '${name} heeft op afspelen gedrukt';
+	@override String get playbackStarted => 'Afspelen gestart';
+	@override String paused({required Object name}) => '${name} heeft gepauzeerd';
+	@override String get playbackPaused => 'Afspelen gepauzeerd';
+	@override String jumpedTo({required Object name, required Object position}) => '${name} is naar ${position} gesprongen';
+	@override String roomJumpedTo({required Object position}) => 'Naar ${position} gesprongen';
+	@override String changedSpeed({required Object name, required Object speed}) => '${name} heeft de snelheid op ${speed} gezet';
+	@override String speedChanged({required Object speed}) => 'Snelheid ingesteld op ${speed}';
+	@override String startedMedia({required Object name, required Object title}) => '${name} heeft ${title} gestart';
+	@override String mediaStarted({required Object title}) => 'Speelt nu: ${title}';
+	@override String stoppedMedia({required Object name}) => '${name} heeft de video gestopt';
+	@override String get mediaStopped => 'De video is gestopt';
+	@override String waitingFor({required Object name}) => 'Wachten op ${name}...';
+	@override String get waitingForSomeone => 'Wachten tot iedereen bij is...';
+	@override String get finished => 'Afgelopen';
+	@override String hostChangedTo({required Object name}) => '${name} is nu de host';
+	@override String get youAreNowHost => 'Jij bent nu de host';
+	@override String joined({required Object name}) => '${name} is toegetreden';
+	@override String left({required Object name}) => '${name} heeft de sessie verlaten';
+	@override String get controlRefused => 'Alleen de host kan het afspelen bedienen';
+	@override String get searchFailed => 'Op sommige servers kon niet naar de video van de kamer worden gezocht';
+	@override String get playBlocked => 'Druk op afspelen om te beginnen';
+	@override String get shareFailed => 'Kan deze video niet met de kamer delen';
+	@override String get downloadNotShared => 'Downloads worden niet met de kamer gedeeld zolang hun server offline is';
+	@override String get openFailed => 'Kan de video van de kamer niet openen';
+}
+
+// Path: watchTogether.ended
+class _Translations$watchTogether$ended$nl extends Translations$watchTogether$ended$en {
+	_Translations$watchTogether$ended$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get ended => 'De host heeft de kamer gesloten';
+	@override String get kicked => 'Je bent uit de kamer verwijderd';
+	@override String get expired => 'De kamer is verlopen';
+	@override String get replaced => 'Je neemt op een ander apparaat deel aan deze kamer';
+	@override String get lost => 'Verbinding met de kamer verbroken';
+}
+
+// Path: watchTogether.errors
+class _Translations$watchTogether$errors$nl extends Translations$watchTogether$errors$en {
+	_Translations$watchTogether$errors$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get invalidCode => 'Dat is geen kamercode. Codes bestaan uit 6 letters en cijfers, zonder 0, 1, I, L of O.';
+	@override String get roomNotFound => 'Er is geen kamer met die code. Mogelijk is de kamer gesloten.';
+	@override String get roomFull => 'Die kamer is vol.';
+	@override String get roomLocked => 'De host heeft die kamer vergrendeld.';
+	@override String get relayFull => 'Samen kijken is momenteel druk. Probeer het later opnieuw.';
+	@override String get unreachable => 'Kan de relay voor Samen kijken niet bereiken. Controleer je verbinding.';
+	@override String get rateLimited => 'Te veel pogingen. Wacht even en probeer het opnieuw.';
+	@override String get clientBlocked => 'Deze versie van Plezy kan de relay niet gebruiken. Werk de app bij.';
+	@override String get forbidden => 'Alleen de host kan dat doen.';
+	@override String get notInRoom => 'Je zit niet in een kamer.';
+	@override String get alreadyInRoom => 'Je zit al in een kamer.';
+	@override String get resumeFailed => 'Kan niet opnieuw deelnemen aan de kamer.';
+	@override String get unsupported => 'De relay ondersteunt dit niet.';
+	@override String get generic => 'Er is iets misgegaan. Probeer het opnieuw.';
 }
 
 // Path: downloads.backgroundWarning
@@ -2532,6 +3197,17 @@ class _Translations$downloads$backgroundWarning$nl extends Translations$download
 	@override String get linkUnavailable => 'Kan dontkillmyapp.com niet openen op dit apparaat';
 }
 
+// Path: downloads.groupings
+class _Translations$downloads$groupings$nl extends Translations$downloads$groupings$en {
+	_Translations$downloads$groupings$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get library => 'Bibliotheek';
+	@override String get collections => 'Collecties';
+}
+
 // Path: companionRemote.session
 class _Translations$companionRemote$session$nl extends Translations$companionRemote$session$en {
 	_Translations$companionRemote$session$nl._(TranslationsNl root) : this._root = root, super.internal(root);
@@ -2550,6 +3226,7 @@ class _Translations$companionRemote$session$nl extends Translations$companionRem
 	@override String get startServer => 'Server starten';
 	@override String get stopServer => 'Server stoppen';
 	@override String get minimize => 'Minimaliseren';
+	@override String get manualAddressHint => 'Handmatig verbindingsadres:';
 }
 
 // Path: companionRemote.pairing
@@ -2643,6 +3320,17 @@ class _Translations$services$names$nl extends Translations$services$names$en {
 	@override String get mdblist => 'MDBList';
 }
 
+// Path: services.simklReconnect
+class _Translations$services$simklReconnect$nl extends Translations$services$simklReconnect$en {
+	_Translations$services$simklReconnect$nl._(TranslationsNl root) : this._root = root, super.internal(root);
+
+	final TranslationsNl _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'Simkl opnieuw verbinden';
+	@override String get subtitle => 'Simkl stopt met de aanmeldmethode die deze verbinding gebruikt. Bij opnieuw verbinden wordt simkl.com geopend om Plezy goed te keuren — Plezy ziet je wachtwoord nooit. Je kijkgeschiedenis blijft op Simkl.';
+}
+
 // Path: services.deviceCode
 class _Translations$services$deviceCode$nl extends Translations$services$deviceCode$en {
 	_Translations$services$deviceCode$nl._(TranslationsNl root) : this._root = root, super.internal(root);
@@ -2711,6 +3399,37 @@ extension on TranslationsNl {
 	dynamic _flatMapFunction(String path) {
 		return switch (path) {
 			'app.title' => 'Plezy',
+			'appIcon.title' => 'App-icoon',
+			'appIcon.defaultIcon' => 'Standaard',
+			'appIcon.current' => 'Huidig icoon',
+			'appIcon.locked' => 'Onderdeel van het Thema- en iconenpakket',
+			'appIcon.lockedHint' => 'Alternatieve iconen zijn onderdeel van het Thema- en iconenpakket.',
+			'appIcon.changeFailed' => 'Het app-icoon kon niet worden gewijzigd',
+			'appIcon.launcherHint' => 'Het nieuwe icoon verschijnt op je beginscherm zodra je Plezy verlaat.',
+			'appIcon.tvLauncherHint' => 'De nieuwe banner verschijnt zodra je Plezy verlaat. Android TV kan de oude blijven tonen totdat de tv opnieuw is opgestart.',
+			'appIcon.names.midnight' => 'Middernacht',
+			'appIcon.names.ember' => 'Sintel',
+			'appIcon.names.paper' => 'Papier',
+			'appIcon.names.oled' => 'OLED',
+			'appIcon.names.line' => 'Lijn',
+			'appIcon.names.ocean' => 'Oceaan',
+			'appIcon.names.ultraviolet' => 'Ultraviolet',
+			'appIcon.names.matcha' => 'Matcha',
+			'appIcon.names.sunset' => 'Zonsondergang',
+			'appIcon.names.gold' => 'Goud',
+			'appIcon.names.titanium' => 'Titanium',
+			'appIcon.names.glass' => 'Glas',
+			'appIcon.names.crt' => 'CRT',
+			'appIcon.names.vhs' => 'VHS',
+			'appIcon.names.synthwave' => 'Synthwave',
+			'appIcon.names.pixel' => 'Pixel',
+			'appIcon.names.neon' => 'Neon',
+			'appIcon.names.sticker' => 'Sticker',
+			'appIcon.names.ticket' => 'Kaartje',
+			'appIcon.names.pop' => 'Pop',
+			'appIcon.names.strata' => 'Lagen',
+			'appIcon.names.facet' => 'Facet',
+			'appIcon.names.tilde' => 'Tilde',
 			'auth.signInWithPlex' => 'Inloggen met Plex',
 			'auth.showQRCode' => 'Toon QR-code',
 			'auth.authenticate' => 'Authenticeren',
@@ -2720,6 +3439,7 @@ extension on TranslationsNl {
 			'auth.useBrowser' => 'Gebruik browser',
 			'auth.or' => 'of',
 			'auth.connectToMediaBrowser' => ({required Object product}) => 'Verbinding maken met ${product}',
+			'auth.quickConnect' => 'Quick Connect',
 			'auth.useQuickConnect' => 'Quick Connect gebruiken',
 			'auth.quickConnectInstructions' => 'Open Quick Connect in Jellyfin en voer deze code in.',
 			'auth.quickConnectWaiting' => 'Wachten op goedkeuring…',
@@ -2759,6 +3479,7 @@ extension on TranslationsNl {
 			'common.mute' => 'Dempen',
 			'common.ok' => 'OK',
 			'common.off' => 'Uit',
+			'common.options' => 'Opties',
 			'common.seasonNumber' => ({required Object number}) => 'Seizoen ${number}',
 			'common.episodeNumberTitle' => ({required Object number, required Object title}) => 'Aflevering ${number} - ${title}',
 			'common.chapterNumber' => ({required Object number}) => 'Hoofdstuk ${number}',
@@ -2783,9 +3504,23 @@ extension on TranslationsNl {
 			'common.ratingSource.trakt' => 'Trakt',
 			'common.ratingSource.rottenTomatoesCritic' => 'Rotten Tomatoes-critici',
 			'common.ratingSource.rottenTomatoesAudience' => 'Rotten Tomatoes-publiek',
+			'common.ratingSource.metacritic' => 'Metacritic',
+			'common.ratingSource.letterboxd' => 'Letterboxd',
 			'common.notAvailable' => 'N/A',
 			'common.url' => 'URL',
 			'common.letterKeys' => 'ABC',
+			'common.mediaKind.movie' => 'Film',
+			'common.mediaKind.show' => 'Serie',
+			'common.mediaKind.season' => 'Seizoen',
+			'common.mediaKind.episode' => 'Aflevering',
+			'common.mediaKind.artist' => 'Artiest',
+			'common.mediaKind.album' => 'Album',
+			'common.mediaKind.track' => 'Nummer',
+			'common.mediaKind.collection' => 'Collectie',
+			'common.mediaKind.playlist' => 'Afspeellijst',
+			'common.mediaKind.clip' => 'Clip',
+			'common.mediaKind.photo' => 'Foto',
+			'common.mediaKind.folder' => 'Map',
 			'screens.licenses' => 'Licenties',
 			'screens.switchProfile' => 'Wissel van profiel',
 			'screens.subtitleStyling' => 'Ondertitelopmaak',
@@ -2798,6 +3533,29 @@ extension on TranslationsNl {
 			'update.viewRelease' => 'Bekijk release',
 			'update.latestVersion' => 'Je hebt de nieuwste versie',
 			'update.checkFailed' => 'Kon niet controleren op updates',
+			'supporter.title' => 'Thema- en iconenpakket',
+			'supporter.intro' => 'Een optionele eenmalige aankoop met cosmetische extra\'s:',
+			'supporter.presetThemes' => 'Kant-en-klare thema\'s',
+			'supporter.presetThemesDescription' => 'Sintel, Gletsjer, Woud, Pruim en Papier',
+			'supporter.customTheme' => 'Aangepast thema',
+			'supporter.customThemeDescription' => 'Kies elke kleur zelf',
+			'supporter.appIcons' => 'App-iconen',
+			'supporter.appIconsDescription' => 'Kies een alternatief Plezy-icoon',
+			'supporter.buy' => ({required Object price}) => 'Kopen voor ${price}',
+			'supporter.loadingPrice' => 'Prijs laden...',
+			'supporter.restore' => 'Aankopen herstellen',
+			'supporter.pending' => 'Je aankoop wacht op betaling of goedkeuring. De extra\'s worden ontgrendeld zodra de store de aankoop afrondt.',
+			'supporter.thankYouTitle' => 'Bedankt voor je aankoop',
+			'supporter.thankYouBody' => 'Het Thema- en iconenpakket is ontgrendeld.',
+			'supporter.tileSubtitle' => 'Ontgrendel thema\'s en app-iconen met een eenmalige aankoop',
+			'supporter.tileSubtitleThemesOnly' => 'Ontgrendel thema\'s met een eenmalige aankoop',
+			'supporter.tileUnlocked' => 'Ontgrendeld — bedankt voor je aankoop',
+			'supporter.errors.storeUnavailable' => 'Aankopen zijn niet beschikbaar. Controleer of je bent aangemeld bij de store en of aankopen op dit apparaat zijn toegestaan.',
+			'supporter.errors.productNotFound' => 'Het Thema- en iconenpakket is momenteel niet beschikbaar in jouw store.',
+			'supporter.errors.productQueryFailed' => 'De prijs kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.',
+			'supporter.errors.purchaseFailed' => 'De aankoop is niet gelukt. Probeer het opnieuw.',
+			'supporter.errors.restoreFailed' => 'De store kon niet worden bereikt om je aankoop te herstellen. Probeer het opnieuw.',
+			'supporter.errors.nothingToRestore' => 'Er is geen aankoop van het Thema- en iconenpakket gevonden voor dit store-account.',
 			'settings.title' => 'Instellingen',
 			'settings.supportDeveloper' => 'Steun Plezy',
 			'settings.supportDeveloperDescription' => 'Doneer via Liberapay om de ontwikkeling te steunen',
@@ -2821,10 +3579,19 @@ extension on TranslationsNl {
 			'settings.lightTheme' => 'Licht',
 			'settings.darkTheme' => 'Donker',
 			'settings.oledTheme' => 'OLED',
+			'settings.emberTheme' => 'Sintel',
+			'settings.glacierTheme' => 'Gletsjer',
+			'settings.forestTheme' => 'Woud',
+			'settings.plumTheme' => 'Pruim',
+			'settings.paperTheme' => 'Papier',
 			'settings.libraryDensity' => 'Bibliotheekdichtheid',
 			'settings.displayScale' => 'Weergaveschaal',
 			'settings.compact' => 'Compact',
 			'settings.comfortable' => 'Comfortabel',
+			'settings.gridSpacing' => 'Rasterafstand',
+			'settings.gridSpacingTight' => 'Compact',
+			'settings.gridSpacingNormal' => 'Normaal',
+			'settings.gridSpacingSpacious' => 'Ruim',
 			'settings.tvCornerSpotlightBackdrop' => 'Uitgelichte achtergrond in de hoek',
 			'settings.tvCornerSpotlightBackdropDescription' => 'Toon de uitgelichte afbeelding rechtsboven in plaats van schermvullend',
 			'settings.viewMode' => 'Weergavemodus',
@@ -2847,6 +3614,8 @@ extension on TranslationsNl {
 			'settings.alwaysKeepSidebarOpenDescription' => 'Zijbalk blijft uitgevouwen en inhoudsgebied past zich aan',
 			'settings.showUnwatchedCount' => 'Aantal ongekeken tonen',
 			'settings.showUnwatchedCountDescription' => 'Toon aantal ongekeken afleveringen bij series en seizoenen',
+			'settings.showWatchedIndicators' => 'Bekeken-markeringen tonen',
+			'settings.showWatchedIndicatorsDescription' => 'Toon een vinkje op bekeken films, series en afleveringen',
 			'settings.showEpisodeNumberOnCards' => 'Afleveringsnummer op kaarten tonen',
 			'settings.showEpisodeNumberOnCardsDescription' => 'Toon seizoen- en afleveringsnummer op afleveringskaarten',
 			'settings.showSeasonPostersOnTabs' => 'Toon seizoensposters op tabbladen',
@@ -2868,16 +3637,19 @@ extension on TranslationsNl {
 			'settings.mpv' => 'mpv',
 			'settings.hardwareDecoding' => 'Hardwaredecodering',
 			'settings.hardwareDecodingDescription' => 'Gebruik hardwareversnelling indien beschikbaar',
-			'settings.bufferSize' => 'Buffergrootte',
-			'settings.bufferSizeMB' => ({required Object size}) => '${size}MB',
-			'settings.bufferSizeAuto' => 'Automatisch (aanbevolen)',
-			'settings.bufferSizeWarning' => ({required Object heap, required Object size}) => '${heap}MB geheugen beschikbaar. Een buffer van ${size}MB kan afspelen beïnvloeden.',
 			'settings.playbackBuffer' => 'Afspeelbuffer',
 			'settings.playbackBufferAuto' => 'Auto (aanbevolen)',
 			'settings.playbackBufferLarge' => 'Groot',
 			'settings.playbackBufferExtraLarge' => 'Extra groot',
 			'settings.playbackBufferDescription' => 'Buffert meer tegen onstabiele verbindingen. Ook beperkt door de buffergrootte.',
 			'settings.defaultQualityTitle' => 'Standaardkwaliteit',
+			'settings.cellularQualityTitle' => 'Standaardkwaliteit bij mobiele data',
+			'settings.cellularQualitySameAsDefault' => 'Zelfde als standaardkwaliteit',
+			'settings.directPlayCoveredQuality' => 'Kleinere video\'s op originele kwaliteit afspelen',
+			'settings.directPlayCoveredQualityDescription' => 'Speel video\'s die al binnen de kwaliteitslimiet vallen direct af in plaats van ze te transcoderen',
+			'settings.videoCodecs' => 'Videocodecs',
+			'settings.videoCodecsDescription' => 'Niet-aangevinkte codecs worden door de server getranscodeerd',
+			'settings.videoCodecsAlwaysAccepted' => 'Altijd geaccepteerd',
 			'settings.musicQualityTitle' => 'Muziekkwaliteit',
 			'settings.subtitleStyling' => 'Ondertitelopmaak',
 			'settings.subtitleStylingDescription' => 'Pas de weergave van ondertitels aan',
@@ -2889,8 +3661,11 @@ extension on TranslationsNl {
 			'settings.minutesUnit' => ({required Object minutes}) => '${minutes} minuten',
 			'settings.rememberTrackSelections' => 'Trackselecties per serie of film onthouden',
 			'settings.rememberTrackSelectionsDescription' => 'Onthoud audio- en ondertitelkeuzes per titel',
+			'settings.rememberTrackSelectionsBackendRule' => 'Plex slaat elke keuze per bestand op de server op; Jellyfin schakelt ook de accountoptie \'Selecties onthouden\' in; Emby wordt niet ondersteund',
 			'settings.followServerTrackSelections' => 'Trackselecties van de server per aflevering gebruiken',
 			'settings.followServerTrackSelectionsDescription' => 'Pas bij het wisselen van aflevering de op de server geselecteerde audio en ondertitels toe in plaats van de huidige keuze over te nemen',
+			'settings.resumeMusicOnLaunch' => 'Muzieksessie onthouden',
+			'settings.resumeMusicOnLaunchDescription' => 'Open bij het starten van de app het laatste nummer gepauzeerd waar het gebleven was',
 			'settings.showChapterMarkersOnTimeline' => 'Hoofdstukmarkeringen op tijdlijn tonen',
 			'settings.showChapterMarkersOnTimelineDescription' => 'Verdeel de tijdlijn bij hoofdstukgrenzen',
 			'settings.specialsOrdering' => 'Specials in afleveringsvolgorde',
@@ -2906,7 +3681,7 @@ extension on TranslationsNl {
 			'settings.videoPlayerNavigation' => 'Videospelernavigatie',
 			'settings.videoPlayerNavigationDescription' => 'Gebruik de pijltjestoetsen om door de videospelerbediening te navigeren',
 			'settings.watchTogetherRelay' => 'Relay voor Samen kijken',
-			'settings.watchTogetherRelayDescription' => 'Stel een aangepaste relay in. Iedereen moet dezelfde server gebruiken.',
+			'settings.watchTogetherRelayDescription' => 'Openbare Open Watch Party-relays, tenzij je een eigen relay instelt',
 			'settings.watchTogetherRelayHint' => 'https://mijn-relay.voorbeeld.nl',
 			'settings.watchTogetherRelayInvalid' => 'Voer een geldige HTTP- of HTTPS-basis-URL voor de relay in.',
 			'settings.crashReporting' => 'Crashrapportage',
@@ -2932,6 +3707,7 @@ extension on TranslationsNl {
 			'settings.importSettingsInvalidFile' => 'Dit bestand is geen geldige Plezy-export',
 			'settings.importSettingsNoUser' => 'Meld je aan voordat je instellingen importeert',
 			'settings.shortcutsReset' => 'Sneltoetsen gereset naar standaard',
+			'settings.resetShortcutsConfirm' => 'Hiermee worden je aangepaste sneltoetsen vervangen door de standaardinstellingen. Doorgaan?',
 			'settings.about' => 'Over',
 			'settings.aboutDescription' => 'App-informatie en licenties',
 			'settings.updates' => 'Updates',
@@ -2944,11 +3720,24 @@ extension on TranslationsNl {
 			'settings.shortcutAlreadyAssigned' => ({required Object action}) => 'Sneltoets al toegewezen aan ${action}',
 			'settings.shortcutUpdated' => ({required Object action}) => 'Sneltoets bijgewerkt voor ${action}',
 			'settings.saveFailed' => 'Wijzigingen konden niet worden opgeslagen. Probeer het opnieuw.',
-			'settings.autoSkip' => 'Automatisch overslaan',
-			'settings.autoSkipIntro' => 'Intro automatisch overslaan',
-			'settings.autoSkipIntroDescription' => 'Intromarkeringen na enkele seconden automatisch overslaan',
-			'settings.autoSkipCredits' => 'Aftiteling automatisch overslaan',
-			'settings.autoSkipCreditsDescription' => 'Aftiteling automatisch overslaan en de volgende aflevering afspelen',
+			'settings.autoPlayAndSkip' => 'Automatisch afspelen en overslaan',
+			'settings.autoPlayNextEpisode' => 'Volgende aflevering automatisch afspelen',
+			'settings.autoPlayNextEpisodeDescription' => 'Start de volgende aflevering automatisch wanneer een aflevering eindigt',
+			'settings.shuffleStartsFromBeginning' => 'Willekeurig afspelen begint vooraan',
+			'settings.shuffleStartsFromBeginningDescription' => 'Start elke aflevering bij willekeurig afspelen vanaf het begin in plaats van te hervatten',
+			'settings.playNextCountdown' => 'Aftellen voor volgende aflevering',
+			'settings.playNextCountdownImmediate' => 'Direct afspelen',
+			'settings.skipIntroMode' => 'Intro overslaan',
+			'settings.skipIntroModeOffDescription' => 'Speel intro\'s normaal af zonder overslaan-knop',
+			'settings.skipIntroModeButtonDescription' => 'Toon een overslaan-knop wanneer een intro begint',
+			'settings.skipIntroModeAutoDescription' => 'Sla intro\'s automatisch over na de onderstaande vertraging',
+			'settings.skipCreditsMode' => 'Aftiteling overslaan',
+			'settings.skipCreditsModeOffDescription' => 'Speel de aftiteling normaal af zonder overslaan-knop',
+			'settings.skipCreditsModeButtonDescription' => 'Toon een overslaan-knop wanneer de aftiteling begint',
+			'settings.skipCreditsModeAutoDescription' => 'Sla de aftiteling automatisch over en speel de volgende aflevering af',
+			'settings.skipMarkerModeOff' => 'Uit',
+			'settings.skipMarkerModeButton' => 'Knop tonen',
+			'settings.skipMarkerModeAuto' => 'Automatisch',
 			'settings.forceSkipMarkerFallback' => 'Reservemarkeringen afdwingen',
 			'settings.forceSkipMarkerFallbackDescription' => 'Gebruik patronen in hoofdstuktitels, zelfs wanneer Plex markeringen heeft',
 			'settings.autoSkipDelay' => 'Vertraging voor automatisch overslaan',
@@ -2985,22 +3774,34 @@ extension on TranslationsNl {
 			'settings.manageLibrariesDescription' => 'Bibliotheken herordenen en verbergen',
 			'settings.companionRemoteServer' => 'Companion Remote-server',
 			'settings.companionRemoteServerDescription' => 'Sta mobiele apparaten op je netwerk toe om deze app te bedienen',
+			'settings.companionRemoteServerStartFailed' => 'Kan de Companion Remote-server niet starten',
+			'settings.companionRemoteServerStopFailed' => 'Kan de Companion Remote-server niet stoppen',
 			'settings.autoPip' => 'Automatische beeld-in-beeld',
 			'settings.autoPipDescription' => 'Schakel over naar beeld-in-beeld als je tijdens het afspelen de app verlaat',
 			'settings.matchContentFrameRate' => 'Inhoudsframesnelheid afstemmen',
 			'settings.matchContentFrameRateDescription' => 'Stem schermverversing af op videocontent',
+			'settings.matchContentResolution' => 'Aanpassen aan resolutie van content',
+			'settings.matchContentResolutionDescription' => 'Schakelt het beeldscherm naar de eigen resolutie van de video, zodat je tv het opschalen doet. Menu\'s en ondertitels worden tijdens het afspelen ook opgeschaald',
 			'settings.matchRefreshRate' => 'Verversingssnelheid afstemmen',
 			'settings.matchRefreshRateDescription' => 'Stem schermverversing af in volledig scherm',
 			'settings.matchDynamicRange' => 'Dynamisch bereik afstemmen',
 			'settings.matchDynamicRangeDescription' => 'Schakel HDR in voor HDR-content en daarna terug naar SDR',
 			'settings.displaySwitchDelay' => 'Vertraging bij schermwisseling',
 			'settings.tunneledPlayback' => 'Getunnelde weergave',
-			'settings.tunneledPlaybackDescription' => 'Gebruik videotunneling. Schakel uit als HDR-afspelen zwart beeld geeft.',
+			'settings.tunneledPlaybackDescription' => 'Gebruik videotunneling. Schakel uit als HDR-afspelen zwart beeld geeft of beweging hapert.',
 			'settings.audioPassthrough' => 'Audio-doorvoer',
 			'settings.audioPassthroughDescription' => 'Stuur Dolby/DTS-audio zonder hercodering naar je receiver of tv en behoud surroundgeluid. Schakel uit als je geen geluid hebt.',
-			'settings.audioPassthroughDescriptionAppleTv' => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. DTS en TrueHD worden nog steeds als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.',
-			'settings.audioDownmix' => 'Downmixen naar stereo',
-			'settings.audioDownmixDescription' => 'Mix surroundgeluid terug naar twee kanalen voor stereoluidsprekers of een koptelefoon',
+			'settings.audioPassthroughDescriptionApple' => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. DTS en TrueHD worden nog steeds als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.',
+			'settings.audioPassthroughDescriptionAppleSpatial' => 'Gebruik de ingebouwde Dolby-decoder van Apple voor Dolby Digital Plus, inclusief Atmos. Op iOS, iPadOS en tvOS 26 of nieuwer worden TrueHD Atmos en DTS:X als ruimtelijke audio afgespeeld. Andere DTS- en TrueHD-sporen worden als meerkanaals-PCM afgespeeld. Schakel dit uit als je geen geluid hoort.',
+			'settings.audioPassthroughOverriddenByNormalization' => 'Uit zolang volumenormalisatie aan staat',
+			'settings.audioChannelLimit' => 'Audiokanalen',
+			'settings.audioChannelLimitDescription' => 'Downmix gedecodeerde audio voor luidsprekers, koptelefoons of HDMI-opstellingen die niet elk kanaal kunnen afspelen',
+			'settings.audioChannelLimitOriginal' => 'Origineel',
+			'settings.audioChannelLimitOriginalDescription' => 'Speel elk kanaal van het spoor af',
+			'settings.audioChannelLimitSurround51' => 'Tot 5.1',
+			'settings.audioChannelLimitSurround51Description' => 'Downmix 7.1 naar 5.1 voor tv\'s en receivers die alleen 5.1-PCM accepteren. Doorvoer wordt niet beïnvloed.',
+			'settings.audioChannelLimitStereo' => 'Stereo',
+			'settings.audioChannelLimitStereoDescription' => 'Downmix naar twee kanalen voor stereoluidsprekers of koptelefoons. Schakelt doorvoer uit.',
 			'settings.downmixCenterBoost' => 'Versterking middenkanaal',
 			'settings.downmixCenterBoostValue' => ({required Object db}) => '${db} dB',
 			'settings.downmixCenterBoostLabel' => 'Versterking (dB)',
@@ -3008,7 +3809,7 @@ extension on TranslationsNl {
 			'settings.audioDownmixNormalize' => 'Volume normaliseren bij downmix',
 			'settings.audioDownmixNormalizeDescription' => 'Verlaagt de mix om clipping te voorkomen. Zet uit om het originele volume te behouden (kan vervormen bij luide scènes).',
 			'settings.dvConversionMode' => 'Dolby Vision-conversie',
-			'settings.dvConversionModeDescription' => 'Kies hoe ExoPlayer Dolby Vision Profile 7-bestanden verwerkt.',
+			'settings.dvConversionModeDescription' => 'Kies hoe Dolby Vision Profile 7-bestanden worden verwerkt.',
 			'settings.dvConversionAuto' => 'Automatisch',
 			'settings.dvConversionNative' => 'Native / uitgeschakeld',
 			'settings.dvConversionDv81' => 'P7 → P8.1',
@@ -3017,6 +3818,24 @@ extension on TranslationsNl {
 			'settings.dvConversionNativeDescription' => 'Dwing native DV7 af en voorkom een nieuwe poging met DV-conversie',
 			'settings.dvConversionDv81Description' => 'Dwing directe RPU-conversie naar Dolby Vision-profiel 8.1 af',
 			'settings.dvConversionHevcStripDescription' => 'Verwijder Dolby Vision RPU/EL-lagen en bied gewone HEVC aan',
+			'settings.disableDolbyVision' => 'Dolby Vision uitschakelen',
+			'settings.disableDolbyVisionDescription' => 'Speel de HDR10- of HLG-laag van het bestand af in plaats van Dolby Vision, indien aanwezig',
+			'settings.hdrSdrConversion' => 'HDR-naar-SDR-conversie',
+			'settings.hdrSdrConversionDescription' => 'Kies wat HDR-video omzet als het scherm geen HDR kan weergeven.',
+			'settings.hdrSdrConversionAuto' => 'Automatisch',
+			'settings.hdrSdrConversionAutoDescription' => 'Apparaat vanaf Android 9, speler op oudere versies',
+			'settings.hdrSdrConversionDevice' => 'Apparaat',
+			'settings.hdrSdrConversionDeviceDescription' => 'De videohardware van het apparaat zet het om. Het snelst, maar de kleuren hangen af van het apparaat',
+			'settings.hdrSdrConversionPlayer' => 'Speler',
+			'settings.hdrSdrConversionPlayerDescription' => 'De speler zet het om. Consistente kleuren, maar 4K kan haperen op eenvoudige tv-boxen',
+			'settings.deinterlace' => 'Deinterlacing',
+			'settings.deinterlaceDescription' => 'Verwijder kamartefacten uit interlaced video (alleen mpv-speler)',
+			'settings.deinterlaceOff' => 'Uit',
+			'settings.deinterlaceOffDescription' => 'Toon interlaced video zoals deze wordt gedecodeerd',
+			'settings.deinterlaceVideo' => 'Video',
+			'settings.deinterlaceVideoDescription' => 'Maak van elk veld een volledig beeld. Voor video die voor tv is opgenomen, zoals sport, nieuws en concerten',
+			'settings.deinterlaceFilm' => 'Film',
+			'settings.deinterlaceFilmDescription' => 'Herstel de originele beelden van film en animatie die met telecine naar 29,97 fps zijn omgezet, gebruikelijk op NTSC-DVD\'s. Video die voor tv is opgenomen, gaat haperen. Live-tv gebruikt Video',
 			'settings.requireProfileSelectionOnOpen' => 'Vraag om profiel bij openen',
 			'settings.requireProfileSelectionOnOpenDescription' => 'Toon profielselectie telkens wanneer de app wordt geopend',
 			'settings.forceTvMode' => 'Tv-modus afdwingen',
@@ -3034,30 +3853,90 @@ extension on TranslationsNl {
 			'settings.showExploreTabDescription' => 'Toon het tabblad Ontdekken met content uit Plex Discover en gekoppelde trackers',
 			'settings.liveTvDefaultFavorites' => 'Standaard favoriete zenders',
 			'settings.liveTvDefaultFavoritesDescription' => 'Toon alleen favoriete zenders bij het openen van Live TV',
+			'settings.general' => 'Algemeen',
+			'settings.generalDescription' => 'Taal, opstart- en venstergedrag',
+			'settings.languageAndRegion' => 'Taal en regio',
+			'settings.startup' => 'Opstarten',
 			'settings.display' => 'Weergave',
+			'settings.libraryAndCards' => 'Bibliotheek en kaarten',
 			'settings.homeScreen' => 'Startscherm',
 			'settings.navigation' => 'Navigatie',
 			'settings.window' => 'Venster',
-			'settings.content' => 'Inhoud',
+			'settings.liveTv' => 'Live-tv',
 			'settings.player' => 'Speler',
-			'settings.subtitlesAndConfig' => 'Ondertitels en instellingen',
+			'settings.videoAndDisplay' => 'Video en weergave',
+			'settings.audio' => 'Audio',
+			'settings.quality' => 'Kwaliteit',
+			'settings.subtitles' => 'Ondertitels',
 			'settings.seekAndTiming' => 'Spoelen en timing',
 			'settings.behavior' => 'Gedrag',
+			'settings.gestures' => 'Gebaren',
+			'settings.gestureBrightnessSwipe' => 'Vegen voor helderheid',
+			'settings.gestureBrightnessSwipeDescription' => 'Veeg op de linkerrand omhoog of omlaag om de helderheid aan te passen',
+			'settings.gestureVolumeSwipe' => 'Vegen voor volume',
+			'settings.gestureVolumeSwipeDescription' => 'Veeg op de rechterrand omhoog of omlaag om het volume aan te passen',
+			'settings.gesturePinchToZoom' => 'Knijpen om te zoomen',
+			'settings.gesturePinchToZoomDescription' => 'Knijp op de video om in of uit te zoomen',
+			'settings.rememberBrightnessLevel' => 'Helderheidsniveau onthouden',
+			'settings.rememberBrightnessLevelDescription' => 'Start het afspelen met de helderheid die met de laatste veeg is ingesteld',
+			'settings.controls' => 'Bediening',
 			'settings.rememberPlayerChanges' => 'Spelerwijzigingen onthouden',
 			'settings.rememberPlayerChangesDescription' => 'Waar een wijziging tijdens het afspelen wordt opgeslagen en opnieuw toegepast',
 			'settings.scopePlaybackSpeed' => 'Afspeelsnelheid',
 			'settings.scopeShaderPreset' => 'Shadervoorinstelling',
 			'settings.scopeAspectRatio' => 'Beeldverhouding',
+			'settings.scopeZoom' => 'Zoom',
 			'settings.scopeSyncOffsets' => 'Audio- en ondertitelsynchronisatie',
 			'settings.playerScopeOff' => 'Niet opslaan',
 			'settings.playerScopeGlobal' => 'Overal',
 			'settings.playerScopeLibrary' => 'Per bibliotheek',
 			'settings.playerScopeTitle' => 'Per serie of film',
 			'settings.exportDialogTitle' => 'Plezy-instellingen exporteren',
+			'themeEditor.builtIn' => 'Ingebouwd',
+			'themeEditor.presets' => 'Voorinstellingen',
+			'themeEditor.custom' => 'Aangepast',
+			'themeEditor.customEmpty' => 'Nog niet gemaakt',
+			'themeEditor.editCustom' => 'Aangepast thema bewerken',
+			'themeEditor.editCustomDescription' => 'Kies elke kleur zelf',
+			'themeEditor.locked' => 'Ontgrendelen met het Thema- en iconenpakket',
+			'themeEditor.savedLocked' => 'Opgeslagen — wordt ontgrendeld met het Thema- en iconenpakket',
+			'themeEditor.title' => 'Aangepast thema',
+			'themeEditor.startFrom' => 'Beginnen vanaf',
+			'themeEditor.startFromDescription' => 'Kopieer alle kleuren van een ander thema',
+			'themeEditor.colors' => 'Kleuren',
+			'themeEditor.preview' => 'Voorbeeld',
+			'themeEditor.slots.bg' => 'Achtergrond',
+			'themeEditor.slots.surface' => 'Oppervlak',
+			'themeEditor.slots.outline' => 'Rand',
+			'themeEditor.slots.text' => 'Tekst',
+			'themeEditor.slots.textMuted' => 'Secundaire tekst',
+			_ => null,
+		} ?? switch (path) {
+			'themeEditor.slots.accent' => 'Accent',
+			'themeEditor.opacity' => 'Dekking',
+			'themeEditor.hexHint' => '#RRGGBB of #AARRGGBB',
+			'themeEditor.fromOtherThemes' => 'Uit andere thema\'s',
+			'themeEditor.swatchLabel' => ({required Object color, required Object theme}) => '${color} van ${theme}',
+			'themeEditor.contrast.textOnBg' => 'Tekst op achtergrond',
+			'themeEditor.contrast.textOnSurface' => 'Tekst op oppervlak',
+			'themeEditor.contrast.textMutedOnBg' => 'Secundaire tekst op achtergrond',
+			'themeEditor.contrast.textMutedOnSurface' => 'Secundaire tekst op oppervlak',
+			'themeEditor.contrast.accentOnBg' => 'Accent op achtergrond',
+			'themeEditor.contrast.accentOnSurface' => 'Accent op oppervlak',
+			'themeEditor.contrast.labelOnAccent' => 'Knoptekst op accent',
+			'themeEditor.lowContrast' => ({required Object pair, required Object ratio, required Object minimum}) => '${pair}: ${ratio}:1, onder de aanbevolen ${minimum}:1',
+			'themeEditor.discardTitle' => 'Wijzigingen negeren?',
+			'themeEditor.discardMessage' => 'Je niet-opgeslagen kleurwijzigingen gaan verloren.',
+			'themeEditor.discard' => 'Negeren',
+			'themeEditor.previewCardTitle' => ({required Object number}) => 'Aflevering ${number}',
+			'themeEditor.previewCardSubtitle' => ({required Object minutes}) => 'Nog ${minutes} min',
+			'themeEditor.previewSwitch' => 'Automatisch afspelen',
+			'themeEditor.previewMutedText' => 'Secundaire tekst ziet er zo uit',
 			'search.hint' => 'Zoek films, series, muziek...',
 			'search.tryDifferentTerm' => 'Probeer een andere zoekterm',
 			'search.searchYourMedia' => 'Zoek in je media',
 			'search.enterTitleActorOrKeyword' => 'Voer een titel, acteur of trefwoord in',
+			'search.people' => 'Personen',
 			'hotkeys.setShortcutFor' => ({required Object actionName}) => 'Stel sneltoets in voor ${actionName}',
 			'hotkeys.clearShortcut' => 'Wis sneltoets',
 			'hotkeys.noShortcutSet' => 'Geen sneltoets ingesteld',
@@ -3222,8 +4101,6 @@ extension on TranslationsNl {
 			'mediaMenu.deleteMovieTitle' => 'Deze film verwijderen?',
 			'mediaMenu.deleteEpisodeConfirm' => 'Aflevering verwijderen',
 			'mediaMenu.deleteSeasonConfirm' => 'Seizoen verwijderen',
-			_ => null,
-		} ?? switch (path) {
 			'mediaMenu.deleteShowConfirm' => 'Serie verwijderen',
 			'mediaMenu.deleteMovieConfirm' => 'Film verwijderen',
 			'mediaMenu.deleteAnyway' => 'Toch verwijderen',
@@ -3331,20 +4208,22 @@ extension on TranslationsNl {
 			'videoControls.rotationLockButton' => 'Rotatievergrendeling',
 			'videoControls.lockScreen' => 'Scherm vergrendelen',
 			'videoControls.screenLockButton' => 'Schermvergrendeling',
-			'videoControls.longPressToUnlock' => 'Lang indrukken om te ontgrendelen',
 			'videoControls.timelineSlider' => 'Videotijdlijn',
 			'videoControls.volumeSlider' => 'Volumeniveau',
 			'videoControls.endsAt' => ({required Object time}) => 'Eindigt om ${time}',
 			'videoControls.pipActive' => 'Afspelen in beeld-in-beeld',
 			'videoControls.pipFailed' => 'Beeld-in-beeld kon niet worden gestart',
 			'videoControls.screenshotSaved' => 'Schermafbeelding opgeslagen',
+			'videoControls.screenshotFailed' => 'Schermafbeelding maken mislukt',
 			'videoControls.zoomPercent' => ({required Object percent}) => 'Zoom ${percent}%',
+			'videoControls.volumePercent' => ({required Object percent}) => 'Volume ${percent}%',
 			'videoControls.pipErrors.androidVersion' => 'Vereist Android 8.0 of nieuwer',
 			'videoControls.pipErrors.iosVersion' => 'Vereist iOS 15.0 of nieuwer',
 			'videoControls.pipErrors.permissionDisabled' => 'Beeld-in-beeld is uitgeschakeld. Schakel het in via de systeeminstellingen.',
 			'videoControls.pipErrors.notSupported' => 'Dit apparaat ondersteunt de beeld-in-beeldmodus niet',
 			'videoControls.pipErrors.voSwitchFailed' => 'Omschakelen van de video-uitvoer voor beeld-in-beeld is mislukt',
 			'videoControls.pipErrors.failed' => 'Beeld-in-beeld kon niet worden gestart',
+			'videoControls.pipErrors.prepareFailed' => 'Beeld-in-beeld kon niet worden voorbereid',
 			'videoControls.pipErrors.unknown' => ({required Object error}) => 'Er is een fout opgetreden: ${error}',
 			'videoControls.chapters' => 'Hoofdstukken',
 			'videoControls.noChaptersAvailable' => 'Geen hoofdstukken beschikbaar',
@@ -3357,6 +4236,7 @@ extension on TranslationsNl {
 			'videoControls.subtitleDownloaded' => 'Ondertitel gedownload',
 			'videoControls.subtitleDownloadedNotApplied' => 'De ondertiteling is gedownload, maar kon niet worden geselecteerd',
 			'videoControls.subtitleDownloadFailed' => 'Ondertitel downloaden mislukt',
+			'videoControls.subtitleDownloadTimedOut' => 'De ondertiteling verscheen niet op tijd. Het downloaden is mogelijk mislukt',
 			'videoControls.searchLanguages' => 'Talen zoeken...',
 			'videoControls.skipIntro' => 'Intro overslaan',
 			'videoControls.skipCredits' => 'Aftiteling overslaan',
@@ -3384,6 +4264,9 @@ extension on TranslationsNl {
 			'messages.playbackDataInvalid' => 'De server heeft ongeldige afspeelinformatie geretourneerd.',
 			'messages.playbackCancelled' => 'Het afspelen is geannuleerd.',
 			'messages.playbackFailed' => 'Het afspelen kon niet worden gestart.',
+			'messages.playbackFailedDetail' => ({required Object error}) => 'Het afspelen kon niet worden gestart: ${error}',
+			'messages.audioOutputFailed' => 'De audio-uitvoer reageert niet meer. Controleer de audioverbinding van de tv of receiver; als andere apps ook geen geluid hebben, start het apparaat dan opnieuw op.',
+			'messages.mediaUnavailable' => 'Deze inhoud is niet langer beschikbaar.',
 			'messages.errorLoadingFileInfo' => ({required Object error}) => 'Fout bij laden van bestandsinformatie: ${error}',
 			'messages.errorLoadingSeries' => 'Fout bij laden van serie',
 			'messages.musicNotSupported' => 'Muziek afspelen wordt nog niet ondersteund',
@@ -3418,6 +4301,8 @@ extension on TranslationsNl {
 			'messages.mediaUnreadableBody' => 'De server heeft dit item gevonden maar kon het bestand niet lezen (HTTP 404). Het bestand is waarschijnlijk verplaatst of verwijderd, of de opslag is offline. Vraag de serverbeheerder om het bestand te controleren en de bibliotheek opnieuw te scannen.',
 			'messages.serverBusyTitle' => 'Stream niet beschikbaar',
 			'messages.serverBusyBody' => 'De server bleef weigeren dit bestand te streamen (HTTP 503). Mogelijk wordt de server opnieuw opgestart, is deze bezet of is de opslag van het bestand offline. Probeer het over een moment opnieuw — als dit blijft gebeuren, vraag dan de servereigenaar om de server en de opslag van het bestand te controleren.',
+			'messages.playbackNotAllowedTitle' => 'Afspelen niet toegestaan',
+			'messages.playbackNotAllowedBody' => 'De server weigerde dit item te streamen (HTTP 403). Je account heeft mogelijk geen toestemming om het af te spelen, of de server staat afspelen alleen toe op het eigen lokale netwerk.',
 			'messages.logsUploaded' => 'Logbestanden geüpload',
 			'messages.logsUploadFailed' => 'Uploaden van logbestanden mislukt',
 			'messages.logId' => 'Logboek-ID',
@@ -3427,6 +4312,7 @@ extension on TranslationsNl {
 			'messages.playbackDataNotPrepared' => 'Het afspelen is gestart voordat de gegevens gereed waren',
 			'messages.streamSelectionUnavailable' => 'Streamselectie is niet beschikbaar voor deze bron',
 			'messages.streamSelectionFailed' => 'Kon de geselecteerde streams niet toepassen',
+			'messages.trackSelectionNotRemembered' => 'Deze trackkeuze geldt alleen voor het huidige afspelen.',
 			'messages.serverUnavailableForProfile' => 'Er is geen server beschikbaar voor het actieve profiel',
 			'subtitlingStyling.text' => 'Tekst',
 			'subtitlingStyling.border' => 'Rand',
@@ -3444,6 +4330,8 @@ extension on TranslationsNl {
 			'subtitlingStyling.overrideStrip' => 'Opmaak verwijderen',
 			'subtitlingStyling.positionTop' => 'Bovenaan',
 			'subtitlingStyling.positionBottom' => 'Onderaan',
+			'subtitlingStyling.useMargins' => 'Marges gebruiken',
+			'subtitlingStyling.useMarginsDescription' => 'Sta tekstondertitels toe in de ruimte buiten de video. Ondertitels met opmaak kunnen hun oorspronkelijke plaatsing behouden.',
 			'subtitlingStyling.anchorToScreen' => 'Aan scherm verankeren',
 			'subtitlingStyling.anchorToScreenDescription' => 'Toon tekstondertitels in de zwarte balken onder breedbeeldvideo',
 			'subtitlingStyling.bold' => 'Vet',
@@ -3465,6 +4353,9 @@ extension on TranslationsNl {
 			'mpvConfig.presetDeleted' => 'Voorinstelling verwijderd',
 			'mpvConfig.confirmDeletePreset' => 'Weet je zeker dat je deze voorinstelling wilt verwijderen?',
 			'mpvConfig.configPlaceholder' => 'gpu-api=vulkan\nhwdec=auto\n# comment',
+			'mpvConfig.lineHint' => 'option=value',
+			'mpvConfig.addLine' => 'Regel toevoegen',
+			'mpvConfig.removeLine' => 'Regel verwijderen',
 			'mpvConfig.embeddedVoHint' => 'vo, gpu-context en gpu-api worden genegeerd op Linux: ingebedde video wordt altijd weergegeven via vo=libmpv op het videovlak, en gpu-next (nodig voor compute-shaders zoals ArtCNN) kan niet ingebed draaien.',
 			'dialog.confirmAction' => 'Bevestig actie',
 			'profiles.addPlezyProfile' => 'Plezy-profiel toevoegen',
@@ -3477,6 +4368,8 @@ extension on TranslationsNl {
 			'profiles.signOut' => 'Afmelden',
 			'profiles.signOutPlexTitle' => 'Afmelden bij Plex?',
 			'profiles.signOutPlexMessage' => ({required Object displayName}) => '${displayName} en alle Plex Home-gebruikers verwijderen? Je kunt altijd opnieuw inloggen.',
+			'profiles.signOutPlexDeleteDownloads' => 'Ook downloads verwijderen',
+			'profiles.signOutPlexDeleteDownloadsDescription' => 'Anders blijven ze op dit apparaat staan en komen ze terug wanneer je opnieuw inlogt bij dit account.',
 			'profiles.signedOutPlex' => 'Afgemeld bij Plex.',
 			'profiles.signOutFailed' => 'Afmelden mislukt.',
 			'profiles.sectionTitle' => 'Profielen',
@@ -3513,7 +4406,7 @@ extension on TranslationsNl {
 			'profiles.borrowAddTo' => ({required Object displayName}) => 'Toevoegen aan ${displayName}',
 			'profiles.borrowExplain' => 'Leen de verbinding van een ander profiel. Voor profielen met pincodebeveiliging is een pincode vereist.',
 			'profiles.borrowEmpty' => 'Nog niets te lenen.',
-			'profiles.borrowEmptySubtitle' => 'Verbind Plex of Jellyfin eerst met een ander profiel.',
+			'profiles.borrowEmptySubtitle' => 'Verbind Plex, Jellyfin of Emby eerst met een ander profiel.',
 			'profiles.borrowLoadFailed' => 'Beschikbare verbindingen konden niet worden geladen. Probeer het opnieuw.',
 			'profiles.borrowFromProfile' => ({required Object displayName}) => 'Van ${displayName}',
 			'profiles.borrowConnectionBorrowed' => 'Verbinding geleend.',
@@ -3531,14 +4424,75 @@ extension on TranslationsNl {
 			'profiles.pinsDontMatch' => 'De pincodes komen niet overeen',
 			'profiles.tokenIdentityMismatch' => 'Het token van het Plex-profiel bleek bij een onverwachte server te horen',
 			'connections.sectionTitle' => 'Verbindingen',
+			_ => null,
+		} ?? switch (path) {
 			'connections.addConnection' => 'Verbinding toevoegen',
-			'connections.addConnectionSubtitleNoProfile' => 'Meld je aan met Plex of verbind een Jellyfin-server',
-			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => 'Toevoegen aan ${displayName}: Plex, Jellyfin of een andere profielverbinding',
+			'connections.addConnectionSubtitleNoProfile' => 'Meld je aan met Plex of verbind een Jellyfin- of Emby-server',
+			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => 'Toevoegen aan ${displayName}: Plex, Jellyfin, Emby of een andere profielverbinding',
 			'connections.sessionExpiredOne' => ({required Object name}) => 'Sessie verlopen voor ${name}',
 			'connections.sessionExpiredMany' => ({required Object count}) => 'Sessie verlopen voor ${count} servers',
+			'connections.accessDeniedOne' => ({required Object name}) => '${name} weigerde toegang voor dit account',
+			'connections.accessDeniedMany' => ({required Object count}) => '${count} servers weigerden toegang voor dit account',
 			'connections.signInAgain' => 'Opnieuw aanmelden',
 			'connections.editMediaBrowserTitle' => ({required Object product}) => '${product}-verbinding bewerken',
 			'connections.editMediaBrowserIntro' => ({required Object serverName}) => 'Voeg URL\'s toe aan ${serverName} of verwijder ze. Plezy gebruikt de bereikbare URL met de laagste latentie.',
+			'accountPreferences.sectionTitle' => 'Accountvoorkeuren',
+			'accountPreferences.hubSubtitleSingle' => ({required Object account}) => 'Audio-, ondertitel- en bibliotheekopties opgeslagen op ${account}',
+			'accountPreferences.hubSubtitleMultiple' => ({required Object count}) => 'Audio-, ondertitel- en bibliotheekopties opgeslagen op ${count} accounts',
+			'accountPreferences.pickAccount' => 'Elk account slaat zijn eigen voorkeuren op. Kies het account dat je wilt bewerken.',
+			'accountPreferences.storedOnAccount' => 'Deze opties worden op het account zelf opgeslagen, zodat elke app die ermee is aangemeld ze gebruikt — ook Plezy op je andere apparaten.',
+			'accountPreferences.noAccounts' => 'Geen accounts om te configureren',
+			'accountPreferences.noAccountsHint' => 'Log in bij Plex of verbind een Jellyfin- of Emby-server en de voorkeuren die op dat account zijn opgeslagen, verschijnen hier.',
+			'accountPreferences.unavailable' => 'Dit account is niet bereikbaar',
+			'accountPreferences.loadFailed' => 'Deze voorkeuren konden niet worden geladen',
+			'accountPreferences.noPreference' => 'Geen voorkeur',
+			'accountPreferences.notSet' => 'Niet ingesteld',
+			'accountPreferences.groups.audioAndSubtitles' => 'Audio en ondertitels',
+			'accountPreferences.groups.libraryDisplay' => 'Bibliotheek',
+			'accountPreferences.groups.personalMedia' => 'Persoonlijke media',
+			'accountPreferences.preferredAudioLanguage' => 'Voorkeurstaal voor audio',
+			'accountPreferences.autoSelectAudio' => 'Kies audio op taal',
+			'accountPreferences.autoSelectAudioDescription' => 'Bij \'Uit\' wordt de audiotrack gebruikt die het bestand als standaard markeert.',
+			'accountPreferences.preferredSubtitleLanguage' => 'Voorkeurstaal voor ondertitels',
+			'accountPreferences.subtitleMode' => 'Ondertitels inschakelen',
+			'accountPreferences.subtitleModes.none' => 'Handmatig geselecteerd',
+			'accountPreferences.subtitleModes.noneDescription' => 'Schakel ondertitels nooit automatisch in.',
+			'accountPreferences.subtitleModes.defaultMode' => 'Trackvlaggen volgen',
+			'accountPreferences.subtitleModes.defaultModeDescription' => 'Gebruik de standaard- en geforceerde vlaggen die op elke ondertiteltrack zijn opgeslagen.',
+			'accountPreferences.subtitleModes.always' => 'Altijd ingeschakeld',
+			'accountPreferences.subtitleModes.alwaysDescription' => 'Schakel een ondertiteltrack in de voorkeurstaal in zodra er een beschikbaar is.',
+			'accountPreferences.subtitleModes.onlyForced' => 'Alleen geforceerde ondertitels',
+			'accountPreferences.subtitleModes.onlyForcedDescription' => 'Laad alleen de tracks die als geforceerd zijn gemarkeerd.',
+			'accountPreferences.subtitleModes.smart' => 'Weergeven bij anderstalig geluid',
+			'accountPreferences.subtitleModes.smartDescription' => 'Schakel ondertitels alleen in wanneer de audio in een andere taal is.',
+			'accountPreferences.subtitleAccessibility' => 'SDH-ondertitels',
+			'accountPreferences.subtitleAccessibilityOptions.preferNonSdh' => 'Voorkeur voor niet-SDH-ondertitels',
+			'accountPreferences.subtitleAccessibilityOptions.preferSdh' => 'Voorkeur voor SDH-ondertitels',
+			'accountPreferences.subtitleAccessibilityOptions.onlySdh' => 'Alleen SDH-ondertitels',
+			'accountPreferences.subtitleAccessibilityOptions.onlyNonSdh' => 'Alleen niet-SDH-ondertitels',
+			'accountPreferences.forcedSubtitles' => 'Geforceerde ondertitels',
+			'accountPreferences.forcedSubtitleOptions.preferNonForced' => 'Voorkeur voor niet-geforceerde ondertitels',
+			'accountPreferences.forcedSubtitleOptions.preferForced' => 'Voorkeur voor geforceerde ondertitels',
+			'accountPreferences.forcedSubtitleOptions.onlyForced' => 'Alleen geforceerde ondertitels',
+			'accountPreferences.forcedSubtitleOptions.onlyNonForced' => 'Alleen niet-geforceerde ondertitels',
+			'accountPreferences.displayMissingEpisodes' => 'Ontbrekende afleveringen tonen',
+			'accountPreferences.displayMissingEpisodesDescription' => 'Toon afleveringen die de server kent maar waarvoor geen bestand aanwezig is.',
+			'accountPreferences.hidePlayedInLatest' => 'Bekeken items verbergen in \'Nieuwste\'',
+			'accountPreferences.hidePlayedInLatestDescription' => 'Laat items die je al hebt bekeken buiten de \'Nieuwste\'-rijen van de server.',
+			'accountPreferences.displayCollectionsView' => 'Collecties-weergave tonen',
+			'accountPreferences.displayCollectionsViewDescription' => 'Bied de collecties-weergave van de server naast je bibliotheken aan.',
+			'accountPreferences.rewatchingInNextUp' => 'Opnieuw bekeken series in \'Volgende\' houden',
+			'accountPreferences.rewatchingInNextUpDescription' => 'Als je een serie afrondt en opnieuw start, blijft \'Volgende\' de herkijk volgen in plaats van de serie te laten vallen.',
+			'accountPreferences.watchedIndicator' => 'Bekeken-indicatoren',
+			'accountPreferences.watchedIndicatorOptions.none' => 'Nooit',
+			'accountPreferences.watchedIndicatorOptions.moviesAndShows' => 'Films en tv-series',
+			'accountPreferences.watchedIndicatorOptions.movies' => 'Alleen films',
+			'accountPreferences.watchedIndicatorOptions.shows' => 'Alleen tv-series',
+			'accountPreferences.mediaReviewsVisibility' => 'Beoordelingen en recensies',
+			'accountPreferences.mediaReviewsOptions.usersAndCritics' => 'Gebruikers en critici',
+			'accountPreferences.mediaReviewsOptions.usersOnly' => 'Alleen gebruikers',
+			'accountPreferences.mediaReviewsOptions.criticsOnly' => 'Alleen critici',
+			'accountPreferences.mediaReviewsOptions.nobody' => 'Verborgen',
 			'discover.title' => 'Ontdekken',
 			'discover.noContentAvailable' => 'Geen inhoud beschikbaar',
 			'discover.addMediaToLibraries' => 'Voeg wat media toe aan je bibliotheken',
@@ -3564,6 +4518,11 @@ extension on TranslationsNl {
 			'discover.minutesLeft' => ({required Object minutes}) => 'nog ${minutes} min',
 			'discover.moreLikeThis' => 'Meer zoals dit',
 			'discover.titleCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('nl'))(n, one: '${n} titel', other: '${n} titels', ), 
+			'discover.person.born' => 'Geboren',
+			'discover.person.died' => 'Overleden',
+			'discover.person.birthplace' => 'Geboorteplaats',
+			'discover.person.dateWithAge' => ({required Object date, required Object age}) => '${date} (${age} jaar)',
+			'discover.person.dateWithAgeAtDeath' => ({required Object date, required Object age}) => '${date} (op ${age}-jarige leeftijd)',
 			'errors.searchFailed' => ({required Object error}) => 'Zoeken mislukt: ${error}',
 			'errors.searchUnavailable' => 'Zoeken kon geen enkele mediaserver bereiken.',
 			'errors.connectionTimeout' => ({required Object context}) => 'Time-out van verbinding tijdens het laden van ${context}',
@@ -3576,6 +4535,13 @@ extension on TranslationsNl {
 			'errors.failedToSwitchProfile' => ({required Object displayName}) => 'Kon niet wisselen naar ${displayName}',
 			'errors.failedToDeleteProfile' => ({required Object displayName}) => 'Kon ${displayName} niet verwijderen',
 			'errors.failedToRate' => 'Beoordeling kon niet worden bijgewerkt',
+			'errors.reasonTimedOut' => 'de verbinding is verlopen',
+			'errors.reasonUnreachable' => 'de server kon niet worden bereikt',
+			'errors.reasonRefused' => 'de server heeft het verzoek geweigerd',
+			'errors.reasonNotFound' => 'het item staat niet meer op de server',
+			'errors.reasonServerError' => 'de server heeft een fout gemeld',
+			'errors.reasonCancelled' => 'het verzoek is geannuleerd',
+			'errors.reasonUnexpected' => 'er is een onverwachte fout opgetreden',
 			'libraries.title' => 'Bibliotheken',
 			'libraries.fallbackTitle' => 'Bibliotheek',
 			'libraries.scanLibraryFiles' => 'Bibliotheekbestanden scannen',
@@ -3638,6 +4604,7 @@ extension on TranslationsNl {
 			'libraries.filterCategories.unwatched' => 'Onbekeken',
 			'libraries.filterCategories.unplayed' => 'Niet afgespeeld',
 			'libraries.filterCategories.favorites' => 'Favorieten',
+			'libraries.filterCategories.filePath' => 'Bestandspad',
 			'libraries.sortLabels.title' => 'Titel',
 			'libraries.sortLabels.dateAdded' => 'Toegevoegd op',
 			'libraries.sortLabels.releaseDate' => 'Uitgavedatum',
@@ -3658,13 +4625,43 @@ extension on TranslationsNl {
 			'libraries.sortLabels.dateShared' => 'Gedeeld op',
 			'libraries.sortLabels.latestEpisodeAirDate' => 'Laatste afleveringsuitzending',
 			'libraries.sortLabels.lastEpisodeDateAdded' => 'Datum laatst toegevoegde aflevering',
+			'libraries.sortLabels.dateDownloaded' => 'Gedownload op',
+			'libraries.sortLabels.size' => 'Grootte',
+			'libraries.sortLabels.library' => 'Bibliotheek',
+			'libraries.advancedFilters.include' => 'Opnemen',
+			'libraries.advancedFilters.exclude' => 'Uitsluiten',
+			'libraries.advancedFilters.any' => 'Maakt niet uit',
+			'libraries.advancedFilters.yes' => 'Ja',
+			'libraries.advancedFilters.no' => 'Nee',
+			'libraries.advancedFilters.not' => ({required Object value}) => 'Niet ${value}',
+			'libraries.advancedFilters.valueCount' => ({required Object count}) => '${count} geselecteerd',
+			'libraries.advancedFilters.valueCountExcluded' => ({required Object count}) => '${count} uitgesloten',
+			'libraries.advancedFilters.searchValues' => 'Waarden zoeken',
+			'libraries.advancedFilters.noValues' => 'Geen waarden',
+			'libraries.advancedFilters.matchContains' => 'Bevat',
+			'libraries.advancedFilters.matchNotContains' => 'Bevat niet',
+			'libraries.advancedFilters.matchIs' => 'Is',
+			'libraries.advancedFilters.matchIsNot' => 'Is niet',
+			'libraries.advancedFilters.matchBeginsWith' => 'Begint met',
+			'libraries.advancedFilters.matchEndsWith' => 'Eindigt op',
+			'libraries.advancedFilters.textHint' => 'Typ om te filteren',
+			'libraries.advancedFilters.from' => 'Van',
+			'libraries.advancedFilters.to' => 'Tot',
+			'libraries.advancedFilters.range' => ({required Object from, required Object to}) => '${from} tot ${to}',
+			'libraries.advancedFilters.atLeast' => ({required Object value}) => '${value} en hoger',
+			'libraries.advancedFilters.atMost' => ({required Object value}) => 'Tot ${value}',
+			'libraries.advancedFilters.dateLastDays' => ({required Object count}) => 'Afgelopen ${count} dagen',
+			'libraries.advancedFilters.dateLastYear' => 'Afgelopen jaar',
+			'libraries.advancedFilters.dateOlderThanDays' => ({required Object count}) => 'Ouder dan ${count} dagen',
+			'libraries.advancedFilters.dateOlderThanYear' => 'Ouder dan een jaar',
 			'about.title' => 'Over',
 			'about.openSourceLicenses' => 'Opensourcelicenties',
 			'about.versionLabel' => ({required Object version}) => 'Versie ${version}',
-			'about.appDescription' => 'Een mooie Plex- en Jellyfin-client voor Flutter',
+			'about.appDescription' => 'Een mooie Plex-, Jellyfin- en Emby-client voor Flutter',
 			'about.viewLicensesDescription' => 'Licenties van bibliotheken van derden bekijken',
 			'serverSelection.noServersFoundForAccount' => ({required Object username, required Object email}) => 'Geen servers gevonden voor ${username} (${email})',
 			'serverSelection.failedToLoadServers' => ({required Object error}) => 'Kon servers niet laden: ${error}',
+			'serverSelection.noValidServers' => 'Er zijn geen bruikbare servers gevonden voor dit account',
 			'hubDetail.title' => 'Titel',
 			'hubDetail.releaseYear' => 'Uitgavejaar',
 			'hubDetail.dateAdded' => 'Datum toegevoegd',
@@ -3736,8 +4733,6 @@ extension on TranslationsNl {
 			'explore.characters' => 'Personages',
 			'explore.addToWatchlist' => 'Toevoegen aan kijklijst',
 			'explore.removeFromWatchlist' => 'Verwijderen uit kijklijst',
-			_ => null,
-		} ?? switch (path) {
 			'explore.addedToWatchlist' => 'Aan kijklijst toegevoegd',
 			'explore.removedFromWatchlist' => 'Uit kijklijst verwijderd',
 			'explore.watchlistUpdateFailed' => 'Kon kijklijst niet bijwerken',
@@ -3745,6 +4740,7 @@ extension on TranslationsNl {
 			'explore.notInLibrary' => 'Niet in je bibliotheek',
 			'explore.inTheseLibraries' => 'In deze bibliotheken',
 			'explore.checkingLibrary' => 'Je bibliotheek controleren...',
+			'explore.libraryCheckFailed' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('nl'))(n, one: 'Kon ${n} server niet controleren', other: 'Kon ${n} servers niet controleren', ), 
 			'explore.emptyTitle' => 'Hier is nog niets',
 			'explore.emptyMessage' => ({required Object source}) => 'Rijen van ${source} verschijnen hier zodra ze inhoud hebben.',
 			'explore.searchHint' => ({required Object source}) => 'Zoeken in ${source}',
@@ -3809,6 +4805,7 @@ extension on TranslationsNl {
 			'explore.sourceMaterial.webComic' => 'Webcomic',
 			'explore.sourceMaterial.musicRelease' => 'Muziek',
 			'explore.sourceMaterial.otherMedia' => 'Anders',
+			'explore.creditRole.actor' => 'Acteur',
 			'explore.creditRole.director' => 'Regisseur',
 			'explore.creditRole.writer' => 'Schrijver',
 			'explore.creditRole.producer' => 'Producent',
@@ -3816,7 +4813,7 @@ extension on TranslationsNl {
 			'explore.creditRole.composer' => 'Componist',
 			'explore.relation.prequel' => 'Prequel',
 			'explore.relation.sequel' => 'Sequel',
-			'explore.relation.sideStory' => 'Side story',
+			'explore.relation.sideStory' => 'Zijverhaal',
 			'explore.relation.spinOff' => 'Spin-off',
 			'explore.relation.alternativeVersion' => 'Alternatieve versie',
 			'explore.relation.summary' => 'Samenvatting',
@@ -3836,7 +4833,7 @@ extension on TranslationsNl {
 			'explore.detail.addedOn' => ({required Object date}) => 'Toegevoegd op ${date}',
 			'explore.detail.yourRating' => 'Jouw beoordeling',
 			'explore.detail.budget' => 'Budget',
-			'explore.detail.revenue' => 'Box office',
+			'explore.detail.revenue' => 'Opbrengst',
 			'explore.detail.contentAdvisory' => 'Leeftijdsadvies',
 			'explore.detail.tags' => 'Tags',
 			'explore.detail.revealSpoilerTags' => 'Spoilertags tonen',
@@ -3844,6 +4841,8 @@ extension on TranslationsNl {
 			'explore.detail.watchOn' => 'Bekijk op',
 			'explore.detail.watchTrailer' => 'Trailer bekijken',
 			'explore.detail.openOn' => ({required Object site}) => 'Openen op ${site}',
+			'explore.detail.trailerUnavailable' => 'Kan de trailer niet openen op dit apparaat',
+			'explore.detail.linkUnavailable' => 'Kan de link niet openen op dit apparaat',
 			'explore.detail.crew' => 'Crew',
 			'explore.detail.ratings' => 'Beoordelingen',
 			'explore.detail.schedule' => 'Uitzendschema',
@@ -3870,6 +4869,11 @@ extension on TranslationsNl {
 			'liveTv.unknownChannel' => 'Onbekend kanaal',
 			'liveTv.live' => 'LIVE',
 			'liveTv.reloadGuide' => 'Gids herladen',
+			'liveTv.searchGuide' => 'Zoeken in gids',
+			'liveTv.searchHint' => 'Zoek zenders en programma\'s',
+			'liveTv.searchNoResults' => ({required Object query}) => 'Geen overeenkomsten voor "${query}"',
+			'liveTv.channelsSection' => 'Zenders',
+			'liveTv.programsSection' => 'Programma\'s',
 			'liveTv.now' => 'Nu',
 			'liveTv.today' => 'Vandaag',
 			'liveTv.tomorrow' => 'Morgen',
@@ -3923,13 +4927,27 @@ extension on TranslationsNl {
 			'liveTv.editRuleAction' => 'Bewerken',
 			'liveTv.recordingRuleUpdated' => 'Opnameregel bijgewerkt',
 			'liveTv.guideReloadRequested' => 'Vernieuwing van de gids aangevraagd',
+			'liveTv.guideReloadFailed' => 'Gids herladen mislukt',
 			'liveTv.rulesProcessRequested' => 'Nieuwe evaluatie van regels aangevraagd',
+			'liveTv.rulesProcessFailed' => 'Opnameregels opnieuw uitvoeren mislukt',
 			'liveTv.recordShow' => 'Programma opnemen',
+			'liveTv.recordSettings.startEarly' => 'Eerder beginnen (seconden)',
+			'liveTv.recordSettings.endLate' => 'Later stoppen (seconden)',
+			'liveTv.recordSettings.newOnly' => 'Alleen nieuwe afleveringen',
+			'liveTv.recordSettings.anyChannel' => 'Op elke zender opnemen',
+			'liveTv.recordSettings.anyTime' => 'Op elk tijdstip opnemen',
+			'liveTv.recordSettings.skipInLibrary' => 'Afleveringen overslaan die al in de bibliotheek staan',
+			'liveTv.recordSettings.keepUpTo' => 'Te bewaren afleveringen',
+			_ => null,
+		} ?? switch (path) {
+			'liveTv.recordSettings.keepUpToHint' => '0 bewaart alle afleveringen',
 			'liveTv.startingInMinutes' => ({required Object minutes}) => 'Begint over ${minutes} min',
 			'liveTv.dayAtTime' => ({required Object day, required Object time}) => '${day} om ${time}',
 			'liveTv.invalidPlaybackData' => ({required Object product}) => '${product} heeft ongeldige afspeelgegevens voor Live-tv geretourneerd',
 			'liveTv.failedToStartChannel' => 'Kon de livezender niet starten',
 			'liveTv.failedToBuildStreamUrl' => 'Kon de stream-URL niet samenstellen',
+			'liveTv.playbackStartFailed' => ({required Object reason}) => 'Kon het kanaal niet starten: ${reason}',
+			'liveTv.channelSwitchFailed' => ({required Object reason}) => 'Kon niet van kanaal wisselen: ${reason}',
 			'collections.title' => 'Collecties',
 			'collections.collection' => 'Collectie',
 			'collections.empty' => 'Collectie is leeg',
@@ -3999,76 +5017,159 @@ extension on TranslationsNl {
 			'music.repeatAll' => 'Alles herhalen',
 			'music.repeatOne' => 'Eén herhalen',
 			'music.instantMixNoServer' => 'Er is geen server beschikbaar voor een instantmix',
+			'music.instantMixFailed' => 'De instantmix kon niet worden geladen',
+			'music.instantMixEmpty' => 'De instantmix leverde geen nummers op',
 			'music.noAudioUrl' => ({required Object track}) => 'Er is geen audio-URL beschikbaar voor ${track}',
 			'music.discography.singlesAndEps' => 'Singles en EP\'s',
 			'music.discography.live' => 'Live',
 			'music.discography.compilations' => 'Compilaties',
 			'watchTogether.title' => 'Samen kijken',
 			'watchTogether.description' => 'Kijk synchroon met vrienden en familie',
-			'watchTogether.createSession' => 'Sessie maken',
-			'watchTogether.creating' => 'Sessie maken...',
-			'watchTogether.joinSession' => 'Deelnemen aan sessie',
-			'watchTogether.joining' => 'Deelnemen...',
-			'watchTogether.controlMode' => 'Bedieningsmodus',
-			'watchTogether.controlModeQuestion' => 'Wie kan het afspelen bedienen?',
-			'watchTogether.hostOnly' => 'Alleen host',
-			'watchTogether.anyone' => 'Iedereen',
-			'watchTogether.hostingSession' => 'Sessie hosten',
-			'watchTogether.inSession' => 'In sessie',
-			'watchTogether.sessionCode' => 'Sessiecode',
-			'watchTogether.openSessionControls' => 'Bediening voor Samen kijken openen',
-			'watchTogether.copySessionCode' => 'Sessiecode kopiëren',
-			'watchTogether.hostControlsPlayback' => 'Host bedient het afspelen',
-			'watchTogether.anyoneCanControl' => 'Iedereen kan het afspelen bedienen',
-			'watchTogether.hostControls' => 'Host bedient',
-			'watchTogether.anyoneControls' => 'Iedereen bedient',
-			'watchTogether.participants' => 'Deelnemers',
-			'watchTogether.host' => 'Host',
-			'watchTogether.hostBadge' => 'HOST',
-			'watchTogether.youAreHost' => 'Jij bent de host',
-			'watchTogether.watchingWithOthers' => 'Kijken met anderen',
-			'watchTogether.endSession' => 'Sessie beëindigen',
-			'watchTogether.leaveSession' => 'Sessie verlaten',
-			'watchTogether.endSessionQuestion' => 'Sessie beëindigen?',
-			'watchTogether.leaveSessionQuestion' => 'Sessie verlaten?',
-			'watchTogether.endSessionConfirm' => 'Dit beëindigt de sessie voor alle deelnemers.',
-			'watchTogether.leaveSessionConfirm' => 'Je wordt uit de sessie verwijderd.',
-			'watchTogether.endSessionConfirmOverlay' => 'Dit beëindigt de kijksessie voor alle deelnemers.',
-			'watchTogether.leaveSessionConfirmOverlay' => 'Je wordt losgekoppeld van de kijksessie.',
-			'watchTogether.end' => 'Beëindigen',
-			'watchTogether.leave' => 'Verlaten',
-			'watchTogether.syncing' => 'Synchroniseren...',
-			'watchTogether.joinWatchSession' => 'Deelnemen aan kijksessie',
-			'watchTogether.enterCodeHint' => 'Voer de code van 5 tekens in',
-			'watchTogether.pasteFromClipboard' => 'Plakken vanaf klembord',
-			'watchTogether.pleaseEnterCode' => 'Voer een sessiecode in',
-			'watchTogether.codeMustBe5Chars' => 'De sessiecode moet 5 tekens lang zijn',
-			'watchTogether.joinInstructions' => 'Voer de sessiecode van de host in om deel te nemen.',
-			'watchTogether.failedToCreate' => 'Sessie maken mislukt',
-			'watchTogether.failedToJoin' => 'Deelnemen aan sessie mislukt',
-			'watchTogether.sessionCodeCopied' => 'Sessiecode naar het klembord gekopieerd',
-			'watchTogether.relayUnreachable' => 'De relayserver is onbereikbaar. Een blokkering door je internetprovider kan Samen kijken verhinderen.',
-			'watchTogether.reconnectingToHost' => 'Opnieuw verbinden met host...',
-			'watchTogether.currentPlayback' => 'Wat nu wordt afgespeeld',
-			'watchTogether.joinCurrentPlayback' => 'Deelnemen aan huidige weergave',
-			'watchTogether.joinCurrentPlaybackDescription' => 'Ga terug naar wat de host nu kijkt',
-			'watchTogether.failedToOpenCurrentPlayback' => 'Wat nu wordt afgespeeld kon niet worden geopend',
-			'watchTogether.participantJoined' => ({required Object name}) => '${name} is toegetreden',
-			'watchTogether.participantLeft' => ({required Object name}) => '${name} heeft de sessie verlaten',
-			'watchTogether.participantPaused' => ({required Object name}) => '${name} heeft gepauzeerd',
-			'watchTogether.participantResumed' => ({required Object name}) => '${name} heeft hervat',
-			'watchTogether.participantSeeked' => ({required Object name}) => '${name} heeft de afspeelpositie gewijzigd',
-			'watchTogether.participantBuffering' => ({required Object name}) => '${name} is aan het bufferen',
-			'watchTogether.participantNeedsUpdate' => ({required Object name}) => '${name} gebruikt een oudere appversie — synchronisatie niet beschikbaar',
-			'watchTogether.resumingWithout' => ({required Object name}) => 'Hervatten zonder ${name}',
-			'watchTogether.waitingForParticipants' => 'Wachten tot anderen klaar zijn met laden...',
-			'watchTogether.waitingForName' => ({required Object name}) => 'Wachten op ${name}...',
+			'watchTogether.createRoom' => 'Kamer maken',
+			'watchTogether.creatingRoom' => 'Kamer maken...',
+			'watchTogether.joinRoom' => 'Deelnemen aan kamer',
+			'watchTogether.joiningRoom' => 'Deelnemen aan kamer...',
+			'watchTogether.connecting' => 'Verbinden...',
+			'watchTogether.relayPublic' => 'Kamers gebruiken de openbare Open Watch Party-relays.',
+			'watchTogether.relayCustom' => ({required Object url}) => 'Kamers gebruiken je relay op ${url}.',
 			'watchTogether.recentRooms' => 'Recente kamers',
+			'watchTogether.roomActions' => 'Acties voor kamer',
 			'watchTogether.renameRoom' => 'Kamer hernoemen',
 			'watchTogether.removeRoom' => 'Verwijderen',
-			'watchTogether.guestSwitchUnavailable' => 'Kon niet schakelen — server niet beschikbaar voor synchronisatie',
-			'watchTogether.guestSwitchFailed' => 'Kon niet schakelen — inhoud niet gevonden op deze server',
-			'watchTogether.defaultDisplayName' => 'Gebruiker',
+			'watchTogether.enterRoomCode' => 'Voer de code van 6 tekens van de host in.',
+			'watchTogether.roomCode' => 'Kamercode',
+			'watchTogether.paste' => 'Plakken',
+			'watchTogether.noCodeInClipboard' => 'Het klembord bevat geen kamercode',
+			'watchTogether.copyCode' => 'Code kopiëren',
+			'watchTogether.codeCopied' => 'Kamercode gekopieerd',
+			'watchTogether.shareInvite' => 'Uitnodiging delen',
+			'watchTogether.inviteCopied' => 'Uitnodiging gekopieerd. Plak deze in een bericht.',
+			'watchTogether.inviteMessage' => ({required Object code}) => 'Neem deel aan mijn Samen kijken-kamer in Plezy: open Samen kijken, kies "Deelnemen aan kamer" en voer ${code} in.',
+			'watchTogether.openSessionControls' => 'Bediening voor Samen kijken openen',
+			'watchTogether.reconnecting' => 'Opnieuw verbinden...',
+			'watchTogether.reconnectingDescription' => 'De verbinding is verbroken. Je neemt automatisch weer deel aan de kamer.',
+			'watchTogether.connected' => 'Verbonden',
+			'watchTogether.disconnected' => 'Verbinding verbroken',
+			'watchTogether.youAreHost' => 'Jij bent de host',
+			'watchTogether.hostedBy' => ({required Object name}) => 'Gehost door ${name}',
+			'watchTogether.hostControlsPlayback' => 'Host bedient het afspelen',
+			'watchTogether.anyoneCanControl' => 'Iedereen kan het afspelen bedienen',
+			'watchTogether.roomLocked' => 'Kamer vergrendeld',
+			'watchTogether.nowPlaying' => 'Speelt nu',
+			'watchTogether.nothingPlaying' => 'Er wordt niets afgespeeld',
+			'watchTogether.nothingPlayingHost' => 'Speel iets af uit een bibliotheek om het met de kamer te delen.',
+			'watchTogether.nothingPlayingGuest' => 'Als de host iets afspeelt, wordt het hier geopend.',
+			'watchTogether.notShareable' => 'Er is geen catalogusovereenkomst voor deze video, dus alleen wie toegang heeft tot dezelfde server kan hem afspelen.',
+			'watchTogether.searching' => 'Deze video zoeken in je bibliotheken...',
+			'watchTogether.yourCopy' => 'Jouw kopie',
+			'watchTogether.sharingYourCopy' => 'Je deelt je eigen kopie',
+			'watchTogether.playingOtherLength' => ({required Object difference}) => 'Jouw kopie wordt afgespeeld, ${difference}',
+			'watchTogether.mismatchTitle' => 'Jouw kopie heeft een andere lengte',
+			'watchTogether.mismatchDescription' => ({required Object difference}) => 'Je best passende kopie is ${difference} dan de video van de kamer. Mogelijk is het een andere montage of versie.',
+			'watchTogether.playAnyway' => 'Toch afspelen',
+			'watchTogether.chooseAnotherCopy' => 'Andere kopie kiezen',
+			'watchTogether.dontPlay' => 'Niet afspelen',
+			'watchTogether.unavailableTitle' => 'Je hebt deze video niet',
+			'watchTogether.unavailableDescription' => 'Plezy kon hem niet vinden in je bibliotheken. Kies zelf een kopie of zoek opnieuw.',
+			'watchTogether.chooseCopy' => 'Kopie kiezen',
+			'watchTogether.searchAgain' => 'Opnieuw zoeken',
+			'watchTogether.noCandidates' => 'Geen kopieën gevonden in je bibliotheken.',
+			'watchTogether.choiceFailed' => 'Kan deze kopie niet afspelen voor de kamer',
+			'watchTogether.lengthLonger' => ({required Object duration}) => '${duration} langer',
+			'watchTogether.lengthShorter' => ({required Object duration}) => '${duration} korter',
+			'watchTogether.lengthSame' => 'Even lang',
+			'watchTogether.lengthUnknown' => 'Lengte onbekend',
+			'watchTogether.joinCurrentPlayback' => 'Deelnemen aan huidige weergave',
+			'watchTogether.joinCurrentPlaybackDescription' => 'Ga terug naar wat de host nu kijkt',
+			'watchTogether.stopMedia' => 'Video stoppen voor iedereen',
+			'watchTogether.syncOffset' => 'Synchronisatieverschuiving',
+			'watchTogether.syncOffsetDescription' => 'Verschuif je video als die voor- of achterloopt op de kamer.',
+			'watchTogether.offsetHint' => ({required Object difference}) => 'Jouw kopie is ${difference} dan de video van de kamer.',
+			'watchTogether.applyDifference' => ({required Object offset}) => '${offset} toepassen',
+			'watchTogether.offsetMinusSecond' => '-1 s',
+			'watchTogether.offsetMinusTenth' => '-100 ms',
+			'watchTogether.offsetPlusTenth' => '+100 ms',
+			'watchTogether.offsetPlusSecond' => '+1 s',
+			'watchTogether.participants' => 'Deelnemers',
+			'watchTogether.participantCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('nl'))(n, one: '${n} deelnemer', other: '${n} deelnemers', ), 
+			'watchTogether.hostBadge' => 'HOST',
+			'watchTogether.nameYou' => ({required Object name}) => '${name} (jij)',
+			'watchTogether.playerIdle' => 'Inactief',
+			'watchTogether.playerLoading' => 'Laden',
+			'watchTogether.playerReady' => 'Klaar',
+			'watchTogether.playerBuffering' => 'Bufferen',
+			'watchTogether.matchSearching' => 'Zoeken',
+			'watchTogether.matchMatched' => 'Heeft de video',
+			'watchTogether.matchMismatched' => 'Andere lengte',
+			'watchTogether.matchUnavailable' => 'Heeft de video niet',
+			'watchTogether.participantOffset' => ({required Object offset}) => 'Verschuiving ${offset}',
+			'watchTogether.makeHost' => 'Tot host maken',
+			'watchTogether.makeHostQuestion' => 'Host overdragen?',
+			'watchTogether.makeHostConfirm' => ({required Object name}) => '${name} bedient dan het afspelen en de sessie voor iedereen.',
+			'watchTogether.transfer' => 'Overdragen',
+			'watchTogether.removeParticipant' => 'Uit kamer verwijderen',
+			'watchTogether.removeParticipantQuestion' => ({required Object name}) => '${name} verwijderen?',
+			'watchTogether.removeParticipantConfirm' => ({required Object name}) => '${name} wordt uit de kamer verwijderd en kan met de code opnieuw deelnemen, tenzij je de kamer vergrendelt.',
+			'watchTogether.remove' => 'Verwijderen',
+			'watchTogether.roomSettings' => 'Kamerinstellingen',
+			'watchTogether.letEveryoneControl' => 'Iedereen het afspelen laten bedienen',
+			'watchTogether.lockRoom' => 'Kamer vergrendelen',
+			'watchTogether.lockRoomDescription' => 'Nieuwe deelnemers kunnen niet meer toetreden',
+			'watchTogether.leaveRoom' => 'Kamer verlaten',
+			'watchTogether.leaveRoomQuestion' => 'Kamer verlaten?',
+			'watchTogether.leaveRoomConfirm' => 'Je kunt opnieuw deelnemen met de kamercode.',
+			'watchTogether.leave' => 'Verlaten',
+			'watchTogether.endRoom' => 'Kamer sluiten',
+			'watchTogether.endRoomQuestion' => 'Kamer sluiten?',
+			'watchTogether.endRoomConfirm' => 'Hiermee wordt de kamer voor iedereen gesloten.',
+			'watchTogether.end' => 'Beëindigen',
+			'watchTogether.playBlockedTitle' => 'Afspelen is niet gestart',
+			'watchTogether.playBlockedDescription' => 'Druk op afspelen om samen met de kamer te kijken.',
+			'watchTogether.notices.pressedPlay' => ({required Object name}) => '${name} heeft op afspelen gedrukt',
+			'watchTogether.notices.playbackStarted' => 'Afspelen gestart',
+			'watchTogether.notices.paused' => ({required Object name}) => '${name} heeft gepauzeerd',
+			'watchTogether.notices.playbackPaused' => 'Afspelen gepauzeerd',
+			'watchTogether.notices.jumpedTo' => ({required Object name, required Object position}) => '${name} is naar ${position} gesprongen',
+			'watchTogether.notices.roomJumpedTo' => ({required Object position}) => 'Naar ${position} gesprongen',
+			'watchTogether.notices.changedSpeed' => ({required Object name, required Object speed}) => '${name} heeft de snelheid op ${speed} gezet',
+			'watchTogether.notices.speedChanged' => ({required Object speed}) => 'Snelheid ingesteld op ${speed}',
+			'watchTogether.notices.startedMedia' => ({required Object name, required Object title}) => '${name} heeft ${title} gestart',
+			'watchTogether.notices.mediaStarted' => ({required Object title}) => 'Speelt nu: ${title}',
+			'watchTogether.notices.stoppedMedia' => ({required Object name}) => '${name} heeft de video gestopt',
+			'watchTogether.notices.mediaStopped' => 'De video is gestopt',
+			'watchTogether.notices.waitingFor' => ({required Object name}) => 'Wachten op ${name}...',
+			'watchTogether.notices.waitingForSomeone' => 'Wachten tot iedereen bij is...',
+			'watchTogether.notices.finished' => 'Afgelopen',
+			'watchTogether.notices.hostChangedTo' => ({required Object name}) => '${name} is nu de host',
+			'watchTogether.notices.youAreNowHost' => 'Jij bent nu de host',
+			'watchTogether.notices.joined' => ({required Object name}) => '${name} is toegetreden',
+			'watchTogether.notices.left' => ({required Object name}) => '${name} heeft de sessie verlaten',
+			'watchTogether.notices.controlRefused' => 'Alleen de host kan het afspelen bedienen',
+			'watchTogether.notices.searchFailed' => 'Op sommige servers kon niet naar de video van de kamer worden gezocht',
+			'watchTogether.notices.playBlocked' => 'Druk op afspelen om te beginnen',
+			'watchTogether.notices.shareFailed' => 'Kan deze video niet met de kamer delen',
+			'watchTogether.notices.downloadNotShared' => 'Downloads worden niet met de kamer gedeeld zolang hun server offline is',
+			'watchTogether.notices.openFailed' => 'Kan de video van de kamer niet openen',
+			'watchTogether.ended.ended' => 'De host heeft de kamer gesloten',
+			'watchTogether.ended.kicked' => 'Je bent uit de kamer verwijderd',
+			'watchTogether.ended.expired' => 'De kamer is verlopen',
+			'watchTogether.ended.replaced' => 'Je neemt op een ander apparaat deel aan deze kamer',
+			'watchTogether.ended.lost' => 'Verbinding met de kamer verbroken',
+			'watchTogether.errors.invalidCode' => 'Dat is geen kamercode. Codes bestaan uit 6 letters en cijfers, zonder 0, 1, I, L of O.',
+			'watchTogether.errors.roomNotFound' => 'Er is geen kamer met die code. Mogelijk is de kamer gesloten.',
+			'watchTogether.errors.roomFull' => 'Die kamer is vol.',
+			'watchTogether.errors.roomLocked' => 'De host heeft die kamer vergrendeld.',
+			'watchTogether.errors.relayFull' => 'Samen kijken is momenteel druk. Probeer het later opnieuw.',
+			'watchTogether.errors.unreachable' => 'Kan de relay voor Samen kijken niet bereiken. Controleer je verbinding.',
+			'watchTogether.errors.rateLimited' => 'Te veel pogingen. Wacht even en probeer het opnieuw.',
+			'watchTogether.errors.clientBlocked' => 'Deze versie van Plezy kan de relay niet gebruiken. Werk de app bij.',
+			'watchTogether.errors.forbidden' => 'Alleen de host kan dat doen.',
+			'watchTogether.errors.notInRoom' => 'Je zit niet in een kamer.',
+			'watchTogether.errors.alreadyInRoom' => 'Je zit al in een kamer.',
+			'watchTogether.errors.resumeFailed' => 'Kan niet opnieuw deelnemen aan de kamer.',
+			'watchTogether.errors.unsupported' => 'De relay ondersteunt dit niet.',
+			'watchTogether.errors.generic' => 'Er is iets misgegaan. Probeer het opnieuw.',
+			'watchTogether.untitledEpisode' => ({required Object number}) => 'Aflevering ${number}',
 			'downloads.title' => 'Downloads',
 			'downloads.manage' => 'Beheren',
 			'downloads.tvShows' => 'Series',
@@ -4083,10 +5184,14 @@ extension on TranslationsNl {
 			'downloads.downloadQueued' => 'Download in wachtrij',
 			'downloads.downloadResumed' => 'Download hervat',
 			'downloads.serverErrorBitrate' => 'Serverfout: bestand overschrijdt mogelijk de externe bitrate-limiet',
-			'downloads.storageFull' => 'Downloads zijn gestopt omdat de opslag van het apparaat vol is. Maak ruimte vrij en probeer het opnieuw.',
+			'downloads.storageFull' => 'Downloads zijn gestopt om de beschikbare opslagruimte te beschermen. Maak ruimte vrij of kies een andere downloadlocatie en probeer het opnieuw.',
+			'downloads.storageUnavailable' => 'Downloads zijn gestopt omdat de beschikbare opslag niet kon worden gecontroleerd. Controleer de downloadlocatie en probeer het opnieuw.',
 			'downloads.episodesQueued' => ({required Object count}) => '${count} afleveringen in wachtrij voor download',
 			'downloads.downloadDeleted' => 'Download verwijderd',
 			'downloads.deleteConfirm' => ({required Object title}) => '"${title}" van dit apparaat verwijderen?',
+			'downloads.deleteCollectionDownloads' => 'Downloads verwijderen',
+			'downloads.deleteCollectionDownloadsConfirm' => ({required Object title}) => 'Alle downloads in "${title}" van dit apparaat verwijderen?',
+			'downloads.collectionDownloadsDeleted' => 'Downloads verwijderd',
 			'downloads.cancelledDownloadTitle' => 'Geannuleerde download',
 			'downloads.cancelledDownloadMessage' => 'Deze download is geannuleerd. Wat wil je doen?',
 			'downloads.allEpisodesAlreadyDownloaded' => 'Alle afleveringen zijn al gedownload',
@@ -4104,6 +5209,8 @@ extension on TranslationsNl {
 			'downloads.noDownloadsTree' => 'Geen downloads',
 			'downloads.pauseAll' => 'Alles pauzeren',
 			'downloads.resumeAll' => 'Alles hervatten',
+			'downloads.retryAll' => 'Alles opnieuw proberen',
+			'downloads.retryFailed' => 'Mislukte downloads opnieuw proberen',
 			'downloads.deleteAll' => 'Alles verwijderen',
 			'downloads.selectVersion' => 'Versie selecteren',
 			'downloads.allEpisodes' => 'Alle afleveringen',
@@ -4140,6 +5247,7 @@ extension on TranslationsNl {
 			'downloads.syncRuleAvailable' => 'Beschikbaar',
 			'downloads.syncRuleOffline' => 'Offline',
 			'downloads.syncRuleSignInRequired' => 'Inloggen vereist',
+			'downloads.syncRuleAccessDenied' => 'Toegang geweigerd',
 			'downloads.syncRuleNotAvailableForProfile' => 'Niet beschikbaar voor huidig profiel',
 			'downloads.syncRuleUnknownServer' => 'Onbekende server',
 			'downloads.syncRuleListCreated' => 'Synchronisatieregel aangemaakt',
@@ -4169,13 +5277,23 @@ extension on TranslationsNl {
 			'downloads.backgroundWarning.statusUnknown' => 'Nog niet gecontroleerd',
 			'downloads.backgroundWarning.settingsUnavailable' => 'Kan de systeeminstellingen niet openen op dit apparaat',
 			'downloads.backgroundWarning.linkUnavailable' => 'Kan dontkillmyapp.com niet openen op dit apparaat',
+			'downloads.options' => 'Downloadopties',
+			'downloads.groupings.library' => 'Bibliotheek',
+			'downloads.groupings.collections' => 'Collecties',
+			'downloads.unknownLibrary' => 'Onbekende bibliotheek',
 			'downloads.unknownShow' => 'Onbekende serie',
 			'downloads.unknownSeason' => 'Onbekend seizoen',
 			'downloads.unknownAlbum' => 'Onbekend album',
 			'downloads.completedOfTotal' => ({required Object completed, required Object total}) => '${completed}/${total} voltooid',
 			'downloads.errorFileNotFound' => 'Bestand niet gevonden (404)',
+			'downloads.errorDownloadNotAllowed' => 'Downloaden niet toegestaan door de server (403)',
 			'downloads.errorDownloadFailed' => 'Download mislukt',
-			'downloads.errorPostProcessing' => ({required Object error}) => 'Nabewerking mislukt: ${error}',
+			'downloads.errorDownloadFailedWithReason' => ({required Object reason}) => 'Download mislukt: ${reason}',
+			'downloads.errorHttpStatus' => ({required Object status}) => 'Download mislukt (HTTP ${status})',
+			'downloads.errorPostProcessing' => ({required Object reason}) => 'Nabewerking mislukt: ${reason}',
+			'downloads.reasonFileNotSaved' => 'het bestand kon niet op dit apparaat worden opgeslagen',
+			'downloads.reasonCannotResume' => 'de gedeeltelijke download kon niet worden hervat',
+			'downloads.reasonDeviceStorageFull' => 'dit apparaat heeft geen opslagruimte meer',
 			'downloads.notificationDownloading' => 'Downloaden...',
 			'downloads.notificationComplete' => 'Download voltooid',
 			'downloads.notificationPaused' => 'Download gepauzeerd',
@@ -4208,6 +5326,7 @@ extension on TranslationsNl {
 			'companionRemote.session.startServer' => 'Server starten',
 			'companionRemote.session.stopServer' => 'Server stoppen',
 			'companionRemote.session.minimize' => 'Minimaliseren',
+			'companionRemote.session.manualAddressHint' => 'Handmatig verbindingsadres:',
 			'companionRemote.pairing.discoveryDescription' => 'Plezy-apparaten met hetzelfde Plex-account verschijnen hier',
 			'companionRemote.pairing.hostAddressHint' => '192.168.1.100:48632',
 			'companionRemote.pairing.connecting' => 'Verbinden...',
@@ -4250,8 +5369,6 @@ extension on TranslationsNl {
 			'companionRemote.remote.subtitles' => 'Ondertitels',
 			'companionRemote.remote.audio' => 'Audio',
 			'companionRemote.remote.searchHint' => 'Zoeken op desktop...',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.errors.noNetworkInterface' => 'Geen netwerkinterface gevonden',
 			'companionRemote.errors.authenticationFailed' => 'Authenticatie mislukt',
 			'companionRemote.errors.serverStartFailed' => ({required Object error}) => 'Externe server starten mislukt: ${error}',
@@ -4284,7 +5401,7 @@ extension on TranslationsNl {
 			'videoSettings.audioOutputSpatial' => 'Ruimtelijke audio',
 			'videoSettings.audioOutputStereo' => 'Stereo',
 			'videoSettings.audioNormalization' => 'Volume normaliseren',
-			'videoSettings.audioDownmix' => 'Downmixen naar stereo',
+			'videoSettings.audioNormalizationDisablesPassthrough' => 'Decodeert audio naar PCM; doorvoer is uit zolang dit aan staat',
 			'performanceOverlay.color' => 'Kleur',
 			'performanceOverlay.performance' => 'Prestaties',
 			'performanceOverlay.buffer' => 'Buffer',
@@ -4292,10 +5409,18 @@ extension on TranslationsNl {
 			'performanceOverlay.decoder' => 'Decoder',
 			'performanceOverlay.rawDecoder' => 'Raw-decoder',
 			'performanceOverlay.tunneling' => 'Tunneling',
+			'performanceOverlay.passthrough' => 'Doorvoer',
 			'performanceOverlay.aspect' => 'Verhouding',
 			'performanceOverlay.rotation' => 'Rotatie',
 			'performanceOverlay.dvSource' => 'DV-bron',
 			'performanceOverlay.dvPath' => 'DV-pad',
+			'performanceOverlay.dvRouteDecoder' => 'Dolby Vision-decoder',
+			'performanceOverlay.dvRouteDecoderP81' => 'Dolby Vision-decoder (P7→8.1)',
+			'performanceOverlay.dvRouteBaseLayer' => 'Basislaag',
+			'performanceOverlay.dvRouteBaseLayerHdr10' => 'HDR10-basislaag',
+			'performanceOverlay.dvRouteBaseLayerHlg' => 'HLG-basislaag',
+			'performanceOverlay.dvRouteBaseLayerSdr' => 'SDR-basislaag',
+			'performanceOverlay.dvRouteReshaped' => 'RPU-reshaping (gpu-next)',
 			'performanceOverlay.p7Conversion' => 'P7-conv.',
 			'performanceOverlay.sampleRate' => 'Samplefrequentie',
 			'performanceOverlay.pixelFormat' => 'Pixelformaat',
@@ -4327,6 +5452,8 @@ extension on TranslationsNl {
 			'performanceOverlay.decoderMediatekHw' => 'MediaTek HW',
 			'performanceOverlay.decoderExynosHw' => 'Exynos HW',
 			'performanceOverlay.decoderSoftware' => 'Software',
+			_ => null,
+		} ?? switch (path) {
 			'performanceOverlay.decoderHardware' => 'Hardware',
 			'performanceOverlay.tunnelingActive' => 'Actief',
 			'performanceOverlay.dvRpuFailed' => ({required Object converted, required Object failures}) => '${converted} (${failures} mislukt)',
@@ -4420,6 +5547,7 @@ extension on TranslationsNl {
 			'metadataEdit.country' => 'Land',
 			'metadataEdit.collection' => 'Collectie',
 			'metadataEdit.label' => 'Label',
+			'metadataEdit.quickTag' => 'Snel taggen...',
 			'matchScreen.match' => 'Koppelen...',
 			'matchScreen.fixMatch' => 'Koppeling herstellen...',
 			'matchScreen.unmatch' => 'Ontkoppelen',
@@ -4466,6 +5594,10 @@ extension on TranslationsNl {
 			'seerr.qualityProfile' => 'Kwaliteitsprofiel',
 			'seerr.rootFolder' => 'Hoofdmap',
 			'seerr.languageProfile' => 'Taalprofiel',
+			'seerr.tags' => 'Tags',
+			'seerr.noTags' => 'Geen tags',
+			'seerr.defaultOption' => ({required Object name}) => '${name} (standaard)',
+			'seerr.animeNote' => 'Deze serie is een anime.',
 			'seerr.requestSubmitted' => 'Aanvraag verzonden',
 			'seerr.requestFailed' => ({required Object error}) => 'Aanvraag mislukt: ${error}',
 			'seerr.requestsLoadFailed' => 'Aanvraagopties konden niet worden geladen',
@@ -4474,8 +5606,12 @@ extension on TranslationsNl {
 			'seerr.statusPartiallyAvailable' => 'Gedeeltelijk beschikbaar',
 			'seerr.statusRequested' => 'Aangevraagd',
 			'seerr.statusProcessing' => 'Verwerken',
+			'seerr.statusBlocklisted' => 'Op de blokkeerlijst',
 			'seerr.couldNotReach' => ({required Object url, required Object error}) => 'Kon ${url} niet bereiken: ${error}',
 			'seerr.noInstanceAtUrl' => ({required Object url, required Object status}) => 'Geen Seerr-instantie op ${url} (HTTP ${status})',
+			'seerr.behindAuthProxy' => 'Een authenticerende reverse proxy (SSO of HTTP-auth) heeft geantwoord in plaats van Seerr. Plezy kan hierdoor niet inloggen: laat het /api/v1-pad van Seerr de proxy omzeilen voor deze app, of gebruik een adres dat Seerr direct bereikt.',
+			'seerr.invalidUrl' => 'Voer een serveradres in, zoals https://seerr.example.com',
+			'seerr.quickConnectUnsupported' => 'Deze Seerr-instantie ondersteunt Quick Connect niet. Hiervoor is Seerr 3.4 of nieuwer nodig.',
 			'seerr.notInitialized' => 'De eerste configuratie van deze Seerr-instantie is niet voltooid',
 			'seerr.noPlexTokenForReauth' => 'Er is geen Plex-token beschikbaar om opnieuw in te loggen',
 			'seerr.noStoredCredentials' => 'Er zijn geen opgeslagen inloggegevens beschikbaar om opnieuw in te loggen',
@@ -4484,8 +5620,11 @@ extension on TranslationsNl {
 			'seerr.freshCookieRejected' => 'Seerr heeft de nieuwe sessiecookie geweigerd',
 			'seerr.noUserInformation' => 'Seerr heeft geen gebruikersgegevens geretourneerd',
 			'seerr.sessionRejectedAfterReauth' => 'De sessie is na het opnieuw inloggen geweigerd',
+			'seerr.permissionDenied' => 'Seerr heeft deze actie geweigerd: je account heeft niet langer de vereiste machtiging',
+			'seerr.permissionRevoked' => 'Je hebt geen toestemming meer om dit aan te vragen',
 			'services.title' => 'Diensten',
 			'services.hubSubtitle' => 'Synchroniseer kijkvoortgang en vraag nieuwe titels aan.',
+			'services.integrations' => 'Integraties',
 			'services.notConnected' => 'Niet verbonden',
 			'services.connectedAs' => ({required Object username}) => 'Verbonden als @${username}',
 			'services.scrobble' => 'Voortgang automatisch volgen',
@@ -4498,6 +5637,8 @@ extension on TranslationsNl {
 			'services.names.simkl' => 'Simkl',
 			'services.names.seerr' => 'Seerr',
 			'services.names.mdblist' => 'MDBList',
+			'services.simklReconnect.title' => 'Simkl opnieuw verbinden',
+			'services.simklReconnect.subtitle' => 'Simkl stopt met de aanmeldmethode die deze verbinding gebruikt. Bij opnieuw verbinden wordt simkl.com geopend om Plezy goed te keuren — Plezy ziet je wachtwoord nooit. Je kijkgeschiedenis blijft op Simkl.',
 			'services.deviceCode.title' => ({required Object service}) => 'Plezy activeren op ${service}',
 			'services.deviceCode.instructions' => 'Scan de QR-code of ga naar het onderstaande adres en voer deze code in:',
 			'services.deviceCode.openToActivate' => ({required Object service}) => 'Open ${service} om te activeren',
@@ -4551,6 +5692,7 @@ extension on TranslationsNl {
 			'addServer.borrowFromAnotherProfileSubtitle' => 'Hergebruik de verbinding van een ander profiel. Voor profielen met pincodebeveiliging is een pincode vereist.',
 			'addServer.invalidCredentials' => 'Ongeldige gebruikersnaam of ongeldig wachtwoord',
 			'addServer.authResponseNotJson' => 'Het authenticatieantwoord was geen geldige JSON',
+			'addServer.authResponseIncomplete' => 'Het aanmeldingsantwoord van de server was onvolledig',
 			'addServer.quickConnectRejected' => 'Quick Connect is door de server geweigerd',
 			'addServer.quickConnectNotJson' => 'Het Quick Connect-antwoord was geen geldige JSON',
 			'addServer.quickConnectMissingFields' => 'In het Quick Connect-antwoord ontbreekt een code of geheim',

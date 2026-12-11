@@ -9,6 +9,48 @@ bool _canUseJellyfinStaticStreamFallback(Object error) {
   return true;
 }
 
+/// Video codecs the client accepts in an original file, as a set: a codec
+/// missing here makes the server transcode instead of serving the file, which
+/// is the right trade when [VideoDecodeCapabilities] reports no hardware
+/// decoder or the user refused the codec. `h265` is Jellyfin's alternate
+/// spelling of `hevc` and travels with it; the unconditional entries
+/// software-decode cheaply on any device that plays video at all.
+String _jellyfinDirectPlayVideoCodecs() {
+  final hevc = VideoDecodeCapabilities.accepts(RankedVideoCodec.hevc);
+  return [
+    if (hevc) 'hevc',
+    'h264',
+    if (hevc) 'h265',
+    'vp8',
+    'vp9',
+    if (VideoDecodeCapabilities.accepts(RankedVideoCodec.av1)) 'av1',
+    'mpeg4',
+    'mpeg2video',
+  ].join(',');
+}
+
+/// Video codecs the client accepts as a transcode output, best first — unlike
+/// the direct-play list this one is an ordered preference and the server
+/// encodes to the first entry. Jellyfin first rotates codecs the admin has not
+/// enabled ("Allow encoding in HEVC/AV1 format", both off by default) to the
+/// back, so leading with AV1 costs nothing on a server that will not emit it
+/// and gives the better picture at a given bitrate on one that will (#2131).
+/// Emby has no such step and no AV1 encoder, so there the list must not lead
+/// with a codec the server cannot produce (#2230) — see
+/// [MediaBrowserDialect.rotatesDisabledTranscodeCodecs].
+String _jellyfinTranscodeVideoCodecs(MediaBrowserDialect dialect) => [
+  for (final codec in VideoDecodeCapabilities.transcodeVideoCodecs)
+    if (codec != RankedVideoCodec.av1 || dialect.rotatesDisabledTranscodeCodecs) codec.id,
+].join(',');
+
+/// Transcode output codecs for the MPEG-TS fallback profile. A strict subset
+/// of [_jellyfinTranscodeVideoCodecs]: AV1 is absent because a TS segment
+/// cannot carry it — that gap is why the fMP4 profile exists (#2131).
+String _jellyfinTranscodeVideoCodecsTs() => [
+  for (final codec in VideoDecodeCapabilities.transcodeVideoCodecs)
+    if (codec != RankedVideoCodec.av1) codec.id,
+].join(',');
+
 mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   // Implemented by _JellyfinBrowseMethods (cross-part call, same pattern as
   // _JellyfinImageDownloadMethods' redeclarations).
@@ -26,11 +68,12 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     bool forceChapterFallback = false,
     bool forceRefresh = false,
   }) async {
-    final item = await fetchItemFreshCacheFirst(itemId);
+    final item = forceRefresh ? await fetchItem(itemId) : await fetchItemFreshCacheFirst(itemId);
     final markers = item == null ? const <MediaMarker>[] : await _fetchMediaSegmentMarkers(itemId);
     return jellyfinPlaybackExtrasFromRaw(
       item?.raw,
       itemId,
+      classifier: await ChapterMarkerClassifier.bundled,
       introPattern: introPattern,
       creditsPattern: creditsPattern,
       forceChapterFallback: forceChapterFallback,
@@ -51,6 +94,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     return jellyfinPlaybackExtrasFromRaw(
       item.raw,
       itemId,
+      classifier: await ChapterMarkerClassifier.bundled,
       introPattern: introPattern,
       creditsPattern: creditsPattern,
       forceChapterFallback: forceChapterFallback,
@@ -59,15 +103,28 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   }
 
   @override
-  Future<MediaSourceInfo?> fetchCachedMediaSourceInfo(String itemId) async {
+  Future<MediaSourceInfo?> fetchCachedMediaSourceInfo(
+    String itemId, {
+    int mediaIndex = 0,
+    String? mediaSourceId,
+    String? preferredVersionSignature,
+  }) async {
     final item = await cache.getMetadata(ServerId(cacheServerId), itemId);
     final raw = item?.raw;
     if (raw is! Map<String, dynamic>) return null;
-    final sources = raw['MediaSources'];
-    if (sources is! List || sources.isEmpty) return null;
-    final first = sources.first;
-    if (first is! Map<String, dynamic>) return null;
-    return jellyfinMediaSourceToMediaSourceInfo(first, chapters: raw['Chapters'], trickplay: raw['Trickplay']);
+    final bundle = _playbackBundleFromRaw(
+      raw,
+      sourceIndex: mediaIndex,
+      sourceId: mediaSourceId,
+      preferredSignature: preferredVersionSignature,
+    );
+    if (bundle == null) return null;
+    return jellyfinMediaSourceToMediaSourceInfo(
+      bundle.selectedSource,
+      chapters: bundle.chapters,
+      trickplay: bundle.trickplay,
+      mediaIndex: bundle.selectedSourceIndex,
+    );
   }
 
   @override
@@ -83,10 +140,13 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     // whose extraction task has not run answers with a header-only BIF, which
     // parses to zero frames and leaves the service unavailable.
     if (dialect == MediaBrowserDialect.emby) {
-      // load() swallows download/parse failures internally; an unavailable
+      // load() swallows and logs download/parse failures; an unavailable
       // service just suppresses the tooltip.
       final service = BifThumbnailService();
-      await service.load(() => _downloadEmbyBifFile(item.id), aspectRatio: mediaSource.videoAspectRatio);
+      await service.load(
+        (maxBytes) => _downloadEmbyBifFile(item.id, maxBytes: maxBytes),
+        aspectRatio: mediaSource.videoAspectRatio,
+      );
       return service;
     }
 
@@ -100,20 +160,17 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     );
   }
 
-  /// Fetch Emby's scrub-preview BIF for [itemId]. [Width] is required by
-  /// Emby's `GET /Videos/{id}/index.bif`; 320 is the width its extraction
-  /// task generates (`<name>-320-10.bif`). Returns null on failure so
-  /// thumbnails stay silently unavailable.
-  Future<Uint8List?> _downloadEmbyBifFile(String itemId) async {
-    try {
-      final bytes = await _http.getBytes(
-        '/Videos/${Uri.encodeComponent(itemId)}/index.bif?Width=320',
-        timeout: const Duration(seconds: 30),
-      );
-      return bytes.isEmpty ? null : bytes;
-    } catch (_) {
-      return null;
-    }
+  /// Fetch Emby's scrub-preview BIF for [itemId], failing once the body exceeds
+  /// [maxBytes]. [Width] is required by Emby's `GET /Videos/{id}/index.bif`;
+  /// 320 is the width its extraction task generates (`<name>-320-10.bif`).
+  /// Returns null when the server answers with an empty body.
+  Future<Uint8List?> _downloadEmbyBifFile(String itemId, {required int maxBytes}) async {
+    final bytes = await _http.getBytes(
+      '/Videos/${Uri.encodeComponent(itemId)}/index.bif?Width=320',
+      timeout: const Duration(seconds: 30),
+      maxBytes: maxBytes,
+    );
+    return bytes.isEmpty ? null : bytes;
   }
 
   Future<List<MediaMarker>> _fetchMediaSegmentMarkers(String itemId) async {
@@ -161,7 +218,15 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   @override
   String _withApiKey(String urlOrPath) {
     final uri = JellyfinImageAbsolutizer.joinUri(baseUrl: connection.baseUrl, urlOrPath: urlOrPath);
-    final params = Map<String, String>.from(uri.queryParameters)..['api_key'] = connection.accessToken;
+    // A server-supplied absolute URL can point at another host (a remote
+    // subtitle provider, a tuner); the token only ever goes to the server's
+    // own origin.
+    final base = Uri.tryParse(connection.baseUrl);
+    if (base == null || uri.scheme != base.scheme || uri.host != base.host || uri.port != base.port) {
+      return uri.toString();
+    }
+    final params = Map<String, String>.from(uri.queryParameters)
+      ..[connection.dialect.tokenQueryParam] = connection.accessToken;
     return uri.replace(queryParameters: params).toString();
   }
 
@@ -171,7 +236,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   /// audio/subtitle streams server-side. Uses the returned `TranscodingUrl`
   /// when the caller asked for a capped quality; otherwise — and on any
   /// DirectPlay decision — builds the shared static direct stream URL
-  /// (`/Videos/{id}/stream?Static=true&api_key=...`) itself.
+  /// (`/Videos/{id}/stream?Static=true` plus the dialect's token query) itself.
   ///
   /// The returned `MediaSourceInfo` is what the player uses for track-picker
   /// labels and auto-track selection by language.
@@ -181,12 +246,25 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   @override
   Future<PlaybackInitializationResult> getPlaybackInitialization(PlaybackInitializationOptions options) async {
     final metadata = options.metadata;
-    final bundle = await fetchPlaybackBundle(
-      metadata.id,
-      sourceIndex: options.selectedMediaIndex,
-      sourceId: options.selectedMediaSourceId,
-      preferredSignature: options.preferredVersionSignature,
-    );
+    final JellyfinPlaybackBundle? bundle;
+    try {
+      // An immediate connection error is asked again (see
+      // [retryTransientMediaServerCall]); the deadline only backstops the
+      // HTTP layer's own connect, response and receive budgets, so it never
+      // cuts a slow but working server short.
+      bundle = await retryTransientMediaServerCall(
+        operation: 'Jellyfin playback item',
+        deadline: MediaServerTimeouts.connect + MediaServerTimeouts.response + MediaServerTimeouts.receive,
+        call: (_, _) => fetchPlaybackBundle(
+          metadata.id,
+          sourceIndex: options.selectedMediaIndex,
+          sourceId: options.selectedMediaSourceId,
+          preferredSignature: options.preferredVersionSignature,
+        ),
+      );
+    } catch (error, stackTrace) {
+      Error.throwWithStackTrace(classifyPlaybackFailure(error), stackTrace);
+    }
     if (bundle == null) {
       throw PlaybackException(t.messages.playbackNoMediaSources, reason: PlaybackFailureReason.noPlayableSource);
     }
@@ -194,6 +272,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
       bundle.selectedSource,
       chapters: bundle.chapters,
       trickplay: bundle.trickplay,
+      mediaIndex: bundle.selectedSourceIndex,
     );
     var effectiveSourceId = bundle.selectedSourceId;
     var effectiveContainer = bundle.container;
@@ -297,6 +376,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
           chosenSource,
           chapters: bundle.chapters,
           trickplay: bundle.trickplay,
+          mediaIndex: bundle.selectedSourceIndex,
         );
       }
 
@@ -304,7 +384,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
       if (!wantsOriginal && transcodingUrl is String && transcodingUrl.isNotEmpty) {
         // TranscodingUrl is server-relative and already encodes container,
         // codecs, MediaSourceId, and PlaySessionId; we just append the
-        // api_key for auth.
+        // dialect's token query parameter for auth.
         final urlSessionId = Uri.tryParse(transcodingUrl)?.queryParameters['PlaySessionId'];
         final negotiatedSessionId = negotiation!['PlaySessionId'];
         playSessionId = urlSessionId != null && urlSessionId.isNotEmpty
@@ -313,7 +393,10 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
         videoUrl = _withApiKey(transcodingUrl);
         playMethod = 'Transcode';
         isTranscoding = true;
-      } else if (!wantsOriginal) {
+      } else if (!wantsOriginal && chosenSource['SupportsDirectPlay'] != true) {
+        // No transcode is only a refusal when the server also declined direct
+        // play. A file that already fits the cap direct-plays with no
+        // `TranscodingUrl`, which is the capped request succeeding.
         fallbackReason = TranscodeFallbackReason.directPlayOnly;
       }
     }
@@ -368,6 +451,56 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     );
   }
 
+  /// [position] is ignored: a MediaBrowser item is never stacked across
+  /// files (see [MediaPart]).
+  @override
+  Future<ExternalPlaybackTarget?> resolveExternalPlayback(
+    MediaItem item, {
+    int mediaIndex = 0,
+    String? mediaSourceId,
+    Duration? position,
+  }) async {
+    // Tracks stream from /Audio/{id}/stream; the URL contract (Static=true,
+    // api_key in the query string) is otherwise identical to the video one.
+    final isTrack = item.kind == MediaKind.track;
+    final bundle = await fetchPlaybackBundle(item.id, sourceIndex: mediaIndex, sourceId: mediaSourceId);
+    if (bundle == null) {
+      return ExternalPlaybackTarget(
+        url: isTrack
+            ? buildAudioDirectStreamUrl(item.id, containerExtension: true)
+            : buildDirectStreamUrl(item.id, containerExtension: true),
+      );
+    }
+    final container = bundle.container;
+    final pinnedSourceId = bundle.pinnedSourceId;
+    // External players get `stream.{container}`: the extension is the only
+    // hint they get about the payload, and disc images (ISO) are unplayable
+    // for players that can't tell an ISO stream from a plain video file.
+    if (isTrack) {
+      return ExternalPlaybackTarget(
+        url: buildAudioDirectStreamUrl(
+          item.id,
+          container: container,
+          mediaSourceId: pinnedSourceId,
+          containerExtension: true,
+        ),
+      );
+    }
+    // A direct play, so only real external files: the player reads embedded
+    // rows out of the container itself. `DefaultSubtitleStreamIndex` marks
+    // the one to switch on.
+    final mediaInfo = jellyfinMediaSourceToMediaSourceInfo(
+      bundle.selectedSource,
+      mediaIndex: bundle.selectedSourceIndex,
+    );
+    return ExternalPlaybackTarget(
+      url: buildDirectStreamUrl(item.id, container: container, mediaSourceId: pinnedSourceId, containerExtension: true),
+      subtitles: [
+        for (final sidecar in _buildExternalSubtitles(item.id, bundle.selectedSourceId, mediaInfo)) sidecar.track,
+      ],
+    );
+  }
+
   /// Source ids ride into `MediaSourceId=`, where Jellyfin compares them
   /// ordinally and, on a miss, parses them as a GUID. Only ever forward a
   /// non-empty id the server itself gave us; a blank one must stay absent.
@@ -401,7 +534,15 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
             // forced-ness classes (#1716).
             final hasLanguage = intent?.language?.isNotEmpty ?? false;
             if (!hasLanguage) return explicit;
-            return findSourceTrackForIntent(intent!, mediaInfo.subtitleTracks)?.id;
+            final derived = findSourceTrackForIntent(intent!, mediaInfo.subtitleTracks)?.id;
+            if (derived != null) return derived;
+            // Identical same-language files tie: the explicit pick settles it if
+            // its own row passes the gates and no other row matches the intent better.
+            final row = mediaInfo.subtitleTracks.firstWhere((row) => row.id == explicit);
+            final outranked = mediaInfo.subtitleTracks.any(
+              (other) => other.id != explicit && findSourceTrackForIntent(intent, [row, other])?.id == other.id,
+            );
+            return !outranked && findSourceTrackForIntent(intent, [row]) != null ? explicit : null;
           }
         }
         return intent == null ? null : findSourceTrackForIntent(intent, mediaInfo.subtitleTracks)?.id;
@@ -529,7 +670,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
       final path = track.key ?? _jellyfinSubtitleFallbackPath(itemId, mediaSourceId, track);
       if (path == null) continue;
       // Jellyfin's subtitle URL is a path relative to baseUrl; build the
-      // absolute URL with the api_key query param.
+      // absolute URL with the dialect's token query parameter.
       final url = _withApiKey(path);
       externalSubtitles.add(
         PlaybackSubtitleSidecar(
@@ -576,6 +717,20 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     final item = await fetchItemFreshCacheFirst(itemId);
     final raw = item?.raw;
     if (raw is! Map<String, dynamic>) return null;
+    return _playbackBundleFromRaw(
+      raw,
+      sourceIndex: sourceIndex,
+      sourceId: sourceId,
+      preferredSignature: preferredSignature,
+    );
+  }
+
+  JellyfinPlaybackBundle? _playbackBundleFromRaw(
+    Map<String, dynamic> raw, {
+    int sourceIndex = 0,
+    String? sourceId,
+    String? preferredSignature,
+  }) {
     final sources = raw['MediaSources'];
     if (sources is! List || sources.isEmpty) return null;
     final availableVersions = jellyfinSourcesToVersions(sources);
@@ -613,7 +768,8 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
 
   /// Direct-stream URL for [itemId]. Best for files the device can play
   /// natively. Adds `?Static=true` to skip the transcoder and
-  /// `&api_key=...` so the request authenticates without a header.
+  /// the dialect's token query parameter so the request authenticates without
+  /// a header.
   ///
   /// Pass [mediaSourceId] to stream a non-default alternate version. When the
   /// item only has a single MediaSource, [mediaSourceId] equals [itemId] and
@@ -627,10 +783,12 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     String? playSessionId,
     String? liveStreamId,
     int? audioStreamIndex,
+    bool containerExtension = false,
   }) {
     return buildJellyfinDirectStreamUrl(
       baseUrl: connection.baseUrl,
       accessToken: connection.accessToken,
+      tokenQueryParam: connection.dialect.tokenQueryParam,
       deviceId: connection.deviceId,
       itemId: itemId,
       container: container,
@@ -638,22 +796,30 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
       playSessionId: playSessionId,
       liveStreamId: liveStreamId,
       audioStreamIndex: audioStreamIndex,
+      containerExtension: containerExtension,
     );
   }
 
   /// Audio sibling of [buildDirectStreamUrl]: `/Audio/{id}/stream` with the
-  /// same `Static=true` + `api_key` + `DeviceId` self-authentication. Used
+  /// same `Static=true` + token query + `DeviceId` self-authentication. Used
   /// for track direct-play fallback, downloads, and external players.
   @override
-  String buildAudioDirectStreamUrl(String itemId, {String? container, String? mediaSourceId}) {
+  String buildAudioDirectStreamUrl(
+    String itemId, {
+    String? container,
+    String? mediaSourceId,
+    bool containerExtension = false,
+  }) {
     return buildJellyfinDirectStreamUrl(
       baseUrl: connection.baseUrl,
       accessToken: connection.accessToken,
+      tokenQueryParam: connection.dialect.tokenQueryParam,
       deviceId: connection.deviceId,
       itemId: itemId,
       mediaSegment: 'Audio',
       container: container,
       mediaSourceId: mediaSourceId,
+      containerExtension: containerExtension,
     );
   }
 
@@ -666,6 +832,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     return buildJellyfinTrickplayTileUrl(
       baseUrl: connection.baseUrl,
       accessToken: connection.accessToken,
+      tokenQueryParam: connection.dialect.tokenQueryParam,
       deviceId: connection.deviceId,
       itemId: itemId,
       width: width,
@@ -691,6 +858,8 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
   /// [audioStreamIndex] / [subtitleStreamIndex] tell the server which streams
   /// to pick for the transcode profile (Jellyfin's negotiation factors them in
   /// when picking codec compatibility).
+  /// [isLiveTv] selects the dialect's live HLS transport policy independently
+  /// of [autoOpenLiveStream], which controls server-side source lifecycle.
   /// [audioProfile] extends the DeviceProfile with music direct-play and
   /// audio→mp3 transcode entries for track playback; the video profiles (and
   /// the request body when false) are untouched either way.
@@ -709,60 +878,89 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     bool? enableTranscoding,
     bool? allowVideoStreamCopy,
     bool? allowAudioStreamCopy,
+    bool isLiveTv = false,
     bool audioProfile = false,
 
     /// Drop `External` subtitle delivery from the profile, so the server burns
     /// the selected subtitle into a transcode instead of serving it alongside.
     bool burnSubtitles = false,
   }) async {
-    final query = <String, String>{
-      'userId': connection.userId,
-      'MaxStreamingBitrate': ?maxStreamingBitrate?.toString(),
+    // The same negotiation fields go out stringified in the query string and
+    // typed in the body.
+    final negotiation = <String, Object>{
+      'MaxStreamingBitrate': ?maxStreamingBitrate,
       'MediaSourceId': ?mediaSourceId,
       'LiveStreamId': ?liveStreamId,
-      'StartTimeTicks': ?startTimeTicks?.toString(),
-      'AudioStreamIndex': ?audioStreamIndex?.toString(),
-      'SubtitleStreamIndex': ?subtitleStreamIndex?.toString(),
-      'AutoOpenLiveStream': ?autoOpenLiveStream?.toString(),
-      'EnableDirectPlay': ?enableDirectPlay?.toString(),
-      'EnableDirectStream': ?enableDirectStream?.toString(),
-      'EnableTranscoding': ?enableTranscoding?.toString(),
-      'AllowVideoStreamCopy': ?allowVideoStreamCopy?.toString(),
-      'AllowAudioStreamCopy': ?allowAudioStreamCopy?.toString(),
+      'StartTimeTicks': ?startTimeTicks,
+      'AudioStreamIndex': ?audioStreamIndex,
+      'SubtitleStreamIndex': ?subtitleStreamIndex,
+      'AutoOpenLiveStream': ?autoOpenLiveStream,
+      'EnableDirectPlay': ?enableDirectPlay,
+      'EnableDirectStream': ?enableDirectStream,
+      'EnableTranscoding': ?enableTranscoding,
+      'AllowVideoStreamCopy': ?allowVideoStreamCopy,
+      'AllowAudioStreamCopy': ?allowAudioStreamCopy,
     };
     final response = await _http.post(
       '/Items/${_segment(itemId)}/PlaybackInfo',
-      queryParameters: query,
+      queryParameters: {
+        'userId': connection.userId,
+        for (final MapEntry(:key, :value) in negotiation.entries) key: value.toString(),
+      },
+      // Opening a cold tuner can delay response headers past the default
+      // response budget (#2274), and the server finishes the open even if we
+      // hang up (#2394): the live tune keeps its transport until the server
+      // answers, and its caller bounds the wait. VOD and metadata-only
+      // requests stay on the default budget.
+      timeout: isLiveTv && autoOpenLiveStream == true ? MediaServerTimeouts.tuneTransport : null,
       body: {
         'UserId': connection.userId,
-        'MaxStreamingBitrate': ?maxStreamingBitrate,
-        'MediaSourceId': ?mediaSourceId,
-        'LiveStreamId': ?liveStreamId,
-        'StartTimeTicks': ?startTimeTicks,
-        'AudioStreamIndex': ?audioStreamIndex,
-        'SubtitleStreamIndex': ?subtitleStreamIndex,
-        'AutoOpenLiveStream': ?autoOpenLiveStream,
-        'EnableDirectPlay': ?enableDirectPlay,
-        'EnableDirectStream': ?enableDirectStream,
-        'EnableTranscoding': ?enableTranscoding,
-        'AllowVideoStreamCopy': ?allowVideoStreamCopy,
-        'AllowAudioStreamCopy': ?allowAudioStreamCopy,
+        ...negotiation,
         'DeviceProfile': <String, Object?>{
           'Name': 'Plezy',
           'MaxStreamingBitrate': ?maxStreamingBitrate,
           'CodecProfiles': const <Map<String, Object?>>[],
-          // Comma-separated codec lists are order-sensitive — first entry
-          // wins when the server picks an output codec. HEVC is listed
-          // ahead of H.264 so a server that has "Allow encoding in HEVC
-          // format" enabled will actually emit HEVC instead of falling
-          // back to H.264.
+          // fMP4 segments instead of MPEG-TS (#2131): ts cannot carry AV1,
+          // so a server with an AV1 hardware encoder could never pick it.
+          // Every mpv backend already consumes fMP4 HLS — the Plex VOD
+          // target has shipped it since issue #1859.
           'TranscodingProfiles': <Map<String, Object?>>[
-            const {
+            if (!isLiveTv || !dialect.requiresMpegTsForLiveTv)
+              {
+                'Type': 'Video',
+                'Container': 'mp4',
+                'Protocol': 'hls',
+                'VideoCodec': _jellyfinTranscodeVideoCodecs(dialect),
+                // Every audio codec Jellyfin can put in an fMP4 segment, so a
+                // transcode forced by the video stream can still copy the audio
+                // instead of re-encoding it; AAC leads because it is the only
+                // entry the server can reliably encode to. Two silent traps:
+                // the server validates this against `^[a-zA-Z0-9\-\._,|]{0,40}$`
+                // when it echoes the list into the transcode URL, so `alac` does
+                // not fit and `*` is not a wildcard; and omitting the key is not
+                // "accept everything" the way it is for a direct-play profile —
+                // the server substitutes the source codec, filters it against
+                // the same fMP4 set, and ships no audio at all for a source it
+                // cannot carry.
+                'AudioCodec': 'aac,mp3,ac3,eac3,flac,opus,dts,truehd',
+              },
+            // MPEG-TS is the only Emby Live TV target (#2273); otherwise it
+            // stays second as Jellyfin's fallback (#2198). Jellyfin drops every
+            // non-ts transcoding profile for a live source with
+            // `UseMostCompatibleTranscodingProfile` — hardcoded true for
+            // HDHomeRun tuners, default true for M3U tuners — so with fMP4
+            // alone Live TV negotiates no HLS URL at all. Both codec lists
+            // are strict subsets of the fMP4 entry's, and the server ranks
+            // profiles with a stable sort, so ts can only win when the fMP4
+            // entry has been filtered out: VOD keeps negotiating fMP4
+            // (jellyfin-web ships the same mp4-then-ts pair). flac and
+            // truehd are omitted because TS cannot carry them.
+            {
               'Type': 'Video',
               'Container': 'ts',
               'Protocol': 'hls',
-              'VideoCodec': 'hevc,h264',
-              'AudioCodec': 'aac,mp3,ac3,eac3,flac,opus',
+              'VideoCodec': _jellyfinTranscodeVideoCodecsTs(),
+              'AudioCodec': 'aac,mp3,ac3,eac3,opus,dts',
             },
             // Track playback transcode target: stereo mp3 over plain http.
             // Appended after the video profile so the first-entry-wins
@@ -777,18 +975,20 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
                 'MaxAudioChannels': '2',
               },
           ],
-          // Declaring HEVC in DirectPlayProfile.VideoCodec stops the server
-          // from forcing a transcode for HEVC sources whose container we
-          // already accept — mpv decodes HEVC natively on every platform
-          // we ship.
           'DirectPlayProfiles': <Map<String, Object?>>[
-            const {
+            {
               'Type': 'Video',
-              'Container': 'mp4,mkv,m4v,webm,mov,ts',
-              'VideoCodec': 'hevc,h264,h265,vp8,vp9,av1,mpeg4,mpeg2video',
-              'AudioCodec': 'aac,mp3,mp2,ac3,eac3,flac,opus,vorbis,dts',
+              'Container': 'mp4,mkv,m4v,webm,mov,ts,mpegts',
+              'VideoCodec': _jellyfinDirectPlayVideoCodecs(),
+              // No `AudioCodec`: an omitted list means "any codec" to
+              // Jellyfin. mpv decodes every audio codec these containers can
+              // carry and an audio decode is cheap everywhere, so an audio
+              // stream must never be the reason a file cannot direct-play.
             },
-            // Music containers/codecs mpv plays natively everywhere.
+            // Music containers/codecs mpv plays natively everywhere. This one
+            // keeps its `AudioCodec` because Jellyfin falls back to the
+            // container list for `Type: Audio`, and a multi-container entry is
+            // not a codec name.
             if (audioProfile)
               const {
                 'Type': 'Audio',
@@ -857,9 +1057,9 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     return const ExternalIds();
   }
 
-  /// Jellyfin embeds the access token in the URL query string (`api_key=...`)
-  /// rather than relying on headers, so the player needs no extra headers
-  /// for direct streams.
+  /// MediaBrowser embeds the access token in the URL query string rather than
+  /// relying on headers, so the player needs no extra headers for direct
+  /// streams.
   @override
   Map<String, String> get streamHeaders => const {};
 
@@ -975,6 +1175,10 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
 
   /// End-of-playback signal. Final position becomes the resume bookmark.
   /// [duration] is accepted for interface symmetry with Plex but ignored.
+  ///
+  /// The stream indexes ride this call too, not just the progress pings: a
+  /// pick made inside the last progress interval would otherwise never reach
+  /// the server, leaving the remembered selection at its previous value.
   @override
   Future<void> reportPlaybackStopped({
     required String itemId,
@@ -983,6 +1187,8 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
     String? playSessionId,
     String? liveStreamId,
     String? mediaSourceId,
+    int? audioStreamIndex,
+    int? subtitleStreamIndex,
     PlaybackReportMetadata report = const PlaybackReportMetadata.live(),
   }) async {
     final response = await _http.post(
@@ -990,6 +1196,8 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals {
       body: {
         'ItemId': itemId,
         'MediaSourceId': ?mediaSourceId,
+        'AudioStreamIndex': ?audioStreamIndex,
+        'SubtitleStreamIndex': ?subtitleStreamIndex,
         'PositionTicks': msToJellyfinTicks(position.inMilliseconds),
         'Failed': false,
         'PlaySessionId': ?_resolvePlaySessionId(playSessionId, itemId),

@@ -2,6 +2,7 @@ import 'dart:async' show Completer;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plezy/models/audio_channel_limit.dart';
 import 'package:plezy/mpv/models.dart';
 import 'package:plezy/mpv/player/player_native.dart';
 import 'package:plezy/mpv/player/player_base.dart';
@@ -41,6 +42,32 @@ final class _InvokingPlayerNative extends PlayerNative {
   Future<T?> debugInvoke<T>(String method) => invoke<T>(method);
 }
 
+final class _GuardedPlayerNative extends PlayerNative {
+  @override
+  bool get nativeDisposeIsStaleGuarded => true;
+}
+
+final class _GuardedInvokingPlayerNative extends PlayerNative {
+  @override
+  bool get nativeDisposeIsStaleGuarded => true;
+
+  Future<T?> debugInvoke<T>(String method) => invoke<T>(method);
+}
+
+/// Delivers [event] on the player event channel, waiting for the platform
+/// reply and one microtask turn so the stream handler has run before the
+/// caller's next statement.
+Future<void> _sendPlatformEvent(Object? event) async {
+  final done = Completer<void>();
+  await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+    'com.plezy/mpv_player/events',
+    const StandardMethodCodec().encodeSuccessEnvelope(event),
+    (_) => done.complete(),
+  );
+  await done.future;
+  await Future<void>.delayed(Duration.zero);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -48,7 +75,12 @@ void main() {
     resetSharedPreferencesForTest();
     SettingsService.resetForTesting();
     await SettingsService.getInstance();
+    // Passthrough expectations below model a Windows/Linux device bitstream;
+    // the Apple system-decoder path opts in explicitly.
+    PlayerNative.debugUseAppleAudioOutput = false;
   });
+
+  tearDown(() => PlayerNative.debugUseAppleAudioOutput = null);
 
   test('MPV coalesces concurrent Dart initialization requests', () async {
     final initialize = Completer<bool>();
@@ -85,7 +117,7 @@ void main() {
     );
   });
 
-  test('video initialize carries the decode intent for the Android vo choice, audio stays bare (#2010)', () async {
+  test('initialize carries the decode intent and the instance token (#2010)', () async {
     for (final hardwareDecoding in [true, false]) {
       final calls = <MethodCall>[];
       await withMockPlayerChannels(
@@ -101,7 +133,7 @@ void main() {
           try {
             await player.setLogLevel('warn');
             final init = calls.singleWhere((call) => call.method == 'initialize');
-            expect(init.arguments, {'hardwareDecoding': hardwareDecoding});
+            expect(init.arguments, {'hardwareDecoding': hardwareDecoding, 'instanceId': player.nativeInstanceId});
           } finally {
             await player.dispose();
           }
@@ -123,7 +155,7 @@ void main() {
         try {
           await player.setLogLevel('warn');
           final init = audioCalls.singleWhere((call) => call.method == 'initialize');
-          expect(init.arguments, isNull);
+          expect(init.arguments, {'instanceId': player.nativeInstanceId});
         } finally {
           await player.dispose();
         }
@@ -258,7 +290,11 @@ void main() {
 
   test('invoke returns null when a predecessor release remains stalled', () async {
     PlayerBase.debugNativeOwnershipDisposeTimeout = const Duration(milliseconds: 5);
-    addTearDown(() => PlayerBase.debugNativeOwnershipDisposeTimeout = const Duration(seconds: 3));
+    PlayerBase.debugNativeOwnershipInvokeTimeout = const Duration(milliseconds: 5);
+    addTearDown(() {
+      PlayerBase.debugNativeOwnershipDisposeTimeout = const Duration(seconds: 3);
+      PlayerBase.debugNativeOwnershipInvokeTimeout = const Duration(seconds: 8);
+    });
     final stalledNativeDispose = Completer<void>();
     final calls = <MethodCall>[];
 
@@ -291,6 +327,64 @@ void main() {
           expect(calls.where((call) => call.method == 'initialize'), hasLength(2));
         } finally {
           if (!stalledNativeDispose.isCompleted) stalledNativeDispose.complete();
+          await firstDisposal;
+          await second.dispose();
+          await third.dispose();
+        }
+      },
+    );
+  });
+
+  test('a stale-guarded backend force-disposes past a hung predecessor and frees the channel', () async {
+    PlayerBase.debugNativeOwnershipDisposeTimeout = const Duration(milliseconds: 5);
+    PlayerBase.debugNativeOwnershipInvokeTimeout = const Duration(milliseconds: 50);
+    addTearDown(() {
+      PlayerBase.debugNativeOwnershipDisposeTimeout = const Duration(seconds: 3);
+      PlayerBase.debugNativeOwnershipInvokeTimeout = const Duration(seconds: 8);
+    });
+    // The first player's native dispose never completes — the hung-teardown
+    // scenario that used to wedge every later session behind a release chain.
+    // Later disposes answer normally, standing in for the plugin's dispose
+    // watchdog and stale-token acknowledgement.
+    final hungNativeDispose = Completer<void>();
+    var sawFirstDispose = false;
+    final calls = <MethodCall>[];
+
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) {
+        calls.add(call);
+        if (call.method == 'initialize') return Future.value(true);
+        if (call.method == 'dispose' && !sawFirstDispose) {
+          sawFirstDispose = true;
+          return hungNativeDispose.future;
+        }
+        return Future.value(null);
+      },
+      testBody: () async {
+        final first = _GuardedPlayerNative();
+        final second = _GuardedPlayerNative();
+        final third = _GuardedInvokingPlayerNative();
+        Future<void>? firstDisposal;
+        try {
+          await first.setLogLevel('warn');
+          firstDisposal = first.dispose();
+          await Future<void>.delayed(Duration.zero);
+
+          // The successor's dispose times out waiting, then force-sends its
+          // own token instead of skipping, and settles its release at once.
+          await second.dispose().timeout(const Duration(seconds: 1));
+          final disposes = calls.where((call) => call.method == 'dispose').toList();
+          expect(disposes, hasLength(2));
+          expect((disposes.last.arguments as Map)['instanceId'], second.nativeInstanceId);
+
+          // The channel is usable again while the hung teardown is still
+          // pending: the third player's commands are not wedged behind it.
+          await third.setLogLevel('warn');
+          expect(calls.where((call) => call.method == 'initialize'), hasLength(2));
+        } finally {
+          if (!hungNativeDispose.isCompleted) hungNativeDispose.complete();
           await firstDisposal;
           await second.dispose();
           await third.dispose();
@@ -369,7 +463,7 @@ void main() {
             player.setVolume(25),
             player.setAudioPassthrough(true),
             player.setAudioNormalization(true),
-            player.setAudioDownmix(enabled: true, centerBoostDb: 3, normalize: true),
+            player.setAudioChannelLimit(AudioChannelLimit.stereo, centerBoostDb: 3, normalize: true),
             player.updateFrame(),
             player.abandonAudioFocus(),
           ]);
@@ -386,6 +480,65 @@ void main() {
         } finally {
           if (!releaseSpeed.isCompleted) releaseSpeed.complete();
           await disposal;
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test("a pause the core refused for this player's own disposal completes quietly", () async {
+    // Dispose overtook a queued pause, so the core answered it for the
+    // teardown. Nothing is left to pause, and the unawaited callers of
+    // play/pause must not inherit an uncaught error from it (#2657).
+    final pauseReached = Completer<void>();
+    final refusePause = Completer<void>();
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty' && (call.arguments as Map)['name'] == 'pause') {
+          pauseReached.complete();
+          await refusePause.future;
+          throw PlatformException(code: 'NOT_INITIALIZED', message: 'Player not initialized');
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        final pausing = player.pause();
+        await pauseReached.future;
+
+        final disposal = player.dispose();
+        refusePause.complete();
+
+        await expectLater(pausing, completes);
+        await disposal;
+      },
+    );
+  });
+
+  test('a live player still reports a pause the core refused', () async {
+    // The teardown tolerance above is not a blanket one: a session that
+    // refuses writes while the player is alive is the caller's to handle.
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty' && (call.arguments as Map)['name'] == 'pause') {
+          throw PlatformException(code: 'SET_PROPERTY_FAILED', message: 'MPV property write was rejected');
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        try {
+          await expectLater(
+            player.pause(),
+            throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'SET_PROPERTY_FAILED')),
+          );
+        } finally {
           await player.dispose();
         }
       },
@@ -461,33 +614,19 @@ void main() {
         final subscription = player.streams.hdrOutputChanged.listen((_) => changes++);
         try {
           await player.setLogLevel('warn');
-          final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-          const codec = StandardMethodCodec();
-
-          Future<void> sendEvent(Object? event) async {
-            final done = Completer<void>();
-            await messenger.handlePlatformMessage(
-              'com.plezy/mpv_player/events',
-              codec.encodeSuccessEnvelope(event),
-              (_) => done.complete(),
-            );
-            await done.future;
-            await Future<void>.delayed(Duration.zero);
-          }
-
-          await sendEvent(const {'type': 'event', 'name': 'hdr-output-changed'});
+          await _sendPlatformEvent(const {'type': 'event', 'name': 'hdr-output-changed'});
           expect(changes, 1);
 
           // The envelope needs both keys. Omitting `type` is not hypothetical -
           // it is exactly what the native side once sent, and the event was
           // dropped in silence, so the settings sheet kept whatever HDR verdict
           // it had from before the window moved.
-          await sendEvent(const {'name': 'hdr-output-changed'});
+          await _sendPlatformEvent(const {'name': 'hdr-output-changed'});
           expect(changes, 1);
 
           // And the channel is still live afterwards: a malformed sibling must
           // not take the subscription down with it.
-          await sendEvent(const {'type': 'event', 'name': 'hdr-output-changed'});
+          await _sendPlatformEvent(const {'type': 'event', 'name': 'hdr-output-changed'});
           expect(changes, 2);
         } finally {
           await subscription.cancel();
@@ -556,22 +695,9 @@ void main() {
         final player = PlayerNative();
         try {
           await player.setLogLevel('warn');
-          final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-          const codec = StandardMethodCodec();
-
-          Future<void> sendEvent(Object? event) async {
-            final done = Completer<void>();
-            await messenger.handlePlatformMessage(
-              'com.plezy/mpv_player/events',
-              codec.encodeSuccessEnvelope(event),
-              (_) => done.complete(),
-            );
-            await done.future;
-            await Future<void>.delayed(Duration.zero);
-          }
 
           Future<void> sendObservation(String name, Object? value) async {
-            await sendEvent([observations[name], value]);
+            await _sendPlatformEvent([observations[name], value]);
           }
 
           await sendObservation('track-list', const [
@@ -579,6 +705,8 @@ void main() {
               'type': 'audio',
               'id': 7,
               'title': 'Main',
+              'codec': 'dts',
+              'codec-profile': 'DTS-HD MA',
               'selected': true,
               'metadata': {
                 'nested': [true, 2, 3.5, null],
@@ -597,6 +725,7 @@ void main() {
 
           expect(player.state.tracks.audio.single.id, '7');
           expect(player.state.tracks.audio.single.title, 'Main');
+          expect(player.state.tracks.audio.single.codecProfile, 'DTS-HD MA');
           expect(player.state.buffer, const Duration(milliseconds: 12500));
           expect(player.state.bufferRanges.single.start, const Duration(seconds: 1));
           expect(player.state.bufferRanges.single.end, const Duration(milliseconds: 9250));
@@ -617,9 +746,9 @@ void main() {
 
           // Malformed envelopes and malformed siblings are ignored without
           // taking down the event subscription or discarding valid siblings.
-          await sendEvent(['not-a-property-id', const {}]);
-          await sendEvent({'type': 'event', 'name': 7, 'data': const {}});
-          await sendEvent({'type': 'event', 'name': 'unknown', 'data': 'not-a-map'});
+          await _sendPlatformEvent(['not-a-property-id', const {}]);
+          await _sendPlatformEvent({'type': 'event', 'name': 7, 'data': const {}});
+          await _sendPlatformEvent({'type': 'event', 'name': 'unknown', 'data': 'not-a-map'});
           await sendObservation('track-list', const [
             {'type': 7, 'id': 'bad'},
             {
@@ -628,6 +757,7 @@ void main() {
               'title': 12,
               'lang': false,
               'codec': {'unexpected': true},
+              'codec-profile': 5,
               'demux-channel-count': 'many',
               'selected': true,
             },
@@ -647,6 +777,7 @@ void main() {
           expect(player.state.tracks.audio.single.id, '8');
           expect(player.state.tracks.audio.single.title, isNull);
           expect(player.state.tracks.audio.single.channels, isNull);
+          expect(player.state.tracks.audio.single.codecProfile, isNull);
           expect(player.state.buffer, const Duration(milliseconds: 12500));
           expect(player.state.bufferRanges.single.start, const Duration(seconds: 2));
           expect(player.state.bufferRanges.single.end, const Duration(seconds: 6));
@@ -659,6 +790,82 @@ void main() {
           player.handlePropertyChange('aid', 'no');
           expect(player.state.track.audio, isNull);
         } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('MPV reports demuxer progress only when the file moves toward a frame', () async {
+    final observations = <String, int>{};
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'observeProperty') {
+          final arguments = call.arguments as Map;
+          observations[arguments['name'] as String] = arguments['id'] as int;
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        var progress = 0;
+        final subscription = player.streams.demuxerProgress.listen((_) => progress++);
+        try {
+          await player.setLogLevel('warn');
+
+          Future<void> startFile(int sourceId) => _sendPlatformEvent({
+            'type': 'event',
+            'name': 'start-file',
+            'data': {'sourceId': sourceId},
+          });
+          Future<void> sendCacheState(
+            int sourceId, {
+            double? readerPts,
+            required int totalBytes,
+            required bool underrun,
+            int rate = 0,
+          }) => _sendPlatformEvent([
+            observations['demuxer-cache-state'],
+            {'reader-pts': ?readerPts, 'total-bytes': totalBytes, 'underrun': underrun, 'raw-input-rate': rate},
+            sourceId,
+          ]);
+
+          await startFile(1);
+          // The first sample of a file is only the baseline.
+          await sendCacheState(1, totalBytes: 0, underrun: true);
+          expect(progress, 0);
+
+          // A precise resume seek decoding its way from the keyframe.
+          await sendCacheState(1, readerPts: 985.776, totalBytes: 131888, underrun: true);
+          await sendCacheState(1, readerPts: 986.068, totalBytes: 288240, underrun: true);
+          expect(progress, 2);
+
+          // One decoder starving while the other stream's packets arrive.
+          await sendCacheState(1, readerPts: 986.068, totalBytes: 400000, underrun: true);
+          expect(progress, 3);
+
+          // A pipeline that stopped pulling lets the demuxer read ahead into a
+          // full queue, and a stalled link refreshes nothing but its rate
+          // estimate. Neither moves the file toward a frame.
+          await sendCacheState(1, readerPts: 986.068, totalBytes: 900000, underrun: false);
+          await sendCacheState(1, readerPts: 986.068, totalBytes: 900000, underrun: false, rate: 120);
+          expect(progress, 3);
+
+          // A late sample from the outgoing source is not this file's progress.
+          await sendCacheState(0, readerPts: 12, totalBytes: 5, underrun: true);
+          expect(progress, 3);
+
+          // The next file is measured against itself, not the one before it.
+          await startFile(2);
+          await sendCacheState(2, readerPts: 0, totalBytes: 10, underrun: true);
+          expect(progress, 3);
+          await sendCacheState(2, readerPts: 0.5, totalBytes: 20, underrun: true);
+          expect(progress, 4);
+        } finally {
+          await subscription.cancel();
           await player.dispose();
         }
       },
@@ -695,7 +902,7 @@ void main() {
       methodHandler: (call) async {
         if (call.method == 'initialize') return true;
         if (call.method == 'setLogLevel') {
-          throw PlatformException(code: 'UNSUPPORTED');
+          throw PlatformException(code: 'SET_LOG_LEVEL_FAILED');
         }
         return null;
       },
@@ -704,30 +911,8 @@ void main() {
         try {
           await expectLater(
             player.setLogLevel('warn'),
-            throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'UNSUPPORTED')),
+            throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'SET_LOG_LEVEL_FAILED')),
           );
-        } finally {
-          await player.dispose();
-        }
-      },
-    );
-  });
-
-  test('audio setLogLevel uses the dedicated native channel', () async {
-    MethodCall? logLevelCall;
-    await withMockPlayerChannels(
-      methodChannelName: 'com.plezy/mpv_audio_player',
-      eventChannelName: 'com.plezy/mpv_audio_player/events',
-      methodHandler: (call) async {
-        if (call.method == 'initialize') return true;
-        if (call.method == 'setLogLevel') logLevelCall = call;
-        return null;
-      },
-      testBody: () async {
-        final player = PlayerNative.audio();
-        try {
-          await player.setLogLevel('v');
-          expect(logLevelCall?.arguments, {'level': 'v'});
         } finally {
           await player.dispose();
         }
@@ -775,6 +960,27 @@ void main() {
           await expectLater(
             error,
             completion(isA<PlayerError>().having((value) => value.message, 'message', 'Playback error')),
+          );
+        } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('mpv end-file error with a code but no diagnostic message names the mpv error', () async {
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      testBody: () async {
+        final player = PlayerNative();
+        final error = player.streams.error.first;
+        try {
+          player.handlePlayerEvent('end-file', {'reason': 4, 'error': -13});
+
+          await expectLater(
+            error,
+            completion(isA<PlayerError>().having((value) => value.message, 'message', 'loading failed')),
           );
         } finally {
           await player.dispose();
@@ -880,12 +1086,12 @@ void main() {
       testBody: () async {
         final player = PlayerNative();
         try {
-          await player.setAudioDownmix(enabled: true, centerBoostDb: 2, normalize: false);
+          await player.setAudioChannelLimit(AudioChannelLimit.stereo, centerBoostDb: 2, normalize: false);
           writes.clear();
           rejectNextStereo = true;
 
           await expectLater(
-            player.setAudioDownmix(enabled: true, centerBoostDb: 9, normalize: true),
+            player.setAudioChannelLimit(AudioChannelLimit.stereo, centerBoostDb: 9, normalize: true),
             throwsA(isA<PlatformException>()),
           );
 
@@ -981,7 +1187,129 @@ void main() {
     );
   });
 
-  test('failed passthrough restores requested normalization', () async {
+  test('normalization takes precedence over active passthrough and hands it back when turned off', () async {
+    final audioWrites = <(String, String)>[];
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty') {
+          final arguments = call.arguments as Map;
+          final name = arguments['name'] as String;
+          if (name == 'af' || name == 'audio-spdif') audioWrites.add((name, arguments['value'] as String));
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        try {
+          await player.setAudioPassthrough(true);
+          expect(player.audioPassthroughActive, isTrue);
+
+          await player.setAudioNormalization(true);
+          expect(player.audioPassthroughActive, isFalse);
+
+          await player.setAudioNormalization(false);
+          expect(player.audioPassthroughActive, isTrue);
+
+          // Passthrough leaves before loudnorm lands, and loudnorm clears
+          // before passthrough re-engages: mpv never filters a bitstream.
+          expect(audioWrites, [
+            ('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd'),
+            ('audio-spdif', ''),
+            ('af', 'loudnorm=I=-14:TP=-3:LRA=4,format=srate=48000:format=floatp'),
+            ('af', ''),
+            ('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd'),
+          ]);
+        } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('a 5.1 channel limit keeps passthrough, stereo takes it over, and original hands it back', () async {
+    final audioWrites = <(String, String)>[];
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty') {
+          final arguments = call.arguments as Map;
+          final name = arguments['name'] as String;
+          if (name == 'audio-spdif' || name == 'audio-channels' || name == 'audio-swresample-o') {
+            audioWrites.add((name, arguments['value'] as String));
+          }
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        try {
+          await player.setAudioPassthrough(true);
+          await player.setAudioChannelLimit(AudioChannelLimit.surround51, centerBoostDb: 6, normalize: true);
+          expect(player.audioPassthroughActive, isTrue, reason: 'the 5.1 limit only shapes decoded PCM');
+
+          await player.setAudioChannelLimit(AudioChannelLimit.stereo, centerBoostDb: 6, normalize: true);
+          expect(player.audioPassthroughActive, isFalse);
+
+          await player.setAudioChannelLimit(AudioChannelLimit.original, centerBoostDb: 6, normalize: true);
+          expect(player.audioPassthroughActive, isTrue);
+
+          expect(audioWrites, [
+            ('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd'),
+            // The center stays its own channel in a 5.1 fold, so no boost.
+            ('audio-swresample-o', ''),
+            ('audio-channels', 'auto-safe'),
+            ('audio-channels', 'stereo,5.1'),
+            ('audio-spdif', ''),
+            ('audio-swresample-o', 'center_mix_level=1.4125'),
+            ('audio-channels', 'auto-safe'),
+            ('audio-channels', 'stereo'),
+            ('audio-channels', 'auto-safe'),
+            ('audio-swresample-o', ''),
+            ('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd'),
+          ]);
+        } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('passthrough requested while normalization is on stays decoded', () async {
+    final audioWrites = <(String, String)>[];
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty') {
+          final arguments = call.arguments as Map;
+          final name = arguments['name'] as String;
+          if (name == 'af' || name == 'audio-spdif') audioWrites.add((name, arguments['value'] as String));
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        try {
+          await player.setAudioNormalization(true);
+          await player.setAudioPassthrough(true);
+
+          expect(player.audioPassthroughActive, isFalse);
+          expect(audioWrites, [('af', 'loudnorm=I=-14:TP=-3:LRA=4,format=srate=48000:format=floatp')]);
+        } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('failed passthrough re-entry restores normalization', () async {
+    var rejectPassthrough = false;
     final propertyWrites = <(String, String)>[];
     await withMockPlayerChannels(
       methodChannelName: 'com.plezy/mpv_player',
@@ -992,20 +1320,23 @@ void main() {
           final arguments = call.arguments as Map;
           final write = (arguments['name'] as String, arguments['value'] as String);
           propertyWrites.add(write);
-          if (write.$1 == 'audio-spdif') throw PlatformException(code: 'SET_PROPERTY_FAILED');
+          if (write.$1 == 'audio-spdif' && rejectPassthrough) throw PlatformException(code: 'SET_PROPERTY_FAILED');
         }
         return null;
       },
       testBody: () async {
         final player = PlayerNative();
         try {
+          await player.setAudioPassthrough(true);
           await player.setAudioNormalization(true);
-          await expectLater(player.setAudioPassthrough(true), throwsA(isA<PlatformException>()));
+          rejectPassthrough = true;
+
+          await expectLater(player.setAudioNormalization(false), throwsA(isA<PlatformException>()));
 
           expect(propertyWrites.where((write) => write.$1 == 'af').map((write) => write.$2), [
-            'loudnorm=I=-14:TP=-3:LRA=4',
+            'loudnorm=I=-14:TP=-3:LRA=4,format=srate=48000:format=floatp',
             '',
-            'loudnorm=I=-14:TP=-3:LRA=4',
+            'loudnorm=I=-14:TP=-3:LRA=4,format=srate=48000:format=floatp',
           ]);
           expect(player.audioPassthroughActive, isFalse);
         } finally {
@@ -1031,6 +1362,39 @@ void main() {
         try {
           await player.setAudioPassthrough(true);
           expect(player.audioPassthroughActive, isTrue);
+        } finally {
+          await player.dispose();
+        }
+      },
+    );
+  });
+
+  test('Apple passthrough hands only Dolby to the system decoder and never claims the device', () async {
+    PlayerNative.debugUseAppleAudioOutput = true;
+    final audioWrites = <(String, String)>[];
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      methodHandler: (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'setProperty') {
+          final arguments = call.arguments as Map;
+          final name = arguments['name'] as String;
+          if (name == 'audio-spdif' || name == 'audio-exclusive') audioWrites.add((name, arguments['value'] as String));
+        }
+        return null;
+      },
+      testBody: () async {
+        final player = PlayerNative();
+        try {
+          await player.setAudioPassthrough(true);
+          expect(player.audioPassthroughActive, isTrue);
+          await player.setAudioPassthrough(false);
+          expect(player.audioPassthroughActive, isFalse);
+
+          // On macOS an exclusive hint would push every CoreAudio open, the
+          // PCM fallback included, into hog-mode coreaudio_exclusive.
+          expect(audioWrites, [('audio-spdif', 'ac3,eac3'), ('audio-spdif', '')]);
         } finally {
           await player.dispose();
         }

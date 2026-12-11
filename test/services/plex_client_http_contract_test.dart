@@ -9,6 +9,7 @@ import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/artist_discography.dart';
 import 'package:plezy/exceptions/media_server_exceptions.dart';
 import 'package:plezy/media/ids.dart';
+import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
@@ -436,6 +437,68 @@ void main() {
     });
   });
 
+  group('Plex list endpoint error contract', () {
+    test('fetchLibraryFolders propagates HTTP 500 instead of a successful empty folder list', () async {
+      final failing = makeClient((_) async => http.Response('{}', 500));
+      addTearDown(failing.close);
+      await expectLater(
+        failing.fetchLibraryFolders('1'),
+        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+      );
+    });
+
+    test('fetchFolderChildren propagates HTTP 500 but keeps null folder key as the empty interface case', () async {
+      final folder = testMediaItem(
+        id: 'folder-1',
+        backend: MediaBackend.plex,
+        kind: MediaKind.folder,
+        serverId: 'server-id',
+        backendFolderKey: '/library/sections/1/folder?parent=2',
+      );
+      final failing = makeClient((_) async => http.Response('{}', 500));
+      addTearDown(failing.close);
+      await expectLater(
+        failing.fetchFolderChildren(folder),
+        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+      );
+
+      // A folder row without a backend key is a local interface case, not a
+      // transport result — it must resolve empty without any request.
+      var requests = 0;
+      final keyless = makeClient((_) async {
+        requests++;
+        return http.Response('{}', 500);
+      });
+      addTearDown(keyless.close);
+      final noKey = testMediaItem(
+        id: 'folder-2',
+        backend: MediaBackend.plex,
+        kind: MediaKind.folder,
+        serverId: 'server-id',
+      );
+      expect(await keyless.fetchFolderChildren(noKey), isEmpty);
+      expect(requests, 0);
+    });
+
+    test('searchSubtitles throws on HTTP 500 instead of reporting no results', () async {
+      final failing = makeClient((_) async => http.Response('{}', 500));
+      addTearDown(failing.close);
+      await expectLater(
+        failing.searchSubtitles('item-1', language: 'en'),
+        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+      );
+    });
+
+    test('findMatches throws on HTTP 500 instead of reporting no matches', () async {
+      final failing = makeClient((_) async => http.Response('{}', 500));
+      addTearDown(failing.close);
+      await expectLater(
+        failing.findMatches('item-1', title: 'Movie'),
+        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+      );
+    });
+  });
+
   test('play queue accepts numeric strings from Plex', () async {
     final client = makeClient(
       (_) async => http.Response(
@@ -457,51 +520,150 @@ void main() {
 
     final queue = await client.createPlayQueue(uri: 'server://items', type: 'video');
 
-    expect(queue?.playQueueID, 42);
-    expect(queue?.playQueueSelectedItemID, 7);
-    expect(queue?.playQueueTotalCount, 3);
-    expect(queue?.size, 3);
+    expect(queue.playQueueID, 42);
+    expect(queue.playQueueSelectedItemID, 7);
+    expect(queue.playQueueTotalCount, 3);
+    expect(queue.size, 3);
   });
 
-  test('show play queue source URI honors the specials-ordering preference', () async {
-    resetSharedPreferencesForTest();
-    await SettingsService.getInstance();
+  test('createPlayQueue propagates HTTP failure instead of returning null (#2141)', () async {
+    final client = makeClient((_) async => http.Response('boom', 500));
+    addTearDown(client.close);
 
-    final uris = <String?>[];
+    await expectLater(
+      client.createPlayQueue(uri: 'server://items', type: 'audio'),
+      throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+    );
+  });
+
+  test('fetchInstantMix propagates a failed station play queue as a typed error (#2141)', () async {
     final client = testPlexClient(
       serverId: publicServerId,
       profileScopeId: defaultProfileScopeId,
       config: testPlexConfig(machineIdentifier: 'machine-1'),
-      handler: (request) async {
-        uris.add(request.url.queryParameters['uri']);
-        return http.Response(
-          jsonEncode({
-            'MediaContainer': {'playQueueID': '42', 'playQueueVersion': '5', 'Metadata': <dynamic>[]},
-          }),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
-      },
+      handler: (_) async => http.Response('boom', 500),
     );
     addTearDown(client.close);
 
-    // Default (respectServer) and explicit airDate: `/allLeaves` so Plex
-    // orders the queue by aired episode order with Specials interleaved
-    // (#1416).
-    final serverOrder = await client.createShowPlayQueue(showRatingKey: 'show-1');
-    expect(serverOrder, isNotNull);
-    expect(uris.single, 'server://machine-1/com.plexapp.plugins.library/library/metadata/show-1/allLeaves');
+    await expectLater(
+      client.fetchInstantMix('track-1'),
+      throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
+    );
+  });
 
-    await SettingsService.instance.write(SettingsService.specialsOrdering, SpecialsOrdering.airDate);
-    await client.createShowPlayQueue(showRatingKey: 'show-1');
-    expect(uris.last, 'server://machine-1/com.plexapp.plugins.library/library/metadata/show-1/allLeaves');
+  group('show play queue', () {
+    setUp(() async {
+      resetSharedPreferencesForTest();
+      await SettingsService.getInstance();
+    });
 
-    // specialsLast: `/children` keeps the Specials folder out of the regular
-    // run (#1952).
-    await SettingsService.instance.write(SettingsService.specialsOrdering, SpecialsOrdering.specialsLast);
-    final specialsApart = await client.createShowPlayQueue(showRatingKey: 'show-1');
-    expect(specialsApart, isNotNull);
-    expect(uris.last, 'server://machine-1/com.plexapp.plugins.library/library/metadata/show-1/children');
+    http.Response container(Map<String, dynamic> body) =>
+        http.Response(jsonEncode({'MediaContainer': body}), 200, headers: {'content-type': 'application/json'});
+
+    /// Queue response whose selected item is [ratingKey].
+    Map<String, dynamic> selecting(String ratingKey, {int queueId = 42}) => {
+      'playQueueID': queueId,
+      'playQueueVersion': 1,
+      'playQueueSelectedItemID': 900,
+      'Metadata': [
+        {'playQueueItemID': 900, 'ratingKey': ratingKey, 'type': 'episode'},
+      ],
+    };
+
+    String lastSegment(String value) => value.split('/').last;
+
+    /// A show whose Specials season lists ahead of season 1, as Plex orders
+    /// seasons by index. Each queue POST is recorded in [posts] and answered
+    /// by [queueFor].
+    PlexClient showClient(
+      List<Map<String, String>> posts, {
+      required Map<String, dynamic> Function(Map<String, String> params) queueFor,
+    }) {
+      final client = testPlexClient(
+        serverId: publicServerId,
+        profileScopeId: defaultProfileScopeId,
+        config: testPlexConfig(machineIdentifier: 'machine-1'),
+        handler: (request) async {
+          switch (request.url.path) {
+            case '/library/metadata/show-1/children':
+              return container({
+                'size': 2,
+                'totalSize': 2,
+                'Metadata': [
+                  {'ratingKey': 'season-0', 'type': 'season', 'index': 0},
+                  {'ratingKey': 'season-1', 'type': 'season', 'index': 1},
+                ],
+              });
+            case '/library/metadata/season-1/children':
+              return container({
+                'size': 1,
+                'totalSize': 30,
+                'Metadata': [
+                  {'ratingKey': 'ep-1', 'type': 'episode', 'parentIndex': 1, 'index': 1},
+                ],
+              });
+            case '/playQueues':
+              posts.add(request.url.queryParameters);
+              return container(queueFor(request.url.queryParameters));
+          }
+          return http.Response('not found', 404);
+        },
+      );
+      addTearDown(client.close);
+      return client;
+    }
+
+    test('sequential queue is Plex Web continuous queue seeded at the first regular episode (#2770)', () async {
+      final posts = <Map<String, String>>[];
+      final client = showClient(posts, queueFor: (params) => selecting(lastSegment(params['key']!)));
+
+      for (final ordering in [SpecialsOrdering.respectServer, SpecialsOrdering.specialsLast]) {
+        await SettingsService.instance.write(SettingsService.specialsOrdering, ordering);
+        final queue = await client.createShowPlayQueue(showRatingKey: 'show-1', startingEpisodeKey: 'ep-12');
+
+        expect(queue?.playQueueID, 42, reason: '$ordering');
+        expect(
+          posts.last['uri'],
+          'server://machine-1/com.plexapp.plugins.library/library/metadata/ep-1',
+          reason: '$ordering',
+        );
+        expect(posts.last['continuous'], '1', reason: '$ordering');
+        expect(posts.last['key'], '/library/metadata/ep-12', reason: '$ordering');
+      }
+      expect(posts, hasLength(2));
+    });
+
+    test('air-date and shuffled queues come from /allLeaves', () async {
+      final posts = <Map<String, String>>[];
+      final client = showClient(posts, queueFor: (params) => selecting('ep-1'));
+
+      await SettingsService.instance.write(SettingsService.specialsOrdering, SpecialsOrdering.airDate);
+      await client.createShowPlayQueue(showRatingKey: 'show-1', startingEpisodeKey: 'ep-12');
+      expect(posts.last['uri'], 'server://machine-1/com.plexapp.plugins.library/library/metadata/show-1/allLeaves');
+      expect(posts.last['continuous'], '0');
+      expect(posts.last['key'], '/library/metadata/ep-12');
+
+      await SettingsService.instance.write(SettingsService.specialsOrdering, SpecialsOrdering.respectServer);
+      await client.createShowPlayQueue(showRatingKey: 'show-1', shuffle: 1);
+      expect(posts.last['uri'], 'server://machine-1/com.plexapp.plugins.library/library/metadata/show-1/allLeaves');
+      expect(posts.last['shuffle'], '1');
+    });
+
+    test('sequential queue re-seeds at the episode when Plex selects the seed instead', () async {
+      final posts = <Map<String, String>>[];
+      // PMS leaves some episodes out of a continuous queue and then selects
+      // the seed rather than `key`.
+      final client = showClient(
+        posts,
+        queueFor: (params) => selecting(lastSegment(params['uri']!), queueId: posts.length),
+      );
+
+      final queue = await client.createShowPlayQueue(showRatingKey: 'show-1', startingEpisodeKey: 'ep-12');
+
+      expect(posts.map((params) => lastSegment(params['uri']!)), ['ep-1', 'ep-12']);
+      expect(posts.last['continuous'], '1');
+      expect(queue?.playQueueID, 2);
+    });
   });
 
   test('activities tolerate scalar drift and skip only malformed rows', () async {
@@ -596,6 +758,7 @@ void main() {
         endpointProbeHttpClientFactory: () => MockClient((request) async {
           probeRequests.add(request);
           events.add('probe:${request.url.host}');
+          if (request.url.host == 'plex.example.com') throw TimeoutException('primary down');
           return identity('server-id');
         }),
       );
@@ -605,11 +768,14 @@ void main() {
 
       expect(events, [
         'application:plex.example.com',
+        'probe:plex.example.com',
         'probe:plex-fallback.example.com',
         'application:plex-fallback.example.com',
       ]);
-      expect(probeRequests.single.url.path, '/identity');
-      expect(probeRequests.single.headers.keys.map((name) => name.toLowerCase()), isNot(contains('x-plex-token')));
+      for (final probe in probeRequests) {
+        expect(probe.url.path, '/identity');
+        expect(probe.headers.keys.map((name) => name.toLowerCase()), isNot(contains('x-plex-token')));
+      }
       expect(client.config.baseUrl, fallback);
     });
 
@@ -634,6 +800,7 @@ void main() {
         ],
         endpointProbeHttpClientFactory: () => MockClient((request) async {
           events.add('probe:${request.url.host}');
+          if (request.url.host == 'plex.example.com') throw TimeoutException('primary down');
           return identity(request.url.host == 'wrong-machine.example.com' ? 'other-server' : 'server-id');
         }),
         onAllEndpointsExhausted: () => exhausted++,
@@ -644,6 +811,7 @@ void main() {
 
       expect(events, [
         'application:plex.example.com',
+        'probe:plex.example.com',
         'probe:wrong-machine.example.com',
         'probe:valid.example.com',
         'application:valid.example.com',
@@ -674,9 +842,84 @@ void main() {
 
       expect(await client.getMachineIdentifier(), isNull);
 
-      expect(events, ['application:plex.example.com', 'probe:unreachable.example.com']);
+      expect(events, ['application:plex.example.com', 'probe:plex.example.com', 'probe:unreachable.example.com']);
       expect(exhausted, 1);
       expect(client.config.baseUrl, 'https://plex.example.com');
+    });
+
+    test('createPlayQueue POST validates and retries across endpoints (#2141)', () async {
+      const primary = 'https://plex.example.com';
+      const fallback = 'https://plex-fallback.example.com';
+      final events = <String>[];
+      final client = testPlexClient(
+        serverId: publicServerId,
+        profileScopeId: defaultProfileScopeId,
+        httpClient: MockClient((request) async {
+          events.add('${request.method}:${request.url.host}');
+          expect(request.method, 'POST');
+          expect(request.url.path, '/playQueues');
+          if (request.url.host == 'plex.example.com') {
+            throw TimeoutException('primary down');
+          }
+          return http.Response(
+            jsonEncode({
+              'MediaContainer': {'playQueueID': 7, 'playQueueVersion': 1, 'Metadata': <dynamic>[]},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+        prioritizedEndpoints: const [primary, fallback],
+        endpointProbeHttpClientFactory: () => MockClient((request) async {
+          events.add('probe:${request.url.host}');
+          if (request.url.host == 'plex.example.com') throw TimeoutException('primary down');
+          return identity('server-id');
+        }),
+      );
+      addTearDown(client.close);
+
+      final queue = await client.createPlayQueue(uri: 'server://items', type: 'audio');
+
+      expect(queue.playQueueID, 7);
+      expect(events, [
+        'POST:plex.example.com',
+        'probe:plex.example.com',
+        'probe:plex-fallback.example.com',
+        'POST:plex-fallback.example.com',
+      ]);
+      expect(client.config.baseUrl, fallback);
+    });
+
+    test('health stays online when the probe times out on a dead pooled socket but the server answers', () async {
+      // After an Apple TV sleep the pooled keep-alive socket can swallow the
+      // probe without an error. The server itself answers a fresh connection,
+      // so it must not be reported offline (#2915).
+      const primary = 'https://plex.example.com';
+      final events = <String>[];
+      var exhausted = 0;
+      var applicationRequests = 0;
+      final client = testPlexClient(
+        serverId: publicServerId,
+        profileScopeId: defaultProfileScopeId,
+        httpClient: MockClient((request) async {
+          events.add('application:${request.url.host}');
+          if (applicationRequests++ == 0) throw TimeoutException('dead pooled socket');
+          return identity('server-id');
+        }),
+        prioritizedEndpoints: const [primary, 'https://plex-fallback.example.com'],
+        endpointProbeHttpClientFactory: () => MockClient((request) async {
+          events.add('probe:${request.url.host}');
+          return identity('server-id');
+        }),
+        onAllEndpointsExhausted: () => exhausted++,
+      );
+      addTearDown(client.close);
+
+      expect(await client.checkHealth(), HealthStatus.online);
+
+      expect(events, ['application:plex.example.com', 'probe:plex.example.com', 'application:plex.example.com']);
+      expect(exhausted, 0);
+      expect(client.config.baseUrl, primary);
     });
   });
 
@@ -704,7 +947,7 @@ void main() {
     expect(captured?.url.queryParameters, containsPair('title.value', 'Renamed'));
     expect(captured?.url.queryParameters, containsPair('title.locked', '1'));
     expect(captured?.url.queryParameters, containsPair('genre[0].tag.tag', 'Drama'));
-    expect(captured?.url.queryParameters, containsPair('genre[].tag.tag-', 'Science%20Fiction'));
+    expect(captured?.url.queryParameters, containsPair('genre[].tag.tag-', 'Science Fiction'));
     expect(captured?.url.queryParameters, containsPair('genre.locked', '1'));
   });
 
@@ -1252,6 +1495,133 @@ void main() {
     expect(groups.single.items.map((item) => item.id), ['album-1']);
   });
 
+  group('committed Plex authentication session', () {
+    http.Response identityResponse({String? machineIdentifier}) => http.Response(
+      jsonEncode({
+        'MediaContainer': {'machineIdentifier': machineIdentifier ?? publicServerId.value},
+      }),
+      200,
+      headers: const {'content-type': 'application/json'},
+    );
+
+    http.Response providersResponse() => http.Response(
+      jsonEncode({
+        'MediaContainer': {'MediaProvider': <Object>[]},
+      }),
+      200,
+      headers: const {'content-type': 'application/json'},
+    );
+
+    String? requestToken(http.Request request) => request.headers.entries
+        .where((entry) => entry.key.toLowerCase() == 'x-plex-token')
+        .map((entry) => entry.value)
+        .firstOrNull;
+
+    test('only effective commits rotate identity, including scope-only changes and returning to A', () async {
+      final client = makeClient((request) async {
+        if (request.url.path == '/') return identityResponse();
+        expect(request.url.path, '/media/providers');
+        return providersResponse();
+      });
+      addTearDown(client.close);
+      final initial = client.authenticationSessionId;
+
+      client.applyLanguageUpdate('fr');
+      expect(client.authenticationSessionId, same(initial));
+      expect(await client.applyProfileUpdate(newToken: 'token', newProfileScopeId: defaultProfileScopeId), isTrue);
+      expect(client.authenticationSessionId, same(initial));
+
+      final scopeB = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-b');
+      expect(await client.applyProfileUpdate(newToken: 'token', newProfileScopeId: scopeB), isTrue);
+      final sessionB = client.authenticationSessionId;
+      expect(sessionB, isNot(same(initial)));
+
+      expect(await client.applyProfileUpdate(newToken: 'rotated-token', newProfileScopeId: scopeB), isTrue);
+      final rotatedB = client.authenticationSessionId;
+      expect(rotatedB, isNot(same(sessionB)));
+
+      expect(await client.applyProfileUpdate(newToken: 'token', newProfileScopeId: defaultProfileScopeId), isTrue);
+      expect(client.authenticationSessionId, isNot(same(initial)));
+      expect(client.authenticationSessionId, isNot(same(rotatedB)));
+    });
+
+    test('rejected credentials and mismatched servers preserve the committed session', () async {
+      final client = makeClient((request) async {
+        expect(request.url.path, '/');
+        if (requestToken(request) == 'rejected') return http.Response('Unauthorized', 401);
+        return identityResponse(machineIdentifier: 'other-server');
+      });
+      addTearDown(client.close);
+      final initial = client.authenticationSessionId;
+      final scopeB = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-b');
+
+      await expectLater(
+        client.applyProfileUpdate(newToken: 'rejected', newProfileScopeId: scopeB),
+        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 401)),
+      );
+      expect(client.authenticationSessionId, same(initial));
+      await expectLater(
+        client.applyProfileUpdate(newToken: 'wrong-server', newProfileScopeId: scopeB),
+        throwsA(isA<MediaServerUrlException>()),
+      );
+      expect(client.authenticationSessionId, same(initial));
+      expect(client.config.token, 'token');
+      expect(client.profileScopeId, defaultProfileScopeId);
+    });
+
+    for (final blockedPath in ['/', '/media/providers']) {
+      test('a superseded update blocked at $blockedPath cannot replace the winning session', () async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        final client = makeClient((request) async {
+          if (requestToken(request) == 'older-token' && request.url.path == blockedPath) {
+            started.complete();
+            await release.future;
+          }
+          if (request.url.path == '/') return identityResponse();
+          expect(request.url.path, '/media/providers');
+          return providersResponse();
+        });
+        addTearDown(client.close);
+        final initial = client.authenticationSessionId;
+        final older = client.applyProfileUpdate(
+          newToken: 'older-token',
+          newProfileScopeId: buildPlexProfileScopeId(serverId: publicServerId, profileId: 'older'),
+        );
+        await started.future;
+        expect(client.authenticationSessionId, same(initial), reason: 'validation is not a commit');
+
+        expect(
+          await client.applyProfileUpdate(newToken: 'winning-token', newProfileScopeId: defaultProfileScopeId),
+          isTrue,
+        );
+        final winner = client.authenticationSessionId;
+        expect(winner, isNot(same(initial)));
+        release.complete();
+        expect(await older, isFalse);
+        expect(client.authenticationSessionId, same(winner));
+        expect(client.config.token, 'winning-token');
+        expect(client.profileScopeId, defaultProfileScopeId);
+      });
+    }
+
+    test('optional provider failure still commits a new authenticated session', () async {
+      final client = makeClient((request) async {
+        if (request.url.path == '/') return identityResponse();
+        expect(request.url.path, '/media/providers');
+        return http.Response('Unavailable', 503);
+      });
+      addTearDown(client.close);
+      final initial = client.authenticationSessionId;
+      expect(await client.applyProfileUpdate(newToken: 'new-token', newProfileScopeId: defaultProfileScopeId), isTrue);
+      expect(client.authenticationSessionId, isNot(same(initial)));
+      expect(client.config.token, 'new-token');
+    });
+  });
+
   test('profile transition isolates metadata and every direct cache-only bypass', () async {
     final scopeA = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-a');
     final scopeB = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-b');
@@ -1546,10 +1916,11 @@ void main() {
       );
     });
 
-    test('normal timeline reply does not throw', () async {
+    test('normal timeline reply completes and reports the paused position on the wire', () async {
+      Map<String, String>? query;
       final client = timelineClient({
         'MediaContainer': {'size': 0},
-      });
+      }, onRequest: (request) => query = request.url.queryParameters);
       addTearDown(client.close);
 
       await client.reportPlaybackProgress(
@@ -1558,6 +1929,12 @@ void main() {
         duration: const Duration(minutes: 20),
         isPaused: true,
       );
+
+      expect(query, containsPair('ratingKey', '42'));
+      expect(query, containsPair('key', '/library/metadata/42'));
+      expect(query, containsPair('state', 'paused'));
+      expect(query, containsPair('time', '120000'));
+      expect(query, containsPair('duration', '1200000'));
     });
   });
 }

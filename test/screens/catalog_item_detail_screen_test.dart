@@ -1,27 +1,40 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:plezy/focus/focusable_action_bar.dart';
 import 'package:plezy/i18n/strings.g.dart';
+import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_rating.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_version.dart';
 import 'package:plezy/models/catalog/catalog_cast_member.dart';
 import 'package:plezy/models/catalog/catalog_item.dart';
 import 'package:plezy/models/catalog/catalog_metadata.dart';
+import 'package:plezy/models/seerr/seerr_session.dart';
 import 'package:plezy/providers/catalog_sources_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
+import 'package:plezy/providers/seerr_account_provider.dart';
 import 'package:plezy/screens/catalog_item_detail_screen.dart';
 import 'package:plezy/services/catalog/catalog_source.dart';
 import 'package:plezy/services/catalog/catalog_library_matcher.dart';
+import 'package:plezy/services/catalog/seerr_catalog_source.dart';
+import 'package:plezy/services/data_aggregation_service.dart';
 import 'package:plezy/services/multi_server_manager.dart';
+import 'package:plezy/services/seerr/seerr_client.dart';
+import 'package:plezy/services/seerr/seerr_auth_service.dart';
+import 'package:plezy/services/seerr/seerr_constants.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
+import 'package:plezy/utils/external_url.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
 import 'package:plezy/widgets/hub_section.dart';
@@ -30,15 +43,21 @@ import 'package:plezy/widgets/media_card.dart';
 import 'package:plezy/widgets/optimized_media_image.dart';
 import 'package:provider/provider.dart';
 
+import '../test_helpers/library_lookup.dart';
 import '../test_helpers/media_items.dart';
 import '../test_helpers/multi_server_fixtures.dart';
 import '../test_helpers/prefs.dart';
 
 class _FakeCatalogSource implements CatalogSource {
   final WatchlistChangeNotifier _watchlistChanges = WatchlistChangeNotifier();
-  _FakeCatalogSource({bool watchlistLoading = false, this.detail, this.detailError, this.detailCompleter})
-    : _watchlistValue = watchlistLoading ? null : false,
-      _watchlistLoad = watchlistLoading ? Completer<void>() : null;
+  _FakeCatalogSource({
+    bool watchlistLoading = false,
+    this.supportsWatchlist = true,
+    this.detail,
+    this.detailError,
+    this.detailCompleter,
+  }) : _watchlistValue = watchlistLoading ? null : false,
+       _watchlistLoad = watchlistLoading ? Completer<void>() : null;
 
   bool? _watchlistValue;
   final Completer<void>? _watchlistLoad;
@@ -55,7 +74,7 @@ class _FakeCatalogSource implements CatalogSource {
   String get displayName => 'Trakt';
 
   @override
-  bool get supportsWatchlist => true;
+  final bool supportsWatchlist;
 
   @override
   Listenable get watchlistChanges => _watchlistChanges;
@@ -116,11 +135,98 @@ class _FakeCatalogSource implements CatalogSource {
 
 class _FakeCatalogSourcesProvider extends CatalogSourcesProvider {
   final CatalogSource source;
+  SeerrCatalogSource? seerr;
 
-  _FakeCatalogSourcesProvider(this.source);
+  _FakeCatalogSourcesProvider(this.source, {this.seerr});
 
   @override
-  List<CatalogSource> get connectedSources => [source];
+  List<CatalogSource> get connectedSources => [source, ?seerr];
+
+  @override
+  SeerrCatalogSource? get seerrSource => seerr;
+
+  /// Mirrors the proxy update production runs on every account notify: the
+  /// Seerr source follows the client's identity, so a disconnect drops it
+  /// (and notifies) while an in-place permission adoption changes nothing.
+  void followAccount(SeerrAccountProvider account) {
+    _ownsSeerr = true;
+    _bindClient(account.catalogClient);
+    account.addListener(() => _bindClient(account.catalogClient));
+  }
+
+  bool _ownsSeerr = false;
+
+  void _bindClient(SeerrClient? client) {
+    if (client == seerr?.client) return;
+    seerr?.dispose();
+    seerr = client == null ? null : SeerrCatalogSource(client);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsSeerr) seerr?.dispose();
+    super.dispose();
+  }
+}
+
+/// A live [SeerrAccountProvider] bound to [permissions], whose client answers
+/// `/auth/me` with the current value of [permissions] so a test can land a
+/// grant or revocation through the provider's own refresh path.
+Future<SeerrAccountProvider> _seerrAccount(int Function() permissions) async {
+  final mock = MockClient((request) async {
+    if (request.url.path != '/api/v1/auth/me') return http.Response('unexpected Seerr request', 500);
+    return http.Response(
+      jsonEncode({'id': 1, 'displayName': 'Alice', 'permissions': permissions()}),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+  });
+  final account = SeerrAccountProvider(authService: SeerrAuthService(httpClientFactory: () => mock));
+  addTearDown(account.dispose);
+  await account.adoptSession(
+    SeerrSession(
+      baseUrl: 'https://seerr.example.com',
+      method: SeerrAuthMethod.local,
+      identifier: 'a@b.c',
+      secret: '',
+      cookie: 'cookie',
+      userId: 1,
+      permissions: permissions(),
+      displayName: 'Alice',
+      instanceLabel: 'Seerr',
+      createdAt: 0,
+    ),
+  );
+  return account;
+}
+
+/// A real [SeerrCatalogSource]: the Request gate reads the session's
+/// permission bitmask through [SeerrCatalogSource.canRequest]. None of these
+/// tests open the request sheet, so no Seerr HTTP is expected.
+SeerrCatalogSource _seerrSource({int permissions = SeerrPermission.request}) {
+  final client = SeerrClient(
+    SeerrSession(
+      baseUrl: 'https://seerr.example.com',
+      method: SeerrAuthMethod.local,
+      identifier: 'a@b.c',
+      secret: 'pw',
+      cookie: 'cookie',
+      userId: 1,
+      permissions: permissions,
+      displayName: 'Alice',
+      instanceLabel: 'Seerr',
+      createdAt: 0,
+    ),
+    onSessionInvalidated: () {},
+    httpClient: MockClient((request) async => http.Response('unexpected Seerr request', 500)),
+  );
+  final source = SeerrCatalogSource(client);
+  addTearDown(() {
+    source.dispose();
+    client.dispose();
+  });
+  return source;
 }
 
 class _FakeCatalogLibraryMatcher extends CatalogLibraryMatcher {
@@ -129,7 +235,7 @@ class _FakeCatalogLibraryMatcher extends CatalogLibraryMatcher {
   final List<MediaItem> matches;
 
   @override
-  Future<List<MediaItem>> match(CatalogItem item) async => matches;
+  Future<LibraryLookupResult> match(CatalogItem item) async => libraryLookupResult(matches);
 }
 
 /// Matches only items that carry an external id, the way a real lookup for a
@@ -142,9 +248,9 @@ class _ExternalIdGatedMatcher extends CatalogLibraryMatcher {
   final List<CatalogItem> calls = [];
 
   @override
-  Future<List<MediaItem>> match(CatalogItem item) async {
+  Future<LibraryLookupResult> match(CatalogItem item) async {
     calls.add(item);
-    return item.ids.toExternalIds().hasAny ? [hit] : const [];
+    return libraryLookupResult(item.ids.toExternalIds().hasAny ? [hit] : const []);
   }
 }
 
@@ -153,11 +259,11 @@ class _ExternalIdGatedMatcher extends CatalogLibraryMatcher {
 class _ScriptedMatcher extends CatalogLibraryMatcher {
   _ScriptedMatcher(super.multiServer, this.passes);
 
-  final List<List<MediaItem> Function()> passes;
+  final List<FutureOr<LibraryLookupResult> Function()> passes;
   int calls = 0;
 
   @override
-  Future<List<MediaItem>> match(CatalogItem item) async {
+  Future<LibraryLookupResult> match(CatalogItem item) async {
     final pass = passes[calls < passes.length ? calls : passes.length - 1];
     calls++;
     return pass();
@@ -203,32 +309,65 @@ const _item = CatalogItem(
   ids: CatalogItemIds(tmdb: 1),
 );
 
+/// Answers [fetchExtras] for `server-1`, enough for the library trailer lookup.
+class _ExtrasClient implements MediaServerClient {
+  _ExtrasClient(this.extras);
+
+  final List<MediaItem> extras;
+  final fetchedIds = <String>[];
+
+  @override
+  ServerId get serverId => ServerId('server-1');
+
+  @override
+  Future<List<MediaItem>> fetchExtras(String id) async {
+    fetchedIds.add(id);
+    return extras;
+  }
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<void> _pumpDetail(
   WidgetTester tester,
   _FakeCatalogSource source, {
   List<MediaItem> matches = const [],
+  List<MediaServerClient> clients = const [],
   bool pushedRoute = false,
   CatalogItem item = _item,
   CatalogLibraryMatcher Function(MultiServerProvider multiServer)? matcherBuilder,
+  SeerrCatalogSource? seerr,
+  SeerrAccountProvider? account,
+  bool settle = true,
 }) async {
-  final sources = _FakeCatalogSourcesProvider(source);
+  final sources = _FakeCatalogSourcesProvider(source, seerr: seerr);
+  if (account != null) sources.followAccount(account);
   final serverManager = MultiServerManager();
+  for (final client in clients) {
+    serverManager.debugRegisterClientForTesting(client);
+  }
   final multiServer = testMultiServerProvider(serverManager);
   final matcher = matcherBuilder?.call(multiServer) ?? _FakeCatalogLibraryMatcher(multiServer, matches);
   addTearDown(sources.dispose);
   addTearDown(source.dispose);
   addTearDown(serverManager.dispose);
   addTearDown(multiServer.dispose);
-
+  addTearDown(matcher.dispose);
   await tester.pumpWidget(
     TranslationProvider(
       child: MultiProvider(
         providers: [
           Provider<CatalogLibraryMatcher>.value(value: matcher),
           ChangeNotifierProvider<CatalogSourcesProvider>.value(value: sources),
+          ChangeNotifierProvider<MultiServerProvider>.value(value: multiServer),
+          if (account != null) ChangeNotifierProvider<SeerrAccountProvider>.value(value: account),
         ],
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: pushedRoute
               ? Builder(
                   builder: (context) => Scaffold(
@@ -245,7 +384,7 @@ Future<void> _pumpDetail(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
   if (pushedRoute) {
     await tester.tap(find.text('Open catalog'));
     await tester.pumpAndSettle();
@@ -333,6 +472,110 @@ void main() {
     expect(find.text('Movies'), findsOneWidget);
   });
 
+  testWidgets('detail enrichment that adds the native title re-resolves library matches', (tester) async {
+    // #2098: a row item without originalTitle gains it from the detail load,
+    // and a romaji-filed copy is reachable only through it. Same ids, so the
+    // id-based trigger alone would not re-ask.
+    const bare = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.show,
+      title: "Frieren: Beyond Journey's End",
+      ids: CatalogItemIds(trakt: 198225, tvdb: 424536),
+    );
+    const enriched = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.show,
+      title: "Frieren: Beyond Journey's End",
+      originalTitle: '葬送のフリーレン',
+      ids: CatalogItemIds(trakt: 198225, tvdb: 424536),
+    );
+    late _ScriptedMatcher matcher;
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: enriched));
+
+    await _pumpDetail(
+      tester,
+      source,
+      item: bare,
+      matcherBuilder: (multiServer) => matcher = _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(const [], succeeded: {'server-1'}),
+        () => libraryLookupResult([_libraryCopy(id: 'romaji-copy', libraryTitle: 'Anime (romaji)')]),
+      ]),
+    );
+
+    expect(matcher.calls, 2);
+    expect(find.text(t.explore.notInLibrary), findsNothing);
+    expect(find.text('Anime (romaji)'), findsOneWidget);
+  });
+
+  group('Seerr request action', () {
+    testWidgets('appears once the detail load supplies the tmdb id', (tester) async {
+      // #1959: Plex Discover's hub/search/related endpoints ignore
+      // includeGuids, so a row item carries no tmdb id until fetchDetail
+      // brings one. The Request gate must read the enriched item, not the
+      // row form the screen opened with.
+      final detailCompleter = Completer<CatalogDetail>();
+      final source = _FakeCatalogSource(detailCompleter: detailCompleter);
+
+      await _pumpDetail(tester, source, item: _bareRow, seerr: _seerrSource());
+      expect(find.byTooltip(t.seerr.request), findsNothing);
+
+      detailCompleter.complete(const CatalogDetail(item: _enrichedRow));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip(t.seerr.request), findsOneWidget);
+    });
+
+    testWidgets('appears immediately when the row item already carries a tmdb id', (tester) async {
+      final source = _FakeCatalogSource();
+
+      await _pumpDetail(tester, source, seerr: _seerrSource());
+
+      expect(find.byTooltip(t.seerr.request), findsOneWidget);
+    });
+
+    testWidgets('stays hidden without the request permission', (tester) async {
+      final source = _FakeCatalogSource();
+
+      await _pumpDetail(tester, source, seerr: _seerrSource(permissions: 0));
+
+      expect(find.byTooltip(t.seerr.request), findsNothing);
+    });
+
+    testWidgets('follows a permission grant and revocation the account adopts while open', (tester) async {
+      // The account refresh used on foreground adopts a changed mask in place:
+      // the client is never replaced, so eligibility must be derived live.
+      // The provider persists every adoption, and the prefs store only
+      // completes under real async.
+      var permissions = 0;
+      final account = (await tester.runAsync(() => _seerrAccount(() => permissions)))!;
+
+      await _pumpDetail(tester, _FakeCatalogSource(), account: account);
+      expect(find.byTooltip(t.seerr.request), findsNothing);
+
+      permissions = SeerrPermission.request;
+      await tester.runAsync(account.refreshUser);
+      await tester.pump();
+      expect(find.byTooltip(t.seerr.request), findsOneWidget);
+
+      permissions = 0;
+      await tester.runAsync(account.refreshUser);
+      await tester.pump();
+      expect(find.byTooltip(t.seerr.request), findsNothing);
+    });
+
+    testWidgets('disappears when the account disconnects while open', (tester) async {
+      final account = (await tester.runAsync(() => _seerrAccount(() => SeerrPermission.request)))!;
+
+      await _pumpDetail(tester, _FakeCatalogSource(), account: account);
+      expect(find.byTooltip(t.seerr.request), findsOneWidget);
+
+      await tester.runAsync(account.disconnect);
+      await tester.pump();
+
+      expect(find.byTooltip(t.seerr.request), findsNothing);
+    });
+  });
+
   testWidgets('lists every library copy of one title, best quality first', (tester) async {
     // #1754: one movie held by both a 4K library and an HD library on the same
     // server. Library names are user-chosen, so each row also states the
@@ -370,8 +613,8 @@ void main() {
       source,
       item: _bareRow,
       matcherBuilder: (multiServer) => matcher = _ScriptedMatcher(multiServer, [
-        () => [_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies')],
-        () => const [],
+        () => libraryLookupResult([_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies')]),
+        () => libraryLookupResult(const []),
       ]),
     );
 
@@ -390,7 +633,7 @@ void main() {
       source,
       item: _bareRow,
       matcherBuilder: (multiServer) => matcher = _ScriptedMatcher(multiServer, [
-        () => [_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies')],
+        () => libraryLookupResult([_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies')]),
         () => throw StateError('server unreachable'),
       ]),
     );
@@ -398,6 +641,171 @@ void main() {
     expect(matcher.calls, 2);
     expect(find.text('Movies'), findsOneWidget);
     expect(find.text(t.explore.notInLibrary), findsNothing);
+  });
+
+  testWidgets('a server that could not be asked is reported instead of counted as a miss', (tester) async {
+    // #2098: a slow or unreachable server is no evidence of absence. With no
+    // copies found elsewhere, "Not in your library" would be a false claim.
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(const [], failed: {'server-1'}),
+      ]),
+    );
+
+    expect(find.text(t.explore.notInLibrary), findsNothing);
+    expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsOneWidget);
+  });
+
+  testWidgets('a server that was never asked is reported instead of counted as a miss', (tester) async {
+    // An offline server is not in the fan-out at all, so it lands in no
+    // failed or cancelled set — but "Not in your library" is still a false
+    // claim about a server that never answered.
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(const [], unqueried: {'server-1'}),
+      ]),
+    );
+
+    expect(find.text(t.explore.notInLibrary), findsNothing);
+    expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsOneWidget);
+  });
+
+  testWidgets('an unchecked server is noted under the copies other servers found', (tester) async {
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(
+          [_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies')],
+          succeeded: {'server-1'},
+          failed: {'server-2', 'server-3'},
+        ),
+      ]),
+    );
+
+    expect(find.text(t.explore.inTheseLibraries), findsOneWidget);
+    expect(find.text('Movies'), findsOneWidget);
+    expect(find.text(t.explore.libraryCheckFailed(n: 2)), findsOneWidget);
+  });
+
+  testWidgets('a server that answers a later pass stops being reported as unchecked', (tester) async {
+    // A richer query's success replaces uncertainty from the bare-row query.
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(const [], failed: {'server-1'}),
+        () => libraryLookupResult(const [], succeeded: {'server-1'}),
+      ]),
+    );
+
+    expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsNothing);
+    expect(find.text(t.explore.notInLibrary), findsOneWidget);
+  });
+
+  for (final nativeTitle in [false, true]) {
+    for (final richerFinishesFirst in [false, true]) {
+      testWidgets('${nativeTitle ? 'native-title' : 'external-id'} enrichment failure stays unchecked '
+          'when ${richerFinishesFirst ? 'richer' : 'weaker'} lookup finishes first', (tester) async {
+        final bare = nativeTitle ? _item : _bareRow;
+        final enriched = nativeTitle
+            ? const CatalogItem(
+                source: CatalogSourceId.trakt,
+                kind: MediaKind.movie,
+                title: 'Catalog Movie',
+                originalTitle: '銀河鉄道の夜',
+                ids: CatalogItemIds(tmdb: 1),
+              )
+            : _enrichedRow;
+        final detail = Completer<CatalogDetail>();
+        final weaker = Completer<LibraryLookupResult>();
+        final richer = Completer<LibraryLookupResult>();
+        final source = _FakeCatalogSource(detailCompleter: detail);
+        final copy = _libraryCopy(id: 'verified', libraryTitle: 'Verified Movies');
+
+        await _pumpDetail(
+          tester,
+          source,
+          item: bare,
+          settle: false,
+          matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [() => weaker.future, () => richer.future]),
+        );
+        if (!richerFinishesFirst) {
+          weaker.complete(libraryLookupResult([copy], succeeded: {'server-1'}));
+          await tester.pumpAndSettle();
+          expect(find.text('Verified Movies'), findsOneWidget);
+        }
+        detail.complete(CatalogDetail(item: enriched));
+        await tester.pump();
+        richer.complete(
+          nativeTitle
+              ? libraryLookupResult(const [], cancelled: {'server-1'})
+              : libraryLookupResult(const [], failed: {'server-1'}),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsOneWidget);
+        expect(find.text(t.explore.notInLibrary), findsNothing);
+
+        if (richerFinishesFirst) {
+          weaker.complete(libraryLookupResult([copy], succeeded: {'server-1'}));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Verified Movies'), findsOneWidget);
+        expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsOneWidget);
+      });
+    }
+  }
+
+  testWidgets('a weaker successful miss cannot turn failed enrichment into library absence', (tester) async {
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => libraryLookupResult(const [], succeeded: {'server-1'}),
+        () => libraryLookupResult(const [], failed: {'server-1'}),
+      ]),
+    );
+
+    expect(find.text(t.explore.notInLibrary), findsNothing);
+    expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsOneWidget);
+  });
+
+  testWidgets('a late weaker failure cannot overwrite richer successful-empty coverage', (tester) async {
+    final weaker = Completer<LibraryLookupResult>();
+    final source = _FakeCatalogSource(detail: const CatalogDetail(item: _enrichedRow));
+    await _pumpDetail(
+      tester,
+      source,
+      item: _bareRow,
+      matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
+        () => weaker.future,
+        () => libraryLookupResult(const [], succeeded: {'server-1'}),
+      ]),
+    );
+    expect(find.text(t.explore.notInLibrary), findsOneWidget);
+
+    weaker.complete(libraryLookupResult(const [], failed: {'server-1'}));
+    await tester.pumpAndSettle();
+    expect(find.text(t.explore.notInLibrary), findsOneWidget);
+    expect(find.text(t.explore.libraryCheckFailed(n: 1)), findsNothing);
   });
 
   testWidgets('a re-resolve that lost its library stamp keeps the one already shown', (tester) async {
@@ -413,8 +821,8 @@ void main() {
       source,
       item: _bareRow,
       matcherBuilder: (multiServer) => matcher = _ScriptedMatcher(multiServer, [
-        () => [_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080')],
-        () => [_libraryCopy(id: 'hd-copy', serverName: null)],
+        () => libraryLookupResult([_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080')]),
+        () => libraryLookupResult([_libraryCopy(id: 'hd-copy', serverName: null)]),
       ]),
     );
 
@@ -436,11 +844,11 @@ void main() {
       source,
       item: _bareRow,
       matcherBuilder: (multiServer) => matcher = _ScriptedMatcher(multiServer, [
-        () => [_libraryCopy(id: 'uhd-copy', libraryTitle: '4K Movies', videoResolution: '4k')],
-        () => [
+        () => libraryLookupResult([_libraryCopy(id: 'uhd-copy', libraryTitle: '4K Movies', videoResolution: '4k')]),
+        () => libraryLookupResult([
           _libraryCopy(id: 'uhd-copy', libraryTitle: '4K Movies', videoResolution: '4k'),
           _libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080'),
-        ],
+        ]),
       ]),
     );
 
@@ -460,11 +868,11 @@ void main() {
       source,
       item: _bareRow,
       matcherBuilder: (multiServer) => _ScriptedMatcher(multiServer, [
-        () => [_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080')],
-        () => [
+        () => libraryLookupResult([_libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080')]),
+        () => libraryLookupResult([
           _libraryCopy(id: 'hd-copy', libraryTitle: 'Movies', videoResolution: '1080'),
           _libraryCopy(id: 'uhd-copy', libraryTitle: '4K Movies', videoResolution: '4k'),
-        ],
+        ]),
       ]),
     );
 
@@ -531,8 +939,6 @@ void main() {
       title: 'Rated Movie',
       ids: CatalogItemIds(tmdb: 11),
       ratings: [
-        MediaRatingSource(source: 'simkl', value: 8.1, votes: 11),
-        MediaRatingSource(source: 'mal', value: 8.3, votes: 13),
         MediaRatingSource(source: 'critic', value: 7.2, votes: 14),
         MediaRatingSource(source: 'audience', value: 8.8, votes: 15),
       ],
@@ -542,8 +948,6 @@ void main() {
     await _pumpDetail(tester, source, item: item);
 
     expect(find.text(t.explore.detail.ratings), findsOneWidget);
-    expect(find.text('Simkl 8.1 (11 votes)'), findsOneWidget);
-    expect(find.text('MyAnimeList 8.3 (13 votes)'), findsOneWidget);
     expect(find.text('Critics 7.2 (14 votes)'), findsOneWidget);
     expect(find.text('Audience 8.8 (15 votes)'), findsOneWidget);
   });
@@ -559,6 +963,8 @@ void main() {
         MediaRatingSource(source: 'rottenTomatoesAudience', value: 4.1),
         MediaRatingSource(source: 'imdb', value: 7.9, votes: 12),
         MediaRatingSource(source: 'tmdb', value: 7.5),
+        MediaRatingSource(source: 'simkl', value: 8.1, votes: 11),
+        MediaRatingSource(source: 'mal', value: 8.3, votes: 13),
       ],
     );
     final source = _FakeCatalogSource(detail: const CatalogDetail(item: item));
@@ -576,6 +982,8 @@ void main() {
         'assets/rating_icons/rt_spilled.svg',
         'assets/rating_icons/imdb.svg',
         'assets/rating_icons/tmdb.svg',
+        'assets/simkl_mark.svg',
+        'assets/mal_mark.svg',
       ]),
     );
     // The mark carries the attribution, so the chip keeps only the score, on
@@ -584,6 +992,8 @@ void main() {
     expect(find.text('41%'), findsOneWidget);
     expect(find.text('7.9 (12 votes)'), findsOneWidget);
     expect(find.text('75%'), findsOneWidget);
+    expect(find.text('8.1 (11 votes)'), findsOneWidget);
+    expect(find.text('8.30 (13 votes)'), findsOneWidget);
     expect(find.text('${t.common.ratingSource.rottenTomatoesCritic} 8.4'), findsNothing);
   });
 
@@ -663,6 +1073,181 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip(t.explore.detail.watchTrailer), findsOneWidget);
+  });
+
+  testWidgets('says so when an outbound link cannot be opened', (tester) async {
+    const urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final launched = <String>[];
+    messenger.setMockMethodCallHandler(urlLauncherChannel, (call) async {
+      if (call.method != 'launch') return null;
+      launched.add((call.arguments as Map)['url'] as String);
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(urlLauncherChannel, null));
+    const item = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.movie,
+      title: 'Linked Movie',
+      ids: CatalogItemIds(tmdb: 41),
+      links: [CatalogLink(label: 'StreamCo', url: 'https://example.com/watch', isStreaming: true)],
+    );
+
+    await _pumpDetail(
+      tester,
+      _FakeCatalogSource(detail: const CatalogDetail(item: item)),
+      item: item,
+    );
+    await tester.tap(find.text('Open on StreamCo'));
+    await tester.pumpAndSettle();
+
+    expect(launched, ['https://example.com/watch']);
+    expect(find.text(t.explore.detail.linkUnavailable), findsOneWidget);
+  });
+
+  testWidgets('says so when the trailer cannot be opened', (tester) async {
+    const urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(urlLauncherChannel, (call) async => call.method == 'launch' ? false : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(urlLauncherChannel, null));
+    const item = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.movie,
+      title: 'Trailer Movie',
+      ids: CatalogItemIds(tmdb: 51),
+      trailerUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    );
+
+    await _pumpDetail(
+      tester,
+      _FakeCatalogSource(detail: const CatalogDetail(item: item)),
+      item: item,
+    );
+    await tester.tap(find.byTooltip(t.explore.detail.watchTrailer));
+    await tester.pumpAndSettle();
+
+    expect(find.text(t.explore.detail.trailerUnavailable), findsOneWidget);
+  });
+
+  group('tvOS runner', () {
+    const handoffChannel = MethodChannel('com.plezy/external_player');
+    const trailerItem = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.movie,
+      title: 'Trailer Movie',
+      ids: CatalogItemIds(tmdb: 51),
+      trailerUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    );
+    late bool youTubeInstalled;
+    late bool openSucceeds;
+    late List<String> opened;
+
+    setUp(() {
+      debugTvosRunnerOverride = true;
+      youTubeInstalled = true;
+      openSucceeds = true;
+      opened = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(handoffChannel, (
+        call,
+      ) async {
+        final url = (call.arguments as Map)['url'] as String;
+        switch (call.method) {
+          case 'canOpenUrl':
+            return url == 'youtube://' && youTubeInstalled;
+          case 'openUrl':
+            opened.add(url);
+            return openSucceeds;
+        }
+        return null;
+      });
+    });
+
+    tearDown(() {
+      debugTvosRunnerOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(handoffChannel, null);
+    });
+
+    testWidgets('hides outbound links, which have no browser to open in', (tester) async {
+      const item = CatalogItem(
+        source: CatalogSourceId.trakt,
+        kind: MediaKind.movie,
+        title: 'Linked Movie',
+        ids: CatalogItemIds(tmdb: 41),
+        links: [
+          CatalogLink(label: 'StreamCo', url: 'https://example.com/watch', isStreaming: true),
+          CatalogLink(label: 'Official Site', url: 'https://example.com'),
+        ],
+      );
+
+      await _pumpDetail(
+        tester,
+        _FakeCatalogSource(detail: const CatalogDetail(item: item)),
+        item: item,
+      );
+
+      expect(find.text(t.explore.detail.watchOn), findsNothing);
+      expect(find.text(t.explore.detail.links), findsNothing);
+      expect(find.text('Open on StreamCo'), findsNothing);
+    });
+
+    testWidgets('hands a YouTube trailer to the YouTube app', (tester) async {
+      await _pumpDetail(
+        tester,
+        _FakeCatalogSource(detail: const CatalogDetail(item: trailerItem)),
+        item: trailerItem,
+      );
+      await tester.tap(find.byTooltip(t.explore.detail.watchTrailer));
+      await tester.pumpAndSettle();
+
+      expect(opened, ['youtube://www.youtube.com/watch?v=dQw4w9WgXcQ']);
+      expect(find.text(t.explore.detail.trailerUnavailable), findsNothing);
+    });
+
+    testWidgets('says so when the YouTube app does not open the trailer', (tester) async {
+      openSucceeds = false;
+
+      await _pumpDetail(
+        tester,
+        _FakeCatalogSource(detail: const CatalogDetail(item: trailerItem)),
+        item: trailerItem,
+      );
+      await tester.tap(find.byTooltip(t.explore.detail.watchTrailer));
+      await tester.pumpAndSettle();
+
+      expect(find.text(t.explore.detail.trailerUnavailable), findsOneWidget);
+    });
+
+    testWidgets('hides the trailer without the YouTube app or a library trailer', (tester) async {
+      youTubeInstalled = false;
+
+      await _pumpDetail(
+        tester,
+        _FakeCatalogSource(detail: const CatalogDetail(item: trailerItem)),
+        item: trailerItem,
+      );
+
+      expect(find.byTooltip(t.explore.detail.watchTrailer), findsNothing);
+    });
+
+    testWidgets("offers a library copy's own trailer without the YouTube app", (tester) async {
+      youTubeInstalled = false;
+      final client = _ExtrasClient([
+        testMediaItem(id: 'featurette-1', serverId: 'server-1', raw: const {'ExtraType': 'Featurette'}),
+        testMediaItem(id: 'trailer-1', serverId: 'server-1', raw: const {'ExtraType': 'Trailer'}),
+      ]);
+
+      await _pumpDetail(
+        tester,
+        _FakeCatalogSource(detail: const CatalogDetail(item: trailerItem)),
+        item: trailerItem,
+        matches: [_libraryCopy(id: 'copy-1', libraryTitle: 'Movies')],
+        clients: [client],
+      );
+
+      expect(client.fetchedIds, ['copy-1']);
+      expect(find.byTooltip(t.explore.detail.watchTrailer), findsOneWidget);
+      expect(opened, isEmpty);
+    });
   });
 
   testWidgets('background prose renders as its own section', (tester) async {
@@ -851,6 +1436,10 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_cast_row');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -982,7 +1571,7 @@ void main() {
     final source = _FakeCatalogSource(detail: const CatalogDetail(item: item));
 
     await _pumpDetail(tester, source, item: item);
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ActionBar[0]');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1004,7 +1593,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
 
     await _pumpDetail(tester, _FakeCatalogSource());
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ActionBar[0]');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1024,7 +1617,11 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ActionBar[0]');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
     expect(tester.widget<SingleChildScrollView>(find.byKey(const Key('catalog_detail_scroll'))).controller!.offset, 0);
   });
 
@@ -1054,6 +1651,10 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_library_match_match_1');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -1067,18 +1668,99 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_library_match_match_2');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_library_match_match_1');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+  });
+
+  testWidgets('D-pad stops on the overview and expands it before moving on to the buttons', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    // #2199: down from the action bar used to be thrown straight to the next
+    // button, scrolling long prose past unread.
+    final item = CatalogItem(
+      source: CatalogSourceId.trakt,
+      kind: MediaKind.movie,
+      title: 'Wordy Movie',
+      overview: '${'A very long establishing sentence about the movie. ' * 30}Closing line of the overview.',
+      ids: const CatalogItemIds(tmdb: 31),
+      links: const [CatalogLink(label: 'StreamCo', url: 'https://example.com/watch', isStreaming: true)],
+    );
+    final source = _FakeCatalogSource(detail: CatalogDetail(item: item));
+
+    await _pumpDetail(tester, source, item: item);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    expect(find.textContaining('Closing line'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Closing line'), findsOneWidget, reason: 'select expands the collapsed overview');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_external_link_0');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+  });
+
+  testWidgets('up from the first library copy reaches the overview when the item has no action bar', (tester) async {
+    // No watchlist support, trailer, or Seerr: nothing above the copies is a
+    // button, but the overview is still a stop rather than a dead end.
+    final source = _FakeCatalogSource(supportsWatchlist: false);
+    await _pumpDetail(
+      tester,
+      source,
+      matches: [
+        testMediaItem(
+          id: 'match_1',
+          libraryTitle: 'Movies',
+          serverName: 'Living Room',
+          mediaVersions: const [MediaVersion(id: 'v1', videoResolution: '4k')],
+        ),
+      ],
+    );
+    expect(find.byType(FocusableActionBar), findsNothing);
+
+    final tile = tester.widget<FocusableListTile>(
+      find.ancestor(of: find.text('Movies'), matching: find.byType(FocusableListTile)),
+    );
+    tile.focusNode!.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
   });
 
   testWidgets('pending watchlist action keeps initial focus and its press retries the snapshot', (tester) async {
     final source = _FakeCatalogSource(watchlistLoading: true);
     await _pumpDetail(tester, source);
 
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ActionBar[0]');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
     final actionNode = tester
         .widgetList<Focus>(find.descendant(of: find.byType(FocusableActionBar), matching: find.byType(Focus)))
         .map((widget) => widget.focusNode)
         .whereType<FocusNode>()
-        .singleWhere((node) => node.debugLabel == 'ActionBar[0]');
+        .singleWhere((node) => node.debugLabel == 'catalog_watchlist');
     expect(actionNode.canRequestFocus, isTrue);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.select);

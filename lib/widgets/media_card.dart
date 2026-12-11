@@ -217,8 +217,10 @@ class MediaCard extends StatefulWidget {
 
   /// Overrides the standard media context menu for every long-press path.
   final VoidCallback? onLongPress;
-  final bool forceGridMode;
-  final bool forceListMode;
+
+  /// Pins the card to grid or list layout regardless of the user's
+  /// [SettingsService.viewMode]; null follows the setting.
+  final ViewMode? viewModeOverride;
   final bool isInContinueWatching;
   final bool usesContinueWatchingAction;
   final String? collectionId; // The collection ID if displaying within a collection
@@ -231,6 +233,12 @@ class MediaCard extends StatefulWidget {
   final String? libraryName;
   final EpisodePosterMode? episodePosterModeOverride;
   final bool fullBleedImage;
+
+  /// The card sits inside its own show, as in the TV detail rail. The show
+  /// name is implied by the page, so an episode's own title is the headline
+  /// and the subtitle carries the episode number and runtime instead of
+  /// repeating the show on every card (#2217).
+  final bool showTitleImplied;
 
   /// Paint-time black tint amount for the artwork, from 0 (clear) to 1 (black).
   final Animation<double>? artworkDim;
@@ -251,8 +259,7 @@ class MediaCard extends StatefulWidget {
     this.onListRefresh,
     this.onTap,
     this.onLongPress,
-    this.forceGridMode = false,
-    this.forceListMode = false,
+    this.viewModeOverride,
     this.isInContinueWatching = false,
     bool? usesContinueWatchingAction,
     this.collectionId,
@@ -262,9 +269,47 @@ class MediaCard extends StatefulWidget {
     this.libraryName,
     this.episodePosterModeOverride,
     this.fullBleedImage = false,
+    this.showTitleImplied = false,
     this.artworkDim,
     this.cardShapeOverride,
   }) : usesContinueWatchingAction = usesContinueWatchingAction ?? isInContinueWatching;
+
+  /// Inset between a captioned grid card's cell and its artwork.
+  static const EdgeInsets gridCardPadding = EdgeInsets.fromLTRB(3, 3, 3, 1);
+
+  static const TextStyle _gridTitleStyle = TextStyle(fontWeight: .w600, fontSize: 13, height: 1.1);
+
+  /// Height a captioned grid card spends outside its artwork: the vertical
+  /// [gridCardPadding], the poster→title gap, and one title plus one caption
+  /// line at [context]'s text scale.
+  ///
+  /// Grid cells are sized as artwork plus this band. A fixed cell aspect ratio
+  /// cannot hold the artwork's shape: the band does not shrink with the cell,
+  /// so narrow (dense) cells squeezed the artwork and cropped it (#2830).
+  static double gridCaptionBandHeight(BuildContext context) {
+    final defaultTextStyle = DefaultTextStyle.of(context);
+    final textDirection = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textHeightBehavior = defaultTextStyle.textHeightBehavior ?? DefaultTextHeightBehavior.maybeOf(context);
+    // Measured, not computed, so the band matches the rendered lines exactly.
+    double lineHeight(TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: 'Ag', style: defaultTextStyle.style.merge(style)),
+        textDirection: textDirection,
+        textScaler: textScaler,
+        textHeightBehavior: textHeightBehavior,
+        maxLines: 1,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    return gridCardPadding.vertical +
+        context.settingsRead(SettingsService.gridSpacing).posterTitleGap +
+        lineHeight(_gridTitleStyle) +
+        lineHeight(_MediaCardHelpers._captionMetricsStyle(context));
+  }
 
   @override
   State<MediaCard> createState() => MediaCardState();
@@ -278,6 +323,11 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
 
   CatalogItem? _cachedCatalogItem;
   Color? _catalogAccent;
+  String? _cachedSemanticLabel;
+  AppLocale? _cachedSemanticLocale;
+  bool? _cachedSemanticIsWatched;
+  int? _cachedSemanticViewOffsetMs;
+  int? _cachedSemanticDurationMs;
 
   CatalogItem? get _catalogItem => _cachedCatalogItem;
 
@@ -290,7 +340,10 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
   @override
   void didUpdateWidget(covariant MediaCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.item, widget.item)) _cacheCatalogItem(widget.item);
+    if (!identical(oldWidget.item, widget.item)) {
+      _cacheCatalogItem(widget.item);
+      _cachedSemanticLabel = null;
+    }
   }
 
   void _cacheCatalogItem(Object item) {
@@ -298,35 +351,55 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
     _catalogAccent = _parseCatalogAccent(_cachedCatalogItem?.accentColor);
   }
 
+  String _semanticLabel(Object item) {
+    final mediaItem = item is MediaItem ? item : null;
+    final isWatched = mediaItem?.isWatched;
+    final viewOffsetMs = mediaItem?.viewOffsetMs;
+    final durationMs = mediaItem?.durationMs;
+    final locale = LocaleSettings.currentLocale;
+    final cached = _cachedSemanticLabel;
+    if (cached != null &&
+        _cachedSemanticLocale == locale &&
+        _cachedSemanticIsWatched == isWatched &&
+        _cachedSemanticViewOffsetMs == viewOffsetMs &&
+        _cachedSemanticDurationMs == durationMs) {
+      return cached;
+    }
+
+    final label = mediaCardSemanticLabel(item);
+    _cachedSemanticLabel = label;
+    _cachedSemanticLocale = locale;
+    _cachedSemanticIsWatched = isWatched;
+    _cachedSemanticViewOffsetMs = viewOffsetMs;
+    _cachedSemanticDurationMs = durationMs;
+    return label;
+  }
+
   // Catalog stand-ins get the catalog menu at the same seams (long-press,
   // right-click, TV context-menu key) instead of the server-backed
   // MediaContextMenu, which is not in their tree.
   @override
   void showContextMenuFromTap() {
-    if (widget.onLongPress case final onLongPress?) {
-      onLongPress();
-      return;
-    }
-    final catalogItem = _catalogItem;
-    if (catalogItem != null) {
-      unawaited(showCatalogItemMenu(context, catalogItem, position: lastTapPosition));
-      return;
-    }
-    super.showContextMenuFromTap();
+    if (!_showOverridingContextMenu(position: lastTapPosition)) super.showContextMenuFromTap();
   }
 
   @override
   void showContextMenu() {
+    if (!_showOverridingContextMenu()) super.showContextMenu();
+  }
+
+  /// True when [MediaCard.onLongPress] or the catalog menu took the gesture.
+  bool _showOverridingContextMenu({Offset? position}) {
     if (widget.onLongPress case final onLongPress?) {
       onLongPress();
-      return;
+      return true;
     }
     final catalogItem = _catalogItem;
     if (catalogItem != null) {
-      unawaited(showCatalogItemMenu(context, catalogItem));
-      return;
+      unawaited(showCatalogItemMenu(context, catalogItem, position: position));
+      return true;
     }
-    super.showContextMenu();
+    return false;
   }
 
   Object _effectiveItem(BuildContext context) {
@@ -396,6 +469,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
         SettingsService.showEpisodeNumberOnCards,
         SettingsService.hideSpoilers,
         SettingsService.showUnwatchedCount,
+        SettingsService.showWatchedIndicators,
       ],
       builder: _buildContent,
     );
@@ -403,18 +477,12 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
 
   Widget _buildContent(BuildContext context) {
     final item = _effectiveItem(context);
-    final ViewMode viewMode;
-    if (widget.forceListMode) {
-      viewMode = ViewMode.list;
-    } else if (widget.forceGridMode) {
-      viewMode = ViewMode.grid;
-    } else {
-      viewMode = SettingsService.instance.read(SettingsService.viewMode);
-    }
+    final viewMode = widget.viewModeOverride ?? SettingsService.instance.read(SettingsService.viewMode);
 
-    final semanticLabel = mediaCardSemanticLabel(item);
+    final semanticLabel = _semanticLabel(item);
+    final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
     final enableDetailLinks = widget.onTap == null;
-    final preservePointerDetailSemantics = !PlatformDetector.isTV() || MediaQuery.accessibleNavigationOf(context);
+    final preservePointerDetailSemantics = !PlatformDetector.isTV() || accessibleNavigation;
     final preserveDetailSemantics =
         preservePointerDetailSemantics && enableDetailLinks && item is MediaItem && _hasPointerDetailLinks(item);
     final localPosterPath = _getLocalPosterPath(context, item);
@@ -467,6 +535,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
       onListRefresh: widget.onListRefresh,
       isInContinueWatching: widget.isInContinueWatching,
       collectionId: widget.collectionId,
+      isOffline: widget.isOffline,
       child: cardWidget,
     );
   }
@@ -523,43 +592,70 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
     return SizedBox(
       width: width,
       height: height,
-      child: _CardTapRegion(
-        onTap: () => _handleTap(context, item),
-        onTapDown: storeTapPosition,
-        onLongPress: showContextMenuFromTap,
-        onSecondaryTapDown: storeTapPosition,
-        onSecondaryTap: showContextMenuFromTap,
-        borderRadius: BorderRadius.circular(tokens(context).radiusSm),
-        child: ExcludeSemantics(
-          child: _CatalogFocusBorder(
-            accentColor: _catalogAccent,
-            borderRadius: _posterFocusRadius(context, item),
-            child: _clipPosterImage(
-              context,
-              item,
-              Stack(
-                fit: StackFit.expand,
-                children: [
-                  _buildPosterImage(
-                    context,
-                    item,
-                    isOffline: widget.isOffline,
-                    localPosterPath: localPosterPath,
-                    mixedHubContext: widget.mixedHubContext,
-                    episodePosterModeOverride: widget.episodePosterModeOverride,
-                    cardShapeOverride: widget.cardShapeOverride,
-                    catalogItem: _catalogItem,
-                    knownWidth: width,
-                    knownHeight: height,
-                    artworkDim: widget.artworkDim,
-                  ),
-                  if (item is MediaItem && _showsWatchedIndicator(item)) WatchedIndicator(item: item),
-                  if (badgeLabels.isNotEmpty) _CatalogBadges(labels: badgeLabels),
-                ],
-              ),
-            ),
-          ),
+      child: _buildTapRegion(
+        context,
+        item,
+        child: _buildPosterStack(
+          context,
+          item,
+          localPosterPath,
+          badgeLabels: badgeLabels,
+          knownWidth: width,
+          knownHeight: height,
+          fullBleed: true,
         ),
+      ),
+    );
+  }
+
+  /// Activation plus the long-press / right-click context-menu seams.
+  Widget _buildTapRegion(BuildContext context, Object item, {required Widget child}) => _CardTapRegion(
+    onTap: () => _handleTap(context, item),
+    onTapDown: storeTapPosition,
+    onLongPress: showContextMenuFromTap,
+    onSecondaryTapDown: storeTapPosition,
+    onSecondaryTap: showContextMenuFromTap,
+    borderRadius: BorderRadius.circular(tokens(context).radiusSm),
+    child: child,
+  );
+
+  /// Focus-bordered artwork with the watched indicator and catalog badges on
+  /// top. Full-bleed cards clip the overlays together with the artwork;
+  /// standard cards clip only the image so the overlays sit on the poster's
+  /// corners.
+  Widget _buildPosterStack(
+    BuildContext context,
+    Object item,
+    String? localPosterPath, {
+    required List<String> badgeLabels,
+    required double? knownWidth,
+    required double? knownHeight,
+    required bool fullBleed,
+  }) {
+    final image = _buildPosterImage(
+      context,
+      item,
+      isOffline: widget.isOffline,
+      localPosterPath: localPosterPath,
+      mixedHubContext: widget.mixedHubContext,
+      episodePosterModeOverride: widget.episodePosterModeOverride,
+      cardShapeOverride: widget.cardShapeOverride,
+      catalogItem: _catalogItem,
+      knownWidth: knownWidth,
+      knownHeight: knownHeight,
+      artworkDim: widget.artworkDim,
+    );
+    final overlays = <Widget>[
+      if (item is MediaItem && _showsWatchedIndicator(item)) WatchedIndicator(item: item),
+      if (badgeLabels.isNotEmpty) _CatalogBadges(labels: badgeLabels),
+    ];
+    return ExcludeSemantics(
+      child: _CatalogFocusBorder(
+        accentColor: _catalogAccent,
+        borderRadius: _posterFocusRadius(context, item),
+        child: fullBleed
+            ? _clipPosterImage(context, item, Stack(fit: StackFit.expand, children: [image, ...overlays]))
+            : Stack(children: [_clipPosterImage(context, item, image), ...overlays]),
       ),
     );
   }
@@ -576,47 +672,23 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
 
     // The focus border hugs the poster (captions stay outside it), matching
     // the full-bleed card treatment.
-    final poster = ExcludeSemantics(
-      child: _CatalogFocusBorder(
-        accentColor: _catalogAccent,
-        borderRadius: _posterFocusRadius(context, item),
-        child: Stack(
-          children: [
-            _clipPosterImage(
-              context,
-              item,
-              _buildPosterImage(
-                context,
-                item,
-                isOffline: widget.isOffline,
-                localPosterPath: localPosterPath,
-                mixedHubContext: widget.mixedHubContext,
-                episodePosterModeOverride: widget.episodePosterModeOverride,
-                cardShapeOverride: widget.cardShapeOverride,
-                catalogItem: _catalogItem,
-                knownWidth: _catalogItem != null ? posterWidth : (posterHeight != null ? posterWidth : null),
-                knownHeight: posterHeight,
-                artworkDim: widget.artworkDim,
-              ),
-            ),
-            if (item is MediaItem && _showsWatchedIndicator(item)) WatchedIndicator(item: item),
-            if (badgeLabels.isNotEmpty) _CatalogBadges(labels: badgeLabels),
-          ],
-        ),
-      ),
+    final poster = _buildPosterStack(
+      context,
+      item,
+      localPosterPath,
+      badgeLabels: badgeLabels,
+      knownWidth: _catalogItem != null ? posterWidth : (posterHeight != null ? posterWidth : null),
+      knownHeight: posterHeight,
+      fullBleed: false,
     );
 
     return SizedBox(
       width: widget.width,
-      child: _CardTapRegion(
-        onTap: () => _handleTap(context, item),
-        onTapDown: storeTapPosition,
-        onLongPress: showContextMenuFromTap,
-        onSecondaryTapDown: storeTapPosition,
-        onSecondaryTap: showContextMenuFromTap,
-        borderRadius: BorderRadius.circular(tokens(context).radiusSm),
+      child: _buildTapRegion(
+        context,
+        item,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(3, 3, 3, 1),
+          padding: MediaCard.gridCardPadding,
           child: Column(
             mainAxisSize: .min,
             crossAxisAlignment: .start,
@@ -625,20 +697,31 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
                 SizedBox(width: double.infinity, height: posterHeight, child: poster)
               else
                 Expanded(child: poster),
-              const SizedBox(height: 2),
-              if (widget.onTap == null && item is MediaItem && _hasClickableTitle(item))
+              // Grid cells (no fixed height) grow the poster→title gap with
+              // the grid-spacing setting (#2083); the grid reserves it via
+              // [MediaCard.gridCaptionBandHeight] so the poster keeps its
+              // shape. Fixed-height hub-row cards keep 2px — their fixed text
+              // band cannot absorb more.
+              SizedBox(
+                height: posterHeight != null ? 2 : context.settingsRead(SettingsService.gridSpacing).posterTitleGap,
+              ),
+              if (widget.onTap == null && item is MediaItem && !_impliesShowTitle(item) && _hasClickableTitle(item))
                 _ClickableText(
                   text: item.displayTitle,
-                  style: const TextStyle(fontWeight: .w600, fontSize: 13, height: 1.1),
+                  style: MediaCard._gridTitleStyle,
                   onTap: () => _navigateToFocusedDetail(context, item, isOffline: widget.isOffline),
                 )
               else
                 ExcludeSemantics(
                   child: Text(
-                    item is MediaPlaylist ? item.title : (item as MediaItem).displayTitle,
+                    switch (item) {
+                      MediaPlaylist(:final title) => title,
+                      final MediaItem episode when _impliesShowTitle(episode) => episode.title ?? episode.displayTitle,
+                      _ => (item as MediaItem).displayTitle,
+                    },
                     maxLines: 1,
                     overflow: .ellipsis,
-                    style: const TextStyle(fontWeight: .w600, fontSize: 13, height: 1.1),
+                    style: MediaCard._gridTitleStyle,
                   ),
                 ),
               if (item is MediaPlaylist)
@@ -649,6 +732,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
                   item,
                   isOffline: widget.isOffline,
                   enableDetailLinks: widget.onTap == null,
+                  showTitleImplied: _impliesShowTitle(item),
                   catalogItem: _catalogItem,
                 ),
             ],
@@ -657,6 +741,8 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
       ),
     );
   }
+
+  bool _impliesShowTitle(MediaItem item) => widget.showTitleImplied && item.isEpisode;
 }
 
 class _MediaCardList extends StatelessWidget {
@@ -1035,7 +1121,14 @@ Widget _buildPosterImage(
     final hideSpoilers = SettingsService.instance.read(SettingsService.hideSpoilers);
     final shouldBlur =
         hideSpoilers && item.shouldHideSpoiler && episodePosterMode == EpisodePosterMode.episodeThumbnail;
-    final mediaClient = isOffline ? null : context.tryGetMediaClientWithFallback(serverIdOrNull(item.serverId));
+    // Catalog artwork is absolute provider URLs already sized by variant
+    // selection, and may sit on a host only this device can reach — a LAN
+    // Seerr image proxy (#2800). Load it directly: a fallback server's
+    // transcoder would have to fetch it, and PMS 1.43.5+ refuses private
+    // addresses outright.
+    final mediaClient = isOffline || catalogItem != null
+        ? null
+        : context.tryGetMediaClientWithFallback(serverIdOrNull(item.serverId));
     final fallbackIcon = _mediaPosterFallbackIcon(item);
     final imageType = switch (cardShapeOverride) {
       CardShape.square => ImageType.square,
@@ -1046,7 +1139,7 @@ Widget _buildPosterImage(
     final defaultPosterUrl = item.posterThumb(mode: episodePosterMode, mixedHubContext: mixedHubContext);
     final defaultFallbackUrl = item.posterThumbFallback(mode: episodePosterMode, mixedHubContext: mixedHubContext);
     final targetPx = knownWidth != null && knownWidth.isFinite && knownWidth > 0
-        ? (knownWidth * MediaQuery.devicePixelRatioOf(context)).ceil()
+        ? MediaImageHelper.artworkTargetPx(context, knownWidth, imageType: imageType)
         : null;
     final catalogArtworkUrl = targetPx == null
         ? null
@@ -1061,8 +1154,7 @@ Widget _buildPosterImage(
     final posterUrl = useRememberedFallback ? posterFallbackUrl : primaryPosterUrl;
 
     OptimizedMediaImage buildImage(
-      String? path,
-      ImageType type, {
+      String? path, {
       String? localFilePath,
       Widget Function(BuildContext, String, dynamic)? errorWidget,
     }) => OptimizedMediaImage(
@@ -1074,13 +1166,13 @@ Widget _buildPosterImage(
       placeholder: _buildPosterLoadingPlaceholder,
       fallbackIcon: fallbackIcon,
       errorWidget: errorWidget,
-      imageType: type,
+      imageType: imageType,
       localFilePath: localFilePath,
       artworkDim: artworkDim,
     );
 
     // Remember the dead primary URL so later builds go straight to the fallback.
-    Widget Function(BuildContext, String, dynamic)? retryWithFallback(ImageType type) {
+    Widget Function(BuildContext, String, dynamic)? retryWithFallback() {
       if (posterFallbackUrl == null || useRememberedFallback) return null;
       return (_, _, error) {
         // Only an attempted-and-failed load proves the primary artwork is dead.
@@ -1088,31 +1180,17 @@ Widget _buildPosterImage(
         // profile switch, reconnect); memoizing it would pin this item to
         // fallback artwork for the process lifetime.
         if (error is! UnresolvedImageUrl) _rememberFailedPosterUrl(primaryPosterUrl);
-        return buildImage(posterFallbackUrl, type);
+        return buildImage(posterFallbackUrl);
       };
     }
 
-    Widget image;
-
-    // Square 1:1 artwork for music (artists/albums/tracks)
-    if (imageType == ImageType.square) {
-      image = buildImage(
-        posterUrl,
-        ImageType.square,
-        localFilePath: localPosterPath,
-        errorWidget: retryWithFallback(ImageType.square),
-      );
-    } else if (imageType == ImageType.thumb) {
-      // Use thumb image type for 16:9 content (episodes, or movies in mixed hubs)
-      image = buildImage(posterUrl, ImageType.thumb, localFilePath: localPosterPath);
-    } else {
-      image = buildImage(
-        posterUrl,
-        ImageType.poster,
-        localFilePath: localPosterPath,
-        errorWidget: retryWithFallback(ImageType.poster),
-      );
-    }
+    // 16:9 thumbs have never retried with the fallback URL; only poster and
+    // square artwork do.
+    final image = buildImage(
+      posterUrl,
+      localFilePath: localPosterPath,
+      errorWidget: imageType == ImageType.thumb ? null : retryWithFallback(),
+    );
 
     if (shouldBlur) {
       return ClipRect(
@@ -1128,20 +1206,28 @@ Widget _buildPosterImage(
 }
 
 class _MediaCardHelpers {
+  /// The caption's metrics without its color, so grid geometry can measure it
+  /// without depending on the theme's color tokens.
+  static TextStyle? _captionMetricsStyle(BuildContext context) =>
+      Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11, height: 1.1);
+
+  static TextStyle? _captionStyle(BuildContext context) =>
+      _captionMetricsStyle(context)?.copyWith(color: tokens(context).textMuted);
+
+  static Widget _caption(BuildContext context, String text) => ExcludeSemantics(
+    child: Text(text, maxLines: 1, overflow: .ellipsis, style: _captionStyle(context)),
+  );
+
+  /// A card without a caption still occupies the caption line. Grid cells
+  /// reserve it ([MediaCard.gridCaptionBandHeight]); dropping it would hand
+  /// the line to the Expanded artwork and crop it.
+  static Widget _emptyCaption(BuildContext context) => _caption(context, '');
+
   static Widget buildPlaylistMeta(BuildContext context, MediaPlaylist playlist) {
     if (playlist.leafCount != null && playlist.leafCount! > 0) {
-      return ExcludeSemantics(
-        child: Text(
-          t.playlists.itemCount(count: playlist.leafCount!),
-          maxLines: 1,
-          overflow: .ellipsis,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: tokens(context).textMuted, fontSize: 11, height: 1.1),
-        ),
-      );
+      return _caption(context, t.playlists.itemCount(count: playlist.leafCount!));
     }
-    return const SizedBox.shrink();
+    return _emptyCaption(context);
   }
 
   /// Builds metadata subtitle (for collections, episodes, movies, shows)
@@ -1150,92 +1236,70 @@ class _MediaCardHelpers {
     MediaItem mi, {
     bool isOffline = false,
     bool enableDetailLinks = true,
+    bool showTitleImplied = false,
     CatalogItem? catalogItem,
   }) {
-    final subtitleStyle = Theme.of(
-      context,
-    ).textTheme.bodySmall?.copyWith(color: tokens(context).textMuted, fontSize: 11, height: 1.1);
+    final catalogMetadata = catalogItem == null
+        ? ''
+        : _buildMediaMetadataLine(mi, catalogItem: catalogItem, compact: true);
 
-    if (catalogItem != null) {
-      final metadata = _buildMediaMetadataLine(mi, catalogItem: catalogItem, compact: true);
-      if (metadata.isNotEmpty) {
-        return ExcludeSemantics(
-          child: Text(metadata, maxLines: 1, overflow: .ellipsis, style: subtitleStyle),
-        );
-      }
+    // The only subtitle that is not a single caption: the season number links
+    // to the season, so it needs its own row.
+    if (catalogMetadata.isEmpty &&
+        !showTitleImplied &&
+        enableDetailLinks &&
+        mi.isEpisode &&
+        mi.parentIndex != null &&
+        mi.parentId != null) {
+      return _buildEpisodeSubtitleRow(
+        context,
+        mi,
+        style: _captionStyle(context),
+        enableDetailLinks: true,
+        isOffline: isOffline,
+      );
     }
+
+    final text = _metadataSubtitleText(mi, catalogMetadata: catalogMetadata, showTitleImplied: showTitleImplied);
+    return text == null ? _emptyCaption(context) : _caption(context, text);
+  }
+
+  static String? _metadataSubtitleText(
+    MediaItem mi, {
+    required String catalogMetadata,
+    required bool showTitleImplied,
+  }) {
+    if (catalogMetadata.isNotEmpty) return catalogMetadata;
 
     if (mi.kind == MediaKind.collection) {
       final count = mi.childCount ?? mi.leafCount;
-      if (count != null && count > 0) {
-        return ExcludeSemantics(
-          child: Text(
-            t.playlists.itemCount(count: count),
-            maxLines: 1,
-            overflow: .ellipsis,
-            style: subtitleStyle,
-          ),
-        );
-      }
+      if (count != null && count > 0) return t.playlists.itemCount(count: count);
     }
 
-    if (mi.kind == MediaKind.album && mi.albumArtistTitle != null) {
-      return ExcludeSemantics(
-        child: Text(mi.albumArtistTitle!, maxLines: 1, overflow: .ellipsis, style: subtitleStyle),
-      );
-    }
+    if (mi.kind == MediaKind.album && mi.albumArtistTitle != null) return mi.albumArtistTitle;
 
     if (mi.kind == MediaKind.track) {
       final parts = [?mi.trackArtistTitle, if (mi.durationMs case final durationMs?) formatDurationTextual(durationMs)];
-      if (parts.isNotEmpty) {
-        return ExcludeSemantics(
-          child: Text(parts.join(' • '), maxLines: 1, overflow: .ellipsis, style: subtitleStyle),
-        );
-      }
+      if (parts.isNotEmpty) return parts.join(' • ');
     }
 
     if (mi.isEpisode && mi.parentIndex != null) {
-      if (enableDetailLinks && mi.parentId != null) {
-        return _buildEpisodeSubtitleRow(
-          context,
-          mi,
-          style: subtitleStyle,
-          enableDetailLinks: true,
-          isOffline: isOffline,
-        );
+      final number = 'S${mi.parentIndex}${_episodeNumberSuffix(mi)}';
+      if (showTitleImplied) {
+        // The headline already names the episode; identify it by number and
+        // runtime instead of repeating the title.
+        return [number, if (mi.durationMs case final durationMs?) formatDurationTextual(durationMs)].join(' · ');
       }
-      final episodeTitle = mi.displaySubtitle ?? mi.displayTitle;
-      return ExcludeSemantics(
-        child: Text(
-          'S${mi.parentIndex}${_episodeNumberSuffix(mi)} · $episodeTitle',
-          maxLines: 1,
-          overflow: .ellipsis,
-          style: subtitleStyle,
-        ),
-      );
+      return '$number · ${mi.displaySubtitle ?? mi.displayTitle}';
     }
 
-    if (mi.displaySubtitle != null) {
-      return ExcludeSemantics(
-        child: Text(mi.displaySubtitle!, maxLines: 1, overflow: .ellipsis, style: subtitleStyle),
-      );
-    } else if (mi.parentTitle != null) {
-      return ExcludeSemantics(
-        child: Text(mi.parentTitle!, maxLines: 1, overflow: .ellipsis, style: subtitleStyle),
-      );
-    } else if (mi.year != null) {
+    if (mi.displaySubtitle != null) return mi.displaySubtitle;
+    if (mi.parentTitle != null) return mi.parentTitle;
+    if (mi.year case final year?) {
       final edition = mi.editionTitle;
-      return ExcludeSemantics(
-        child: Text(
-          edition != null ? '${mi.year} · $edition' : '${mi.year}',
-          maxLines: 1,
-          overflow: .ellipsis,
-          style: subtitleStyle,
-        ),
-      );
+      return edition != null ? '$year · $edition' : '$year';
     }
-
-    return const SizedBox.shrink();
+    return null;
   }
 }
 

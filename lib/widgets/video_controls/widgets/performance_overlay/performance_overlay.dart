@@ -16,7 +16,17 @@ import 'performance_stats_service.dart';
 class PlayerPerformanceOverlay extends StatefulWidget {
   final Player player;
 
-  const PlayerPerformanceOverlay({super.key, required this.player});
+  /// Whether the card is actually visible. Auto-hide fades the overlay out
+  /// without unmounting it, so the State survives; without this gate the
+  /// 500 ms stats poll kept issuing ~37 blocking native property reads per
+  /// tick behind a fully transparent widget.
+  final bool active;
+
+  /// Whether the server is transcoding this stream, or null when the stream
+  /// has no server play method (live TV, offline playback).
+  final bool? isTranscoding;
+
+  const PlayerPerformanceOverlay({super.key, required this.player, required this.active, this.isTranscoding});
 
   @override
   State<PlayerPerformanceOverlay> createState() => _PlayerPerformanceOverlayState();
@@ -37,7 +47,20 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         });
       }
     });
-    _statsService.startPolling();
+    if (widget.active) _statsService.startPolling();
+  }
+
+  @override
+  void didUpdateWidget(PlayerPerformanceOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    // The last values stay on the card while it fades out; only the polling
+    // stops.
+    if (widget.active) {
+      _statsService.startPolling();
+    } else {
+      _statsService.stopPolling();
+    }
   }
 
   @override
@@ -63,11 +86,12 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
           _metric(t.performanceOverlay.aspect, _stats.aspectName!),
         if (_stats.rotate != null && _stats.rotate != 0) _metric(t.performanceOverlay.rotation, _stats.rotateFormatted),
         if (_stats.dvSourceProfile != null) _metric(t.performanceOverlay.dvSource, _stats.dvSourceProfileFormatted),
-        if (_stats.dvPlaybackPath != null) _metric(t.performanceOverlay.dvPath, _stats.dvPlaybackPathFormatted),
+        if (_stats.hasDvPlaybackPath) _metric(t.performanceOverlay.dvPath, _stats.dvPlaybackPathFormatted),
         if (_stats.dvConversionActive) _metric(t.performanceOverlay.p7Conversion, _stats.dvConversionFormatted),
       ]),
       _buildSection(Symbols.volume_up_rounded, t.fileInfo.audio, [
         if (_stats.audioCodec != null) _metric(t.fileInfo.codec, _stats.audioCodec!),
+        if (_stats.audioPassthrough) _metric(t.performanceOverlay.passthrough, _stats.audioPassthroughFormatted),
         _metric(t.performanceOverlay.sampleRate, _stats.sampleRateFormatted),
         _metric(t.fileInfo.channels, _stats.audioChannels ?? t.common.notAvailable),
         if (_stats.hasValidAudioBitrate) _metric(t.fileInfo.bitrate, _stats.audioBitrateFormatted),
@@ -110,6 +134,8 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
       ]),
       _buildSection(Symbols.apps_rounded, t.performanceOverlay.app, [
         _metric(t.performanceOverlay.player, _stats.playerTypeFormatted),
+        if (widget.isTranscoding case final transcoding?)
+          _metric(t.performanceOverlay.playMethod, transcoding ? t.fileInfo.transcoding : t.fileInfo.directPlay),
         _metric(t.performanceOverlay.memory, _stats.appMemoryFormatted),
         _metric(t.performanceOverlay.uiFps, _stats.uiFpsFormatted),
       ]),

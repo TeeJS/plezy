@@ -8,11 +8,14 @@ import '../focus/dpad_reorder_mixin.dart';
 import '../focus/focus_theme.dart';
 import '../focus/input_mode_tracker.dart';
 import '../i18n/strings.g.dart';
+import '../media/ids.dart';
 import '../media/media_backend.dart';
 import '../media/media_library.dart';
 import '../media/media_server_client.dart';
 import '../providers/hidden_libraries_provider.dart';
 import '../providers/libraries_provider.dart';
+import '../providers/multi_server_provider.dart';
+import '../profiles/active_profile_provider.dart';
 import '../utils/app_logger.dart';
 import '../utils/content_utils.dart';
 import '../utils/dialogs.dart';
@@ -21,10 +24,10 @@ import '../utils/provider_extensions.dart';
 import '../utils/snackbar_helper.dart';
 import 'app_icon.dart';
 import 'app_menu.dart';
-import 'bottom_sheet_header.dart';
+import 'bottom_sheet_page_scaffold.dart';
+import 'media_context_menu.dart' show isAdminActionAllowedForMediaItem;
 import 'overlay_sheet.dart';
 
-/// A menu action item for context menus
 class ContextMenuItem {
   final String value;
   final IconData icon;
@@ -53,14 +56,34 @@ class ContextMenuItem {
 /// [LibrariesProvider] (the libraries screen uses it to poke MainScreen's
 /// side nav). [onToggleVisibility] overrides the default plain hide/unhide
 /// (the libraries screen adds "re-select first visible library" logic).
+///
+/// A library's admin actions (scan, refresh metadata, ...) are offered only
+/// to an owner or administrator of its server; [canAdministerLibrary]
+/// replaces that check in tests.
 Future<void> showLibraryManagementSheet(
   BuildContext context, {
   VoidCallback? onOrderChanged,
   Future<void> Function(MediaLibrary library)? onToggleVisibility,
+  @visibleForTesting bool Function(MediaLibrary library)? canAdministerLibrary,
 }) {
   final librariesProvider = context.read<LibrariesProvider>();
   final hiddenLibrariesProvider = context.read<HiddenLibrariesProvider>();
-  final allLibraries = librariesProvider.libraries;
+  final serverManager = Provider.of<MultiServerProvider?>(context, listen: false)?.serverManager;
+  final activeProfile = Provider.of<ActiveProfileProvider?>(context, listen: false)?.active;
+
+  // Same gate as the media context menu's admin entries: the server's owner or
+  // administrator flag, narrowed by a non-admin Plex Home profile.
+  bool defaultCanAdministerLibrary(MediaLibrary library) {
+    final serverId = serverIdOrNull(library.serverId);
+    return serverId != null &&
+        isAdminActionAllowedForMediaItem(
+          isOwnerOrAdmin: serverManager?.isOwnerOrAdmin(serverId) ?? false,
+          itemBackend: library.backend,
+          activeProfile: activeProfile,
+        );
+  }
+
+  final canAdminister = canAdministerLibrary ?? defaultCanAdministerLibrary;
 
   Future<void> defaultToggleVisibility(MediaLibrary library) async {
     final isHidden = hiddenLibrariesProvider.hiddenLibraryKeys.contains(library.globalKey);
@@ -73,14 +96,14 @@ Future<void> showLibraryManagementSheet(
 
   Widget buildSheet({required bool isDialog}) => _LibraryManagementSheet(
     isDialog: isDialog,
-    allLibraries: List.from(allLibraries),
+    librariesProvider: librariesProvider,
     hiddenLibraryKeys: hiddenLibrariesProvider.hiddenLibraryKeys,
     onReorder: (reorderedLibraries) {
-      librariesProvider.updateLibraryOrder(reorderedLibraries);
+      librariesProvider.updateLibraryOrder(reconcileLibraryOrder(reorderedLibraries, librariesProvider.libraries));
       onOrderChanged?.call();
     },
     onToggleVisibility: onToggleVisibility ?? defaultToggleVisibility,
-    getLibraryMenuItems: _getLibraryMenuItems,
+    getLibraryMenuItems: (library) => canAdminister(library) ? _getLibraryMenuItems(library) : const [],
     onLibraryMenuAction: (action, library) => _handleLibraryMenuAction(context, action, library),
   );
 
@@ -98,10 +121,30 @@ Future<void> showLibraryManagementSheet(
   );
 }
 
+/// [sheetOrder] as the sheet shows it, applied to the provider's [current]
+/// libraries: rows keep the sheet's order, libraries loaded since the sheet
+/// last synced follow in their current order, and libraries that have gone
+/// are dropped. A reorder therefore never saves a stale snapshot, which would
+/// drop newly loaded libraries or bring back removed ones.
+@visibleForTesting
+List<MediaLibrary> reconcileLibraryOrder(List<MediaLibrary> sheetOrder, List<MediaLibrary> current) {
+  final remaining = {for (final library in current) library.globalKey: library};
+  return [for (final library in sheetOrder) ?remaining.remove(library.globalKey), ...remaining.values];
+}
+
 List<ContextMenuItem> _getLibraryMenuItems(MediaLibrary library) {
-  // Refresh metadata is the only admin action every backend supports — Plex
-  // hits `/library/sections/{id}/refresh?force=1`; MediaBrowser servers post
-  // to `/Items/{id}/Refresh` (the library view is itself an item).
+  // Scan and refresh metadata are the admin actions every backend supports —
+  // Plex hits `/library/sections/{id}/refresh` (with `force=1` to refresh);
+  // MediaBrowser servers post to `/Items/{id}/Refresh` (the library view is
+  // itself an item) with `Default` or `FullRefresh` modes.
+  final scan = ContextMenuItem(
+    value: 'scan',
+    icon: Symbols.refresh_rounded,
+    label: t.libraries.scanLibraryFiles,
+    requiresConfirmation: true,
+    confirmationTitle: t.libraries.scanLibrary,
+    confirmationMessage: t.libraries.scanLibraryConfirm(title: library.title),
+  );
   final refresh = ContextMenuItem(
     value: 'refresh',
     icon: Symbols.sync_rounded,
@@ -111,19 +154,12 @@ List<ContextMenuItem> _getLibraryMenuItems(MediaLibrary library) {
     confirmationMessage: t.libraries.refreshMetadataConfirm(title: library.title),
     isDestructive: true,
   );
-  // Scan / analyze / empty trash hit Plex-only endpoints, so backend
-  // capability gating keeps them out of MediaBrowser menus. The library-qualified
+  // Analyze / empty trash hit Plex-only endpoints, so backend capability
+  // gating keeps them out of MediaBrowser menus. The library-qualified
   // resolver independently requires the exact owning Plex server.
-  if (library.backend != MediaBackend.plex) return [refresh];
+  if (library.backend != MediaBackend.plex) return [scan, refresh];
   return [
-    ContextMenuItem(
-      value: 'scan',
-      icon: Symbols.refresh_rounded,
-      label: t.libraries.scanLibraryFiles,
-      requiresConfirmation: true,
-      confirmationTitle: t.libraries.scanLibrary,
-      confirmationMessage: t.libraries.scanLibraryConfirm(title: library.title),
-    ),
+    scan,
     ContextMenuItem(
       value: 'analyze',
       icon: Symbols.analytics_rounded,
@@ -182,10 +218,10 @@ Future<void> _handleLibraryMenuAction(BuildContext context, String action, Media
 /// snackbars.
 ///
 /// [resolveClient] picks the client flavour: `getPlexClientForLibrary` for the
-/// Plex-only endpoints (scan / analyze / empty trash), `getMediaClientForLibrary`
-/// for ops that exist on the backend-neutral [MediaServerClient] interface
-/// (currently just refresh metadata). Both resolvers require the library's exact
-/// owning server and throw the same error when it isn't available.
+/// Plex-only endpoints (analyze / empty trash), `getMediaClientForLibrary`
+/// for ops on the backend-neutral [MediaServerClient] interface (scan and
+/// refresh metadata). Both resolvers require the library's exact owning
+/// server and throw the same error when it isn't available.
 Future<void> _performLibraryAction<T extends MediaServerClient>(
   BuildContext context, {
   required T Function(BuildContext context) resolveClient,
@@ -217,7 +253,7 @@ Future<void> _performLibraryAction<T extends MediaServerClient>(
 Future<void> _scanLibrary(BuildContext context, MediaLibrary library) {
   return _performLibraryAction(
     context,
-    resolveClient: (ctx) => ctx.getPlexClientForLibrary(library),
+    resolveClient: (ctx) => ctx.getMediaClientForLibrary(library),
     action: (client) => client.scanLibrary(library.id),
     progressMessage: t.messages.libraryScanning(title: library.title),
     successMessage: t.messages.libraryScanStarted(title: library.title),
@@ -260,7 +296,7 @@ Future<void> _analyzeLibrary(BuildContext context, MediaLibrary library) {
 
 class _LibraryManagementSheet extends StatefulWidget {
   final bool isDialog;
-  final List<MediaLibrary> allLibraries;
+  final LibrariesProvider librariesProvider;
   final Set<String> hiddenLibraryKeys;
   final Function(List<MediaLibrary>) onReorder;
   final Function(MediaLibrary) onToggleVisibility;
@@ -269,7 +305,7 @@ class _LibraryManagementSheet extends StatefulWidget {
 
   const _LibraryManagementSheet({
     this.isDialog = false,
-    required this.allLibraries,
+    required this.librariesProvider,
     required this.hiddenLibraryKeys,
     required this.onReorder,
     required this.onToggleVisibility,
@@ -295,13 +331,17 @@ class _LibraryManagementSheetState extends State<_LibraryManagementSheet>
   @override
   set reorderItems(List<MediaLibrary> value) => _tempLibraries = value;
 
+  /// Column 2 (the options button) exists only on rows with admin actions.
   @override
-  int get lastReorderColumn => 2;
+  int get lastReorderColumn =>
+      focusedIndex < _tempLibraries.length && _hasLibraryMenu(_tempLibraries[focusedIndex]) ? 2 : 1;
 
-  /// Only the TV dialog scrolls the focused row into view; the bottom sheet
-  /// list is not keyboard-driven.
+  bool _hasLibraryMenu(MediaLibrary library) => widget.getLibraryMenuItems(library).isNotEmpty;
+
+  /// Both layouts scroll the focused row into view: the TV dialog is the D-pad
+  /// surface, and the sheet still shows the same cursor to a keyboard user.
   @override
-  ScrollController? get reorderScrollController => widget.isDialog ? _dialogScrollController : null;
+  ScrollController? get reorderScrollController => widget.isDialog ? _dialogScrollController : _sheetScrollController;
 
   @override
   void onReorderMoveConfirmed() => widget.onReorder(_tempLibraries);
@@ -311,7 +351,7 @@ class _LibraryManagementSheetState extends State<_LibraryManagementSheet>
     final library = _tempLibraries[index];
     if (column == 1) {
       widget.onToggleVisibility(library);
-    } else if (column == 2) {
+    } else if (column == 2 && _hasLibraryMenu(library)) {
       _showLibraryMenuBottomSheet(context, library);
     }
   }
@@ -319,11 +359,27 @@ class _LibraryManagementSheetState extends State<_LibraryManagementSheet>
   @override
   void initState() {
     super.initState();
-    _tempLibraries = List.from(widget.allLibraries);
+    _tempLibraries = List.of(widget.librariesProvider.libraries);
+    widget.librariesProvider.addListener(_onLibrariesChanged);
+  }
+
+  /// Follows library loads and changes made while the sheet is open, keeping
+  /// the order shown. A move in progress keeps its rows; its confirm is
+  /// reconciled against the provider when it is saved.
+  void _onLibrariesChanged() {
+    if (!mounted || movingIndex != null) return;
+    setState(() {
+      _tempLibraries = reconcileLibraryOrder(_tempLibraries, widget.librariesProvider.libraries);
+      if (focusedIndex >= _tempLibraries.length) {
+        focusedIndex = _tempLibraries.isEmpty ? 0 : _tempLibraries.length - 1;
+        focusedColumn = 0;
+      }
+    });
   }
 
   @override
   void dispose() {
+    widget.librariesProvider.removeListener(_onLibrariesChanged);
     _listFocusNode.dispose();
     _dialogScrollController.dispose();
     _sheetScrollController.dispose();
@@ -401,26 +457,22 @@ class _LibraryManagementSheetState extends State<_LibraryManagementSheet>
       );
     }
 
-    return Column(
-      mainAxisSize: .min,
-      children: [
-        BottomSheetHeader(title: t.libraries.manageLibraries, icon: Symbols.edit_rounded),
-        Flexible(
-          child: Focus(
-            focusNode: _listFocusNode,
-            descendantsAreFocusable: false,
-            autofocus: InputModeTracker.isKeyboardMode(context),
-            onKeyEvent: handleReorderKeyEvent,
-            child: _buildFlatLibraryList(_sheetScrollController, hiddenLibraryKeys, shrinkWrap: true),
-          ),
-        ),
-      ],
+    return BottomSheetPageScaffold(
+      title: t.libraries.manageLibraries,
+      icon: Symbols.edit_rounded,
+      child: Focus(
+        focusNode: _listFocusNode,
+        descendantsAreFocusable: false,
+        autofocus: InputModeTracker.isKeyboardMode(context),
+        onKeyEvent: handleReorderKeyEvent,
+        child: _buildFlatLibraryList(_sheetScrollController, hiddenLibraryKeys, shrinkWrap: true),
+      ),
     );
   }
 
   /// Build flat library list with a server subtitle when multiple servers are
-  /// connected. The TV dialog passes [_dialogScrollController] so focused rows
-  /// can be scrolled into view; the bottom sheet passes its own controller.
+  /// connected. Each layout passes its own controller, which is also what
+  /// [reorderScrollController] scrolls when the keyboard cursor moves.
   Widget _buildFlatLibraryList(
     ScrollController scrollController,
     Set<String> hiddenLibraryKeys, {
@@ -511,21 +563,30 @@ class _LibraryManagementSheetState extends State<_LibraryManagementSheet>
           mainAxisSize: .min,
           children: [
             Container(
-              decoration: FocusTheme.focusBackgroundDecoration(isFocused: isVisibilityButtonFocused, borderRadius: 20),
+              decoration: FocusTheme.focusBackgroundDecoration(
+                context,
+                isFocused: isVisibilityButtonFocused,
+                borderRadius: 20,
+              ),
               child: IconButton(
                 icon: AppIcon(isHidden ? Symbols.visibility_off_rounded : Symbols.visibility_rounded, fill: 1),
                 tooltip: isHidden ? t.libraries.showLibrary : t.libraries.hideLibrary,
                 onPressed: () => widget.onToggleVisibility(library),
               ),
             ),
-            Container(
-              decoration: FocusTheme.focusBackgroundDecoration(isFocused: isOptionsButtonFocused, borderRadius: 20),
-              child: IconButton(
-                icon: const AppIcon(Symbols.more_vert_rounded, fill: 1),
-                tooltip: t.libraries.libraryOptions,
-                onPressed: () => _showLibraryMenuBottomSheet(context, library),
+            if (_hasLibraryMenu(library))
+              Container(
+                decoration: FocusTheme.focusBackgroundDecoration(
+                  context,
+                  isFocused: isOptionsButtonFocused,
+                  borderRadius: 20,
+                ),
+                child: IconButton(
+                  icon: const AppIcon(Symbols.more_vert_rounded, fill: 1),
+                  tooltip: t.libraries.libraryOptions,
+                  onPressed: () => _showLibraryMenuBottomSheet(context, library),
+                ),
               ),
-            ),
           ],
         ),
       ),

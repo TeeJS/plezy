@@ -13,7 +13,6 @@ import '../utils/global_key_utils.dart';
 import '../mixins/unsuppress_focus_mixin.dart';
 import 'download_status_icon.dart';
 
-/// Represents a node in the download tree
 class DownloadTreeNode {
   final String key;
   final String title;
@@ -38,13 +37,11 @@ class DownloadTreeNode {
   /// Check if this node has children
   bool get hasChildren => children.isNotEmpty;
 
-  /// Get the number of completed children
   int get completedChildrenCount {
     return children.where((child) => child.status == DownloadStatus.completed).length;
   }
 }
 
-/// Type of node in the download tree
 enum DownloadNodeType { show, season, episode, movie, album, track }
 
 /// Hierarchical tree view for downloads
@@ -56,6 +53,9 @@ class DownloadTreeView extends StatefulWidget {
   final void Function(String globalKey)? onPause;
   final void Function(String globalKey)? onResume;
   final void Function(String globalKey)? onRetry;
+
+  /// Retries the failed leaves of a container row, in tree order.
+  final void Function(List<String> globalKeys)? onRetryAll;
   final void Function(String globalKey)? onCancel;
   final void Function(String globalKey)? onDelete;
   final VoidCallback? onNavigateLeft;
@@ -69,6 +69,7 @@ class DownloadTreeView extends StatefulWidget {
     this.onPause,
     this.onResume,
     this.onRetry,
+    this.onRetryAll,
     this.onCancel,
     this.onDelete,
     this.onNavigateLeft,
@@ -213,7 +214,7 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
         final seasonProgress = episodeNodes.isEmpty
             ? 0.0
             : episodeNodes.map((e) => e.progress).reduce((a, b) => a + b) / episodeNodes.length;
-        final seasonStatus = _determineAggregateStatus(episodeNodes.map((e) => e.status).toList());
+        final seasonStatus = determineDownloadAggregateStatus(episodeNodes.map((e) => e.status).toList());
 
         seasons.add(
           DownloadTreeNode(
@@ -238,7 +239,7 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
       final showProgress = seasons.isEmpty
           ? 0.0
           : seasons.map((s) => s.progress).reduce((a, b) => a + b) / seasons.length;
-      final showStatus = _determineAggregateStatus(seasons.map((s) => s.status).toList());
+      final showStatus = determineDownloadAggregateStatus(seasons.map((s) => s.status).toList());
 
       shows.add(
         DownloadTreeNode(
@@ -291,7 +292,7 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
       });
 
       final albumProgress = trackNodes.map((e) => e.progress).reduce((a, b) => a + b) / trackNodes.length;
-      final albumStatus = _determineAggregateStatus(trackNodes.map((e) => e.status).toList());
+      final albumStatus = determineDownloadAggregateStatus(trackNodes.map((e) => e.status).toList());
 
       albums.add(
         DownloadTreeNode(
@@ -312,32 +313,15 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
     return [...movies, ...shows, ...albums];
   }
 
-  DownloadStatus _determineAggregateStatus(List<DownloadStatus> statuses) {
-    if (statuses.isEmpty) return DownloadStatus.queued;
-
-    if (statuses.any((s) => s == DownloadStatus.downloading)) {
-      return DownloadStatus.downloading;
-    }
-    if (statuses.any((s) => s == DownloadStatus.queued)) {
-      return DownloadStatus.queued;
-    }
-    if (statuses.any((s) => s == DownloadStatus.paused)) {
-      return DownloadStatus.paused;
-    }
-    if (statuses.any((s) => s == DownloadStatus.failed)) {
-      return DownloadStatus.failed;
-    }
-    return DownloadStatus.completed;
-  }
-
   int _compareByStatus(DownloadStatus a, DownloadStatus b) {
     const statusOrder = {
       DownloadStatus.downloading: 0,
       DownloadStatus.queued: 1,
       DownloadStatus.paused: 2,
-      DownloadStatus.completed: 3,
-      DownloadStatus.failed: 4,
-      DownloadStatus.cancelled: 5,
+      DownloadStatus.partial: 3,
+      DownloadStatus.completed: 4,
+      DownloadStatus.failed: 5,
+      DownloadStatus.cancelled: 6,
     };
     return (statusOrder[a] ?? 99).compareTo(statusOrder[b] ?? 99);
   }
@@ -366,7 +350,6 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
     return result;
   }
 
-  /// Toggle node expansion
   void _toggleExpansion(String key) {
     setState(() {
       if (_expandedNodes.contains(key)) {
@@ -394,6 +377,7 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
       autofocus: isFirst && !widget.suppressAutoFocus,
       pauseAllChildren: _pauseAllChildren,
       resumeAllChildren: _resumeAllChildren,
+      retryAllChildren: widget.onRetryAll == null ? null : _retryAllChildren,
       deleteAllChildren: _deleteAllChildren,
     );
   }
@@ -409,12 +393,15 @@ class _DownloadTreeViewState extends State<DownloadTreeView> with UnsuppressFocu
     }
   }
 
-  /// Resume all paused children of a container node
   void _resumeAllChildren(DownloadTreeNode node) {
     final keys = _leafKeys(node, where: (leaf) => leaf.status == DownloadStatus.paused);
     for (final key in keys) {
       widget.onResume?.call(key);
     }
+  }
+
+  void _retryAllChildren(DownloadTreeNode node) {
+    widget.onRetryAll?.call(_leafKeys(node, where: (leaf) => leaf.status == DownloadStatus.failed));
   }
 
   /// Delete all children of a container node via the container's globalKey
@@ -473,6 +460,40 @@ String? resolveDownloadContainerGlobalKey(DownloadTreeNode node, Map<String, Med
   }
 }
 
+/// Reduce child statuses to a container status, covering every
+/// [DownloadStatus] value explicitly.
+///
+/// Active states take precedence (downloading > queued > paused > failed);
+/// among purely terminal children, all-cancelled stays cancelled, all-completed
+/// stays completed, and any other mix — completed next to cancelled, or a
+/// child that is itself partial — is partial.
+@visibleForTesting
+DownloadStatus determineDownloadAggregateStatus(List<DownloadStatus> statuses) {
+  if (statuses.isEmpty) return DownloadStatus.queued;
+
+  if (statuses.any((s) => s == DownloadStatus.downloading)) {
+    return DownloadStatus.downloading;
+  }
+  if (statuses.any((s) => s == DownloadStatus.queued)) {
+    return DownloadStatus.queued;
+  }
+  if (statuses.any((s) => s == DownloadStatus.paused)) {
+    return DownloadStatus.paused;
+  }
+  if (statuses.any((s) => s == DownloadStatus.failed)) {
+    return DownloadStatus.failed;
+  }
+
+  // Only terminal outcomes remain: completed, cancelled, partial.
+  if (statuses.every((s) => s == DownloadStatus.cancelled)) {
+    return DownloadStatus.cancelled;
+  }
+  if (statuses.every((s) => s == DownloadStatus.completed)) {
+    return DownloadStatus.completed;
+  }
+  return DownloadStatus.partial;
+}
+
 String? _firstLeafKey(DownloadTreeNode node) {
   for (final child in node.children) {
     if (child.hasChildren) {
@@ -485,7 +506,11 @@ String? _firstLeafKey(DownloadTreeNode node) {
   return null;
 }
 
-/// Helper class to store a node with its depth in the flattened tree
+/// Whether any leaf below a container node failed. The container's aggregate
+/// status hides a failure next to an active or paused sibling.
+bool _hasFailedLeaf(DownloadTreeNode node) =>
+    node.children.any((child) => child.hasChildren ? _hasFailedLeaf(child) : child.status == DownloadStatus.failed);
+
 class _FlatNode {
   final DownloadTreeNode node;
   final int depth;
@@ -515,6 +540,7 @@ class _DownloadTreeItem extends StatefulWidget {
   final bool autofocus;
   final void Function(DownloadTreeNode) pauseAllChildren;
   final void Function(DownloadTreeNode) resumeAllChildren;
+  final void Function(DownloadTreeNode)? retryAllChildren;
   final void Function(DownloadTreeNode) deleteAllChildren;
 
   const _DownloadTreeItem({
@@ -533,6 +559,7 @@ class _DownloadTreeItem extends StatefulWidget {
     this.autofocus = false,
     required this.pauseAllChildren,
     required this.resumeAllChildren,
+    this.retryAllChildren,
     required this.deleteAllChildren,
   });
 
@@ -765,6 +792,16 @@ class _DownloadTreeItemState extends State<_DownloadTreeItem> {
           icon: Symbols.play_arrow_rounded,
           tooltip: t.downloads.resumeAll,
           onPressed: () => widget.resumeAllChildren(widget.node),
+        ));
+      }
+
+      // Retry all button; a failed leaf can sit under an active container
+      final retryAllChildren = widget.retryAllChildren;
+      if (retryAllChildren != null && _hasFailedLeaf(widget.node)) {
+        actions.add((
+          icon: Symbols.refresh_rounded,
+          tooltip: t.downloads.retryAll,
+          onPressed: () => retryAllChildren(widget.node),
         ));
       }
 

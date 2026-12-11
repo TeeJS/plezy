@@ -8,6 +8,7 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/music/now_playing_screen.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
@@ -40,14 +41,23 @@ class _FakeMusicService extends StubMusicPlaybackService {
   final MusicPlayContext context;
   final StreamController<Duration> _positionController = StreamController<Duration>.broadcast(sync: true);
   final StreamController<Duration?> _playheadJumpController = StreamController<Duration?>.broadcast(sync: true);
+  final StreamController<Object> _errorsController = StreamController<Object>.broadcast(sync: true);
   final List<Duration> seeks = [];
   Duration _position = Duration.zero;
 
   _FakeMusicService({required this.track, required this.context});
 
+  bool _ended = false;
+
   void advanceTo(MediaItem next) {
     track = next;
     _position = Duration.zero;
+    notifyListeners();
+  }
+
+  /// The session stopped elsewhere (stop, error, video claimed audio).
+  void end() {
+    _ended = true;
     notifyListeners();
   }
 
@@ -63,8 +73,10 @@ class _FakeMusicService extends StubMusicPlaybackService {
     _playheadJumpController.add(position);
   }
 
+  void emitError(Object error) => _errorsController.add(error);
+
   @override
-  MediaItem get currentTrack => track;
+  MediaItem? get currentTrack => _ended ? null : track;
 
   @override
   MusicPlaybackStatus get status => MusicPlaybackStatus.playing;
@@ -77,6 +89,9 @@ class _FakeMusicService extends StubMusicPlaybackService {
 
   @override
   Stream<Duration?> get playheadJumpStream => _playheadJumpController.stream;
+
+  @override
+  Stream<Object> get errors => _errorsController.stream;
 
   @override
   Duration get duration => const Duration(minutes: 3);
@@ -100,6 +115,7 @@ class _FakeMusicService extends StubMusicPlaybackService {
   void dispose() {
     _playheadJumpController.close();
     _positionController.close();
+    _errorsController.close();
     super.dispose();
   }
 }
@@ -139,7 +155,9 @@ void main() {
               ChangeNotifierProvider<MusicPlaybackService>.value(value: service),
             ],
             child: MaterialApp(
-              theme: monoTheme(dark: true).copyWith(platform: isTv ? TargetPlatform.android : TargetPlatform.windows),
+              theme: monoTheme(
+                MonoPalette.dark,
+              ).copyWith(platform: isTv ? TargetPlatform.android : TargetPlatform.windows),
               home: const NowPlayingScreen(),
             ),
           ),
@@ -171,6 +189,59 @@ void main() {
       expect(find.text(t.music.playingFrom(title: 'Second Album · 1999')), findsOneWidget);
     });
   }
+
+  testWidgets('an ended session removes a covered Now Playing without closing the screen above it', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 700);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    PlatformDetector.debugSetIsDesktopOSOverride(true);
+
+    final service = _FakeMusicService(
+      track: _track(id: 'one', title: 'First Track', album: 'First Album', year: 1973),
+      context: const MusicPlayContext(title: 'First Album', kind: MusicPlayContextKind.album),
+    );
+    addTearDown(service.dispose);
+    final navigatorKey = GlobalKey<NavigatorState>();
+
+    await tester.pumpWidget(
+      InputModeTracker(
+        child: TranslationProvider(
+          child: MultiProvider(
+            providers: [
+              ChangeNotifierProvider<MultiServerProvider>.value(value: testMultiServer().provider),
+              ChangeNotifierProvider<MusicPlaybackService>.value(value: service),
+            ],
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: monoTheme(MonoPalette.dark).copyWith(platform: TargetPlatform.windows),
+              home: const Scaffold(body: Text('Home')),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const NowPlayingScreen())));
+    await tester.pump(const Duration(seconds: 1));
+    unawaited(
+      navigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Album')))),
+    );
+    await tester.pump(const Duration(seconds: 1));
+
+    service.end();
+    // One frame rebuilds the covered screen and schedules the close; the next
+    // drops the removed route.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('Album'), findsOneWidget);
+    expect(find.byType(NowPlayingScreen, skipOffstage: false), findsNothing);
+
+    navigatorKey.currentState!.pop();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Home'), findsOneWidget);
+  });
 
   testWidgets('playlist playback retains its queue provenance label', (tester) async {
     final service = _FakeMusicService(
@@ -264,5 +335,22 @@ void main() {
     await tester.pump();
 
     expect(seekSlider().value, 0);
+  });
+
+  testWidgets('a failed native core is named, not printed as an exception class', (tester) async {
+    // The init sentinel deliberately carries no prose, so the default
+    // `toString()` path would put "PlayerInitializationException" in front of
+    // the user.
+    final service = _FakeMusicService(
+      track: _track(id: 'one', title: 'First Track', album: 'First Album', year: 1973),
+      context: const MusicPlayContext(title: 'Queue', kind: MusicPlayContextKind.tracks),
+    );
+
+    await pumpNowPlaying(tester, service, isTv: false);
+    service.emitError(const PlayerInitializationException());
+    await tester.pump();
+
+    expect(find.text(t.messages.playbackFailed), findsOneWidget);
+    expect(find.textContaining('PlayerInitializationException'), findsNothing);
   });
 }

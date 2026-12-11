@@ -150,6 +150,128 @@ void main() {
     expect(find.text(t.settings.saveFailed), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('pre-persisted blank pattern is rejected at save instead of round-tripping', (tester) async {
+    final context = await _pumpHost(tester);
+    final saved = <String>[];
+
+    showRegexInputDialog(
+      context: context,
+      title: 'Regex',
+      currentValue: '',
+      defaultValue: '.*',
+      onSave: (value) async => saved.add(value),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(_saveButton());
+    await tester.pumpAndSettle();
+
+    expect(saved, isEmpty);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(t.settings.invalidRegex), findsOneWidget);
+  });
+
+  testWidgets('whitespace-only pattern is flagged while typing and rejected at save', (tester) async {
+    final context = await _pumpHost(tester);
+    final saved = <String>[];
+
+    showRegexInputDialog(
+      context: context,
+      title: 'Regex',
+      currentValue: 'abc',
+      defaultValue: '.*',
+      onSave: (value) async => saved.add(value),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+
+    expect(find.text(t.settings.invalidRegex), findsOneWidget);
+
+    await tester.tap(_saveButton());
+    await tester.pumpAndSettle();
+
+    expect(saved, isEmpty);
+    expect(find.byType(AlertDialog), findsOneWidget);
+  });
+
+  testWidgets('non-blank pattern is persisted verbatim without trimming', (tester) async {
+    final context = await _pumpHost(tester);
+    final saved = <String>[];
+
+    showRegexInputDialog(
+      context: context,
+      title: 'Regex',
+      currentValue: 'abc',
+      defaultValue: '.*',
+      onSave: (value) async => saved.add(value),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), r' credits\s*roll ');
+    await tester.pump();
+    await tester.tap(_saveButton());
+    await tester.pumpAndSettle();
+
+    expect(saved, [r' credits\s*roll ']);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('a select in a covered selection dialog leaves the dialog above it open (#3197)', (tester) async {
+    final context = await _pumpHost(tester);
+    final closed = <String>[];
+
+    unawaited(
+      showSelectionDialog<String>(
+        context: context,
+        title: 'Language',
+        options: const [
+          DialogOption(value: 'en', title: 'English'),
+          DialogOption(value: 'de', title: 'Deutsch'),
+        ],
+        currentValue: 'en',
+      ).then((option) => closed.add('language:${option?.value}')),
+    );
+    await tester.pumpAndSettle();
+    unawaited(
+      showSelectionDialog<int>(
+        context: context,
+        title: 'Tab',
+        options: const [
+          DialogOption(value: 1, title: 'Home'),
+          DialogOption(value: 2, title: 'Libraries'),
+        ],
+        currentValue: 1,
+      ).then((option) => closed.add('tab:${option?.value}')),
+    );
+    await tester.pumpAndSettle();
+
+    // Focus left on a tile of the covered dialog, where a gamepad select
+    // landed: a blind pop handed its option to the dialog above.
+    final covered = Focus.of(tester.element(find.text('Deutsch')));
+    covered.requestFocus();
+    await tester.pump();
+    expect(covered.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(closed, isEmpty);
+    expect(find.text('Libraries'), findsOneWidget);
+    expect(find.text('Deutsch'), findsOneWidget);
+
+    await tester.tap(find.text('Libraries'));
+    await tester.pumpAndSettle();
+    expect(closed, ['tab:2']);
+
+    // Uncovered, the same select closes its own dialog.
+    covered.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(closed, ['tab:2', 'language:de']);
+  });
 }
 
 Future<BuildContext> _pumpHost(WidgetTester tester) async {

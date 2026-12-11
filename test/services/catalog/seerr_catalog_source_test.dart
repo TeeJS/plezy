@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/models/catalog/catalog_item.dart';
@@ -9,26 +10,61 @@ import 'package:plezy/models/seerr/seerr_session.dart';
 import 'package:plezy/services/catalog/catalog_source.dart';
 import 'package:plezy/services/catalog/seerr_catalog_source.dart';
 import 'package:plezy/services/seerr/seerr_client.dart';
+import 'package:plezy/services/seerr/seerr_constants.dart';
 import 'package:plezy/utils/external_ids.dart';
 
 import '../../test_helpers/http_fixtures.dart';
 
-SeerrCatalogSource _source(MockClient mock) {
+/// Answers `/settings/public` ahead of the test's own handler — with the given
+/// settings, or a 404 when there are none, which leaves artwork on TMDB's CDN
+/// and the session's product untouched — so each handler sees only the
+/// catalog traffic it asserts on.
+class _PublicSettingsClient extends http.BaseClient {
+  _PublicSettingsClient(this._inner, this._settings);
+
+  final http.Client _inner;
+  final Map<String, Object?>? _settings;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!request.url.path.endsWith('${SeerrConstants.apiPath}/settings/public')) return _inner.send(request);
+    final settings = _settings;
+    final response = settings == null ? jsonResponse({'message': 'Not Found'}, status: 404) : jsonResponse(settings);
+    return http.StreamedResponse(
+      Stream.value(response.bodyBytes),
+      response.statusCode,
+      headers: response.headers,
+      request: request,
+    );
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+SeerrCatalogSource _source(
+  MockClient mock, {
+  SeerrProduct product = SeerrProduct.unknown,
+  int permissions = SeerrPermission.admin,
+  String baseUrl = 'https://seerr.example.com',
+  Map<String, Object?>? publicSettings,
+}) {
   final client = SeerrClient(
-    const SeerrSession(
-      baseUrl: 'https://seerr.example.com',
+    SeerrSession(
+      baseUrl: baseUrl,
       method: SeerrAuthMethod.local,
       identifier: 'a@b.c',
       secret: 'pw',
       cookie: 'cookie',
       userId: 1,
-      permissions: 2,
+      permissions: permissions,
       displayName: 'Alice',
       instanceLabel: 'Seerr',
+      product: product,
       createdAt: 0,
     ),
     onSessionInvalidated: () {},
-    httpClient: mock,
+    httpClient: _PublicSettingsClient(mock, publicSettings),
   );
   final source = SeerrCatalogSource(client);
   addTearDown(() {
@@ -37,6 +73,23 @@ SeerrCatalogSource _source(MockClient mock) {
   });
   return source;
 }
+
+/// One trending page holding a single movie with poster and backdrop art.
+MockClient _matrixRow() => MockClient(
+  (request) async => jsonResponse({
+    'page': 1,
+    'totalPages': 1,
+    'results': [
+      {
+        'id': 603,
+        'mediaType': 'movie',
+        'title': 'The Matrix',
+        'posterPath': '/matrix.jpg',
+        'backdropPath': '/matrix-backdrop.jpg',
+      },
+    ],
+  }),
+);
 
 void main() {
   group('SeerrCatalogSource', () {
@@ -106,6 +159,89 @@ void main() {
       expect(page.items.last.countries, ['US', 'GB']);
       expect(page.items.last.posterVariants, isNull);
       expect(page.items.last.serverState, isNull);
+    });
+
+    test('image caching routes rows, search, details, cast, and recommendations through the instance proxy', () async {
+      Map<String, Object?> matrixPage() => {
+        'page': 1,
+        'totalPages': 1,
+        'results': [
+          {
+            'id': 603,
+            'mediaType': 'movie',
+            'title': 'The Matrix',
+            'posterPath': '/matrix.jpg',
+            'backdropPath': '/matrix-backdrop.jpg',
+          },
+        ],
+      };
+      final source = _source(
+        MockClient((request) async {
+          switch (request.url.path) {
+            case '/seerr/api/v1/discover/trending' ||
+                '/seerr/api/v1/search' ||
+                '/seerr/api/v1/movie/603/recommendations':
+              return jsonResponse(matrixPage());
+            case '/seerr/api/v1/movie/603':
+              return jsonResponse({
+                'id': 603,
+                'title': 'The Matrix',
+                'posterPath': '/matrix.jpg',
+                'credits': {
+                  'cast': [
+                    {'name': 'Keanu Reeves', 'character': 'Neo', 'profilePath': '/keanu.jpg'},
+                  ],
+                },
+              });
+          }
+          fail('unexpected request ${request.url}');
+        }),
+        // A sub-path install, entered with a trailing slash.
+        baseUrl: 'https://example.com/seerr/',
+        publicSettings: {'cacheImages': true, 'mediaServerType': 2, 'youtubeUrl': ''},
+      );
+      const proxy = 'https://example.com/seerr/imageproxy/tmdb/t/p';
+
+      final row = (await source.fetchRow(CatalogRowId.trending)).items.single;
+      expect(row.posterUrl, '$proxy/w600_and_h900_bestv2/matrix.jpg');
+      expect(row.backdropUrl, '$proxy/w1920_and_h800_multi_faces/matrix-backdrop.jpg');
+      expect(row.posterVariants?.values, everyElement(startsWith('$proxy/')));
+      expect(row.backdropVariants?.values, everyElement(startsWith('$proxy/')));
+
+      expect((await source.search('matrix')).single.posterUrl, '$proxy/w600_and_h900_bestv2/matrix.jpg');
+
+      final detail = await source.fetchDetail(row);
+      expect(detail.item.posterUrl, '$proxy/w600_and_h900_bestv2/matrix.jpg');
+      expect(detail.cast.single.imageUrl, '$proxy/w300/keanu.jpg');
+      expect(detail.related.single.posterUrl, '$proxy/w600_and_h900_bestv2/matrix.jpg');
+    });
+
+    test('the proxy route follows the server release, and caching off keeps artwork on TMDB', () async {
+      Future<String?> posterWith(Map<String, Object?> settings) async => (await _source(
+        _matrixRow(),
+        publicSettings: settings,
+      ).fetchRow(CatalogRowId.trending)).items.single.posterUrl;
+
+      // Jellyseerr 2.6+ and Seerr route by provider.
+      expect(
+        await posterWith({'cacheImages': true, 'mediaServerType': 2, 'youtubeUrl': ''}),
+        'https://seerr.example.com/imageproxy/tmdb/t/p/w600_and_h900_bestv2/matrix.jpg',
+      );
+      // Jellyseerr before 2.6 (no youtubeUrl yet) and Overseerr (no
+      // mediaServerType) serve only the untyped route.
+      expect(
+        await posterWith({'cacheImages': true, 'mediaServerType': 2}),
+        'https://seerr.example.com/imageproxy/t/p/w600_and_h900_bestv2/matrix.jpg',
+      );
+      expect(
+        await posterWith({'cacheImages': true}),
+        'https://seerr.example.com/imageproxy/t/p/w600_and_h900_bestv2/matrix.jpg',
+      );
+      // Caching off: the web UI loads from TMDB, and so does Plezy.
+      expect(
+        await posterWith({'cacheImages': false, 'mediaServerType': 2, 'youtubeUrl': ''}),
+        'https://image.tmdb.org/t/p/w600_and_h900_bestv2/matrix.jpg',
+      );
     });
 
     test('maps availability and request state independently with explicit pending semantics', () async {
@@ -186,6 +322,28 @@ void main() {
                   ],
                 },
               },
+              {
+                'id': 8,
+                'mediaType': 'movie',
+                'title': 'Failed',
+                'mediaInfo': {
+                  'status': 1,
+                  'requests': [
+                    {'id': 81, 'status': 4, 'is4k': false},
+                  ],
+                },
+              },
+              {
+                'id': 9,
+                'mediaType': 'movie',
+                'title': 'Completed',
+                'mediaInfo': {
+                  'status': 5,
+                  'requests': [
+                    {'id': 91, 'status': 5, 'is4k': false},
+                  ],
+                },
+              },
             ],
           }),
         ),
@@ -216,6 +374,130 @@ void main() {
       expect(byTitle['Declined']?.request, CatalogRequestState.declined);
       expect(byTitle['Processing']?.availability, CatalogAvailability.unavailable);
       expect(byTitle['Processing']?.request, CatalogRequestState.processing);
+      // A failed arr push surfaces as failed so the user can re-request.
+      expect(byTitle['Failed']?.request, CatalogRequestState.failed);
+      // A completed request adds no active state; availability tells the story.
+      expect(byTitle['Completed']?.availability, CatalogAvailability.available);
+      expect(byTitle['Completed']?.request, isNull);
+    });
+
+    test('a failed request overrides stale pipeline media status only when nothing live backs it', () async {
+      final source = _source(
+        MockClient(
+          (request) async => jsonResponse({
+            'page': 1,
+            'totalPages': 1,
+            'results': [
+              // Seerr marks the request Failed on arr-push failure but can
+              // leave the media status Processing; with no live request the
+              // stale status must not hide the failure.
+              {
+                'id': 1,
+                'mediaType': 'movie',
+                'title': 'Failed, stale processing',
+                'mediaInfo': {
+                  'status': 3,
+                  'requests': [
+                    {'id': 11, 'status': 4, 'is4k': false},
+                  ],
+                },
+              },
+              {
+                'id': 2,
+                'mediaType': 'movie',
+                'title': 'Failed, stale queue',
+                'mediaInfo': {
+                  'status': 2,
+                  'requests': [
+                    {'id': 21, 'status': 4, 'is4k': false},
+                  ],
+                },
+              },
+              // A live approved re-request backs the Processing status, so
+              // the old failure stays hidden behind the active pipeline.
+              {
+                'id': 3,
+                'mediaType': 'movie',
+                'title': 'Failed, live retry',
+                'mediaInfo': {
+                  'status': 3,
+                  'requests': [
+                    {'id': 31, 'status': 4, 'is4k': false},
+                    {'id': 32, 'status': 2, 'is4k': false},
+                  ],
+                },
+              },
+              // Waiting-for-approval still outranks everything, failed included.
+              {
+                'id': 4,
+                'mediaType': 'movie',
+                'title': 'Failed, pending approval',
+                'mediaInfo': {
+                  'status': 3,
+                  'requests': [
+                    {'id': 41, 'status': 4, 'is4k': false},
+                    {'id': 42, 'status': 1, 'is4k': false},
+                  ],
+                },
+              },
+            ],
+          }),
+        ),
+      );
+
+      final page = await source.fetchRow(CatalogRowId.trending);
+      final byTitle = {for (final item in page.items) item.title: item.serverState};
+
+      expect(byTitle['Failed, stale processing']?.request, CatalogRequestState.failed);
+      // Availability still reflects the wire status; only the request state
+      // re-opens the request flow.
+      expect(byTitle['Failed, stale processing']?.availability, CatalogAvailability.unavailable);
+      expect(byTitle['Failed, stale queue']?.request, CatalogRequestState.failed);
+      expect(byTitle['Failed, live retry']?.request, CatalogRequestState.processing);
+      expect(byTitle['Failed, pending approval']?.request, CatalogRequestState.pending);
+    });
+
+    test('decodes MediaStatus codes 6/7 per product; unknown products stay non-available', () async {
+      MockClient mock() => MockClient(
+        (request) async => jsonResponse({
+          'page': 1,
+          'totalPages': 1,
+          'results': [
+            {
+              'id': 1,
+              'mediaType': 'movie',
+              'title': 'Six',
+              'mediaInfo': {'status': 6},
+            },
+            {
+              'id': 2,
+              'mediaType': 'movie',
+              'title': 'Seven',
+              'mediaInfo': {'status': 7},
+            },
+          ],
+        }),
+      );
+
+      Future<Map<String, CatalogServerState?>> fetch(SeerrProduct product) async {
+        final page = await _source(mock(), product: product).fetchRow(CatalogRowId.trending);
+        return {for (final item in page.items) item.title: item.serverState};
+      }
+
+      // Overseerr: 6=DELETED; 7 has no meaning, so no server state at all.
+      final overseerr = await fetch(SeerrProduct.overseerr);
+      expect(overseerr['Six']?.availability, CatalogAvailability.unavailable);
+      expect(overseerr['Seven'], isNull);
+
+      // Jellyseerr: 6=BLOCKLISTED, 7=DELETED — neither is available.
+      final jellyseerr = await fetch(SeerrProduct.jellyseerr);
+      expect(jellyseerr['Six']?.availability, CatalogAvailability.unavailable);
+      expect(jellyseerr['Seven']?.availability, CatalogAvailability.unavailable);
+
+      // Legacy sessions without the discriminator treat both conservatively.
+      final unknown = await fetch(SeerrProduct.unknown);
+      expect(unknown['Six']?.availability, CatalogAvailability.unavailable);
+      expect(unknown['Seven']?.availability, CatalogAvailability.unavailable);
     });
 
     test('preserves full dates and retains the coarse year fallback for malformed input', () async {
@@ -524,10 +806,18 @@ void main() {
     });
 
     test('canRequest honors the per-kind permission split', () {
-      // permissions: 2 = ADMIN in the fixture session → everything allowed.
-      final source = _source(MockClient((request) async => jsonResponse({})));
-      expect(source.canRequest(MediaKind.movie), isTrue);
-      expect(source.canRequest(MediaKind.show), isTrue);
+      // Only the per-kind bits can tell the kinds apart: ADMIN and the generic
+      // REQUEST bit both grant everything.
+      final movieOnly = _source(
+        MockClient((request) async => jsonResponse({})),
+        permissions: SeerrPermission.requestMovie,
+      );
+      expect(movieOnly.canRequest(MediaKind.movie), isTrue);
+      expect(movieOnly.canRequest(MediaKind.show), isFalse);
+
+      final admin = _source(MockClient((request) async => jsonResponse({})));
+      expect(admin.canRequest(MediaKind.movie), isTrue);
+      expect(admin.canRequest(MediaKind.show), isTrue);
     });
 
     test('has no watchlist: membership unknown, mutations unsupported', () async {

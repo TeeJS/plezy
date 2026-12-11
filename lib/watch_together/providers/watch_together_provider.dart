@@ -1,62 +1,803 @@
 import 'dart:async';
-import '../../media/ids.dart';
-import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:openwatchparty/openwatchparty.dart' as owp;
 
-import '../../mpv/mpv.dart';
-import '../../i18n/strings.g.dart';
+import '../../media/media_item.dart';
+import '../../media/media_server_client.dart';
+import '../../media/media_version.dart';
+import '../../media/title_copies.dart';
+import '../../services/data_aggregation_service.dart';
+import '../../services/settings_service.dart';
 import '../../utils/app_logger.dart';
-import '../models/playback_state.dart';
-import '../models/sync_message.dart';
-import '../models/watch_session.dart';
-import '../services/current_playback_dispatcher.dart';
-import '../services/relay_protocol.g.dart';
-import '../services/watch_together_controller.dart';
-import '../services/watch_together_peer_service.dart';
-import '../services/watch_together_relay_endpoint.dart';
+import '../../utils/app_version.dart';
+import '../../utils/media_server_http_client.dart';
+import '../models/watch_copy.dart';
+import '../models/watch_notice.dart';
+import '../services/library_resolver.dart';
+import '../services/media_descriptor.dart';
+import '../services/player_adapter.dart';
+import '../services/recent_rooms_service.dart';
+import '../services/watch_party_relays.dart';
 
-/// Callback type for when media switches (for guest navigation). Returns
-/// whether the switch was handled; unhandled keys are re-dispatched on the
-/// host's next state heartbeat.
-typedef MediaSwitchCallback = Future<bool> Function(String ratingKey, ServerId serverId, String mediaTitle);
+typedef WatchPartyFactory =
+    owp.WatchParty<WatchCopy> Function({
+      required owp.Relays relays,
+      required String client,
+      required String name,
+      required owp.Resolver<WatchCopy>? resolver,
+    });
 
-typedef WatchTogetherPeerServiceFactory = WatchTogetherPeerService Function({WatchTogetherRelayEndpoint? endpoint});
+/// Opens [copy] for the room: in place in an open player, or by pushing one.
+/// Returns whether it is opening.
+typedef ChoiceOpener = Future<bool> Function(WatchCopy copy);
 
-WatchTogetherPeerService _createWatchTogetherPeerService({WatchTogetherRelayEndpoint? endpoint}) =>
-    WatchTogetherPeerService(endpoint: endpoint);
+/// What an open player screen gives the room.
+class WatchPlayerHooks {
+  const WatchPlayerHooks({required this.openInPlace, required this.exitPlayer, required this.mediaEnded});
 
-/// Provider for Watch Together functionality
+  /// Switches the open player to [copy].
+  final ChoiceOpener openInPlace;
+
+  /// Closes the player: the room stopped its media.
+  final VoidCallback exitPlayer;
+
+  /// The room's media reached its end while the room drives [adapter]'s
+  /// player: the item is over for everyone, wherever this user's own file
+  /// stands.
+  final void Function(PlezyPlayerAdapter adapter) mediaEnded;
+}
+
+/// Watch Together on Open Watch Party: one [owp.WatchParty] per room session,
+/// the user's player attached to it, and the room's state and notices for the
+/// UI.
 ///
-/// This provider manages:
-/// - Session creation/joining
-/// - Peer connections
-/// - Playback synchronization
-/// - Participant list
-/// - Media switching across the session
-class WatchTogetherProvider with ChangeNotifier {
-  WatchTogetherProvider({this._peerServiceFactory = _createWatchTogetherPeerService});
+/// The provider lives in the profile session, so a profile switch disposes of
+/// it and the party with it.
+class WatchTogetherProvider extends ChangeNotifier {
+  /// Without [clientFor] and [findCopies] the user has no libraries: other
+  /// participants' media finds nothing (widget tests that only need a room).
+  WatchTogetherProvider({
+    ServerClientLookup? clientFor,
+    TitleCopyFinder? findCopies,
+    String Function()? displayName,
+    String? Function()? profileId,
+    String? Function()? customRelayBaseUrl,
+    Future<String> Function()? clientName,
+    WatchPartyFactory? partyFactory,
+    this.shareDurationWait = const Duration(seconds: 30),
+  }) : _clientFor = clientFor ?? _noClient,
+       _displayName = displayName ?? _defaultName,
+       _profileId = profileId ?? _noProfile,
+       _customRelayBaseUrl = customRelayBaseUrl ?? _relaySetting,
+       _clientName = clientName ?? _plezyClientName,
+       _partyFactory = partyFactory ?? _defaultParty,
+       _resolver = LibraryResolver(clientFor: clientFor ?? _noClient, findCopies: findCopies ?? _noCopies);
 
-  final WatchTogetherPeerServiceFactory _peerServiceFactory;
+  static MediaServerClient? _noClient(String serverId) => null;
+  static String _defaultName() => 'Plezy';
+  static String? _noProfile() => null;
+  static String? _relaySetting() => SettingsService.instanceOrNull?.read(SettingsService.watchPartyRelayUrl);
+  static Future<LibraryLookupResult> _noCopies(TitleQuery query, {AbortController? abort}) async => (
+    items: const <MediaItem>[],
+    succeededServerIds: const <String>{},
+    cancelledServerIds: const <String>{},
+    failedServerIds: const <String>{},
+    unqueriedServerIds: const <String>{},
+  );
 
-  WatchSession? _session;
-  WatchTogetherPeerService? _peerService;
-  WatchTogetherController? _controller;
-  PeerError? _recoverableTransportError;
-  final List<Participant> _participants = [];
-  bool _isSyncing = false;
-  bool _isWaitingForPeers = false;
-  List<String> _waitingOnPeerIds = const [];
-  PlaybackPhase? _playbackPhase;
-  String _displayName = t.watchTogether.defaultDisplayName;
-  final CurrentPlaybackDispatcher _playbackDispatcher = CurrentPlaybackDispatcher();
+  final ServerClientLookup _clientFor;
+  final String Function() _displayName;
+  final String? Function() _profileId;
+  final String? Function() _customRelayBaseUrl;
+  final Future<String> Function() _clientName;
+  final WatchPartyFactory _partyFactory;
 
-  // Coalesce rapid-fire notifyListeners() calls into a single rebuild per frame.
-  // During Watch Together join, 4-5 notifications fire within milliseconds;
-  // this batches them into one rebuild to avoid overwhelming low-end devices.
-  bool _notifyScheduled = false;
+  /// How long a host's share waits for the player's length.
+  final Duration shareDurationWait;
+  final LibraryResolver _resolver;
+
+  owp.WatchParty<WatchCopy>? _party;
+  StreamSubscription<owp.PartyState<WatchCopy>>? _stateSubscription;
+  StreamSubscription<owp.PartyEvent>? _eventSubscription;
+  owp.PartyState<WatchCopy> _state = const owp.PartyState.initial();
+  final _notices = StreamController<WatchNotice>.broadcast();
+
+  ({owp.Relays relays, String? base})? _relays;
+
+  /// The player that has a file open, whether or not the room follows it.
+  ({PlezyPlayerAdapter adapter, bool shareable})? _player;
+  bool _attached = false;
+
+  /// Why the user is away from the player (the app in the background, a car
+  /// that forbids video, the profile picker over it): the room stops waiting
+  /// for them meanwhile.
+  final Set<_Away> _away = {};
+  bool get _isAway => _away.isNotEmpty;
+  bool _playBlocked = false;
+  int? _searchFailedEpoch;
   bool _disposed = false;
+  bool _notifyScheduled = false;
+  String? _openedKey;
+  int _shareGeneration = 0;
 
+  /// Bumped by every [choose]: the SDK drops an earlier choice's pending probe
+  /// for a later one, so only the latest choice may act on its refusal.
+  int _chooseGeneration = 0;
+
+  WatchPlayerHooks? _playerHooks;
+  Object? _playerHooksOwner;
+
+  /// Opens the room's file when no player is open; set by the main screen.
+  ChoiceOpener? navigatorOpener;
+
+  static Future<String> _plezyClientName() async => 'Plezy/${(await AppVersion.current()).versionOrUnknown}';
+
+  static owp.WatchParty<WatchCopy> _defaultParty({
+    required owp.Relays relays,
+    required String client,
+    required String name,
+    required owp.Resolver<WatchCopy>? resolver,
+  }) => owp.WatchParty<WatchCopy>(
+    relays: relays,
+    client: client,
+    name: name,
+    resolver: resolver,
+    connect: relayConnector(relays),
+  );
+
+  // ---------------------------------------------------------------------------
+  // State
+
+  owp.PartyState<WatchCopy> get state => _state;
+  owp.Connection get connection => _state.connection;
+
+  /// In a room, or joining one.
+  bool get isInSession =>
+      connection == owp.Connection.connecting ||
+      connection == owp.Connection.connected ||
+      connection == owp.Connection.reconnecting;
+  bool get isConnected => connection == owp.Connection.connected;
+  bool get isReconnecting => connection == owp.Connection.reconnecting;
+  owp.Room? get room => isInSession ? _state.room : null;
+  String? get roomCode => room?.code;
+  String? get formattedRoomCode => roomCode == null ? null : owp.formatCode(roomCode!);
+  List<owp.Participant> get participants => room?.participants ?? const [];
+  int get participantCount => participants.length;
+  String? get myPeerId => _state.peerId;
+  bool get isHost => isInSession && _state.isHost;
+  bool get canControl => isInSession && _state.canControl;
+  owp.Control get control => room?.control ?? owp.Control.host;
+  bool get isLocked => room?.locked ?? false;
+  owp.Media? get media => isInSession ? _state.media : null;
+  bool get hasMedia => media != null;
+
+  /// The room's media is at its end: it played there, or a controller sought
+  /// it there (SPEC.md §12.11). The room holds there until the host's app
+  /// shares what plays next.
+  bool get isAtMediaEnd => isInSession && _atMediaEnd(_state);
+
+  /// Paused at the end, or waiting there: a room that releases at its end
+  /// pauses there at once.
+  static bool _atMediaEnd(owp.PartyState<WatchCopy> state) {
+    final room = state.room;
+    final media = state.media;
+    return room != null && media != null && room.phase != owp.Phase.playing && room.positionMs >= media.durationMs;
+  }
+
+  /// The room's file is open in this user's player and the room drives it.
+  bool get isFollowing {
+    final player = _player;
+    return player != null && follows(player.adapter);
+  }
+
+  /// The room drives [adapter]: it is the attached player and has the room's
+  /// file open.
+  bool follows(PlezyPlayerAdapter adapter) {
+    final choice = _state.choice;
+    final match = _state.match?.state;
+    return isConnected &&
+        _attached &&
+        identical(_player?.adapter, adapter) &&
+        choice != null &&
+        choice.ref == adapter.copy &&
+        (match == owp.MatchState.matched || match == owp.MatchState.mismatched);
+  }
+
+  /// The room's file this user would open: their match, or the media they
+  /// shared themselves (id `""`). Null while searching or without a copy.
+  owp.Candidate<WatchCopy>? get roomCopy => isInSession ? _state.choice : null;
+
+  /// The room plays a file this user has but isn't watching: offer to join.
+  bool get canJoinPlayback {
+    final copy = roomCopy;
+    return isConnected && copy != null && media != null && (_player == null || _player!.adapter.copy != copy.ref);
+  }
+
+  /// The player refused to start; the user has to press play on it.
+  bool get playBlocked => _playBlocked;
+
+  /// The last search for the room's current media found nothing while some
+  /// server couldn't be searched: no copies listed doesn't mean there are none.
+  bool get searchFailed => _searchFailedEpoch != null && _searchFailedEpoch == room?.epoch;
+
+  /// Events for snackbars and toasts.
+  Stream<WatchNotice> get notices => _notices.stream;
+
+  /// The participant who is host.
+  owp.Participant? get host => participants.where((p) => p.host).firstOrNull;
+
+  // ---------------------------------------------------------------------------
+  // Rooms
+
+  owp.Relays _currentRelays() {
+    final base = _customRelayBaseUrl();
+    final cached = _relays;
+    if (cached != null && cached.base == base) return cached.relays;
+    final relays = relaysFor(base);
+    _relays = (relays: relays, base: base);
+    return relays;
+  }
+
+  /// The relay setting's scope, for recent rooms.
+  String get relayScope => relayScopeOf(_customRelayBaseUrl());
+
+  /// The self-hosted relay's base URL rooms use; null for the public relays.
+  String? get customRelayBaseUrl => _customRelayBaseUrl();
+
+  /// The profile whose recent rooms this provider remembers.
+  String? get profileId => _profileId();
+
+  Future<owp.WatchParty<WatchCopy>> _newParty() async {
+    await _closeParty();
+    final name = _sanitizedName(_displayName());
+    final party = _partyFactory(relays: _currentRelays(), client: await _clientName(), name: name, resolver: _resolver);
+    _party = party;
+    _openedKey = null;
+    _playBlocked = false;
+    _stateSubscription = party.states.listen(_onState);
+    _eventSubscription = party.events.listen(_onEvent);
+    final player = _player;
+    if (player != null && !_isAway) {
+      party.attachPlayer(player.adapter, player.adapter.copy);
+      _attached = true;
+    }
+    return party;
+  }
+
+  /// Creates a room and joins it as host; returns its code. Throws
+  /// [owp.PartyException] with the SDK's code when it fails.
+  Future<String> createRoom() async {
+    final code = await _logFailure('create', () async => (await _newParty()).create());
+    await _rememberRoom(code);
+    _shareOpenPlayer();
+    return code;
+  }
+
+  /// Joins the room with [code] as typed or pasted. With [create], a code
+  /// that names no room gets a new room with that code, and this user hosts
+  /// it as after [createRoom]. Throws [owp.PartyException] with the SDK's
+  /// code when it fails.
+  Future<void> joinRoom(String code, {bool create = false}) async {
+    final normalized = normalizeRoomCode(code);
+    if (normalized == null) throw const owp.PartyException(owp.ErrorCode.invalidCode, 'not a room code');
+    final party = await _logFailure(create ? 'join or create' : 'join', () async {
+      final party = await _newParty();
+      await party.join(normalized, create: create);
+      return party;
+    });
+    await _rememberRoom(normalized);
+    if (create && party.state.isHost && party.state.media == null) _shareOpenPlayer();
+  }
+
+  /// Logs why a create or join failed, from setting up the party to the
+  /// relay's answer: the user sees only the code's text.
+  Future<T> _logFailure<T>(String action, Future<T> Function() attempt) async {
+    try {
+      return await attempt();
+    } on owp.PartyException catch (error) {
+      if (error.code != owp.ErrorCode.cancelled) {
+        final relays = _customRelayBaseUrl() == null ? 'the public relays' : 'the custom relay';
+        appLogger.w('WatchTogether: $action failed on $relays: ${error.code}: ${error.message}');
+      }
+      rethrow;
+    }
+  }
+
+  void _shareOpenPlayer() {
+    final player = _player;
+    if (player != null && player.shareable) {
+      unawaited(shareCopy(player.adapter, positionMs: player.adapter.positionMs));
+    }
+  }
+
+  Future<void> _rememberRoom(String code) async {
+    final profileId = _profileId();
+    if (profileId == null) return;
+    try {
+      await RecentRoomsService.addOrUpdateRoom(code, profileId: profileId, relayScope: relayScope);
+    } catch (error, stackTrace) {
+      appLogger.w('WatchTogether: could not remember room', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// Leaves the room, or cancels a create or join under way.
+  void leave() => _party?.leave();
+
+  /// Host: ends the room for everyone.
+  void endRoom() => _guard(() => _party?.end());
+
+  void setControl(owp.Control mode) => _guard(() => _party?.setControl(mode));
+  void transferHost(String peerId) => _guard(() => _party?.transferHost(peerId));
+  void kick(String peerId) => _guard(() => _party?.kick(peerId));
+  void setLocked(bool locked) => _guard(() => _party?.lock(locked));
+
+  /// Host: stops the media for everyone.
+  void stopMedia() => _guard(() => _party?.clearMedia());
+
+  void _guard(void Function() command) {
+    try {
+      command();
+    } on owp.PartyException catch (error) {
+      _notify(_refused(error));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Matching
+
+  void acceptMismatch() => _guard(() => _party?.acceptMismatch());
+  void declineMismatch() => _guard(() => _party?.declineMismatch());
+
+  /// Searches the libraries again for the room's media.
+  void searchAgain() {
+    _searchFailedEpoch = null;
+    _guard(() => _party?.resolveAgain());
+  }
+
+  /// Plays [candidate] for the room's media. False when it can't (no length,
+  /// the media changed meanwhile).
+  Future<bool> choose(owp.Candidate<WatchCopy> candidate) async {
+    _chooseGeneration++;
+    final party = _party;
+    if (party == null) return false;
+    try {
+      return await party.choose(candidate);
+    } on owp.PartyException catch (error) {
+      _notify(_refused(error));
+      return false;
+    }
+  }
+
+  /// Plays [version] of [item], found anywhere in the app, for the room's media.
+  Future<bool> chooseCopy(MediaItem item, MediaVersion? version) {
+    if (item.serverId == null) return Future.value(false);
+    return choose(candidateFor(item, version, clientFor: _clientFor));
+  }
+
+  /// Shifts this user's file against the room: local = room + [offsetMs].
+  void setOffset(int offsetMs) => _guard(() => _party?.setOffset(offsetMs.clamp(-maxRoomOffsetMs, maxRoomOffsetMs)));
+
+  // ---------------------------------------------------------------------------
+  // Playback presses. Each returns true when the room took it: the screen must
+  // then leave the player alone, since the party commands it.
+
+  bool _routes() => isFollowing && _party != null;
+
+  bool _refuseWithoutControl() {
+    if (canControl) return false;
+    _notify(const ControlRefusedNotice());
+    return true;
+  }
+
+  /// False while the player refused to start in a playing room: the user's
+  /// press then starts the player itself (SDK.md §15).
+  bool play() {
+    if (!_routes()) return false;
+    if (_playBlocked && room?.phase == owp.Phase.playing) {
+      _playBlocked = false;
+      notifyListeners();
+      return false;
+    }
+    if (_refuseWithoutControl()) return true;
+    _guard(() => _party!.play());
+    return true;
+  }
+
+  /// Starts the player that refused to start in a playing room, from the
+  /// player's own prompt (SDK.md §15). Refused again, it stays blocked.
+  Future<void> playBlockedPlayer() async {
+    final adapter = _player?.adapter;
+    if (!_playBlocked || adapter == null || !follows(adapter)) return;
+    _playBlocked = false;
+    notifyListeners();
+    try {
+      await adapter.commands.play();
+    } catch (error) {
+      if (_disposed || !follows(adapter)) return;
+      _notify(_blocked(error));
+    }
+  }
+
+  bool pause() {
+    if (!_routes()) return false;
+    if (_refuseWithoutControl()) return true;
+    _guard(() => _party!.pause());
+    return true;
+  }
+
+  /// [position] is in this user's own file.
+  bool seek(Duration position) {
+    if (!_routes()) return false;
+    if (_refuseWithoutControl()) return true;
+    _guard(() => _party!.seek(position.inMilliseconds < 0 ? 0 : position.inMilliseconds));
+    return true;
+  }
+
+  bool setRate(double rate) {
+    if (!_routes()) return false;
+    if (_refuseWithoutControl()) return true;
+    _guard(() => _party!.setRate(rate.clamp(minRoomRate, maxRoomRate)));
+    return true;
+  }
+
+  /// Ends the room's media for everyone: the room seeks to its end and pauses
+  /// there, and the host's app decides what plays next. Nothing happens once
+  /// the room is at its end or on its way there.
+  bool endMedia() {
+    if (!_routes()) return false;
+    if (_refuseWithoutControl()) return true;
+    final media = _state.media;
+    if (media == null || isAtMediaEnd) return true;
+    // The party takes this user's own position: the room's end, shifted by
+    // the offset.
+    final local = media.durationMs + _state.offsetMs;
+    _guard(() => _party!.seek(local < 0 ? 0 : local));
+    return true;
+  }
+
+  /// The room sets this player's rate, so its rate changes are not the user's.
+  bool get syncOwnsRate => isFollowing;
+
+  /// The room's playback rate: the speed the user chose for everyone, as
+  /// opposed to the player's momentary drift-correcting rate.
+  double? get roomRate => room?.rate;
+
+  // ---------------------------------------------------------------------------
+  // The player
+
+  /// The screen registered as the player, for tests.
+  @visibleForTesting
+  Object? get debugPlayerOwner => _playerHooksOwner;
+
+  /// An open player screen registers how the room switches it to another file
+  /// and closes it. Replaces any earlier registration.
+  void registerPlayer(Object owner, WatchPlayerHooks hooks) {
+    _playerHooksOwner = owner;
+    _playerHooks = hooks;
+  }
+
+  void unregisterPlayer(Object owner) {
+    if (!identical(_playerHooksOwner, owner)) return;
+    _playerHooksOwner = null;
+    _playerHooks = null;
+  }
+
+  /// The player opened [adapter]'s file. [shareable] is false for files the
+  /// room can't get (a download of an offline server). [roomLaunch] is true
+  /// when the room asked for this file.
+  ///
+  /// A host shares the file with the room. A guest's player follows the room
+  /// when it opened the room's file or another version of it, and else sits
+  /// out so the room doesn't wait for it.
+  void playerOpened(PlezyPlayerAdapter adapter, {required bool shareable, required bool roomLaunch}) {
+    final previous = _player?.adapter;
+    if (previous != null && !identical(previous, adapter)) previous.release();
+    _player = (adapter: adapter, shareable: shareable);
+    final party = _party;
+    if (party == null || _isAway) return;
+    final copy = adapter.copy;
+    if (!isConnected) {
+      party.attachPlayer(adapter, copy);
+      _attached = true;
+      return;
+    }
+    if (isHost) {
+      if (!shareable) {
+        // The room keeps its media; this file plays on its own meanwhile.
+        _attached = false;
+        unawaited(party.detachPlayer());
+        _notify(const NotSharedNotice());
+      } else {
+        party.attachPlayer(adapter, copy);
+        _attached = true;
+        if (!(_state.choice?.ref == copy && _state.choice?.id == '')) {
+          unawaited(shareCopy(adapter, positionMs: adapter.positionMs));
+        }
+      }
+      notifyListeners();
+      return;
+    }
+    final choice = _state.choice?.ref;
+    final otherVersion = choice != null && choice.serverId == copy.serverId && choice.itemId == copy.itemId;
+    if (choice == copy) {
+      party.attachPlayer(adapter, copy);
+      _attached = true;
+    } else if ((roomLaunch || otherVersion) && media != null && copy.item != null) {
+      // The room asked for this file, or the user switched the version the
+      // room picked: this file becomes the user's pick for the room's media.
+      party.attachPlayer(adapter, copy);
+      _attached = true;
+      unawaited(_chooseOpened(party, adapter));
+    } else {
+      _attached = false;
+      unawaited(party.detachPlayer());
+    }
+    notifyListeners();
+  }
+
+  /// Picks the file [adapter] has open for the room's media. When the party
+  /// refuses it (its length is unknown), the player sits out: attached to a
+  /// file the room never commands, it would keep the room waiting for it.
+  Future<void> _chooseOpened(owp.WatchParty<WatchCopy> party, PlezyPlayerAdapter adapter) async {
+    final copy = adapter.copy;
+    final epoch = party.state.room?.epoch;
+    // choose() bumps the generation before its first await.
+    final chosen = chooseCopy(copy.item!, copy.version);
+    final generation = _chooseGeneration;
+    if (await chosen) return;
+    // A later choice or a new epoch's search decides what this player follows.
+    if (_disposed || !identical(_party, party) || generation != _chooseGeneration) return;
+    if (party.state.room?.epoch != epoch || !_attached || !identical(_player?.adapter, adapter)) return;
+    _attached = false;
+    unawaited(party.detachPlayer(adapter));
+    _notify(const ChoiceFailedNotice());
+    notifyListeners();
+  }
+
+  /// The player is going away. A host's media stops for everyone unless
+  /// [continuing] (another player takes over, such as the next episode).
+  /// Completes once the party no longer commands [adapter]: dispose of the
+  /// player after it.
+  Future<void> playerClosed(PlezyPlayerAdapter adapter, {required bool continuing}) {
+    adapter.release();
+    if (!identical(_player?.adapter, adapter)) return Future.value();
+    _player = null;
+    _attached = false;
+    _playBlocked = false;
+    final party = _party;
+    if (party == null) return Future.value();
+    if (!continuing && isConnected && isHost && _state.choice?.ref == adapter.copy && _state.choice?.id == '') {
+      _guard(party.clearMedia);
+    }
+    final released = party.detachPlayer(adapter);
+    notifyListeners();
+    return released;
+  }
+
+  /// The app went to the background (or came back): the room stops waiting
+  /// for this user meanwhile, and catches the player up on return.
+  void setBackgrounded(bool backgrounded) => _setAway(_Away.background, backgrounded);
+
+  /// The car forbids video while driving (or allows it again), as
+  /// [setBackgrounded].
+  void setVehicleRestricted(bool restricted) => _setAway(_Away.vehicle, restricted);
+
+  /// The resume profile picker covers the player (or a profile was chosen),
+  /// as [setBackgrounded].
+  void setAwaitingProfileSelection(bool awaiting) => _setAway(_Away.profileSelection, awaiting);
+
+  void _setAway(_Away reason, bool away) {
+    final wasAway = _isAway;
+    if (away) {
+      _away.add(reason);
+    } else {
+      _away.remove(reason);
+    }
+    if (wasAway == _isAway) return;
+    final party = _party;
+    final player = _player;
+    if (party == null) return;
+    if (_isAway) {
+      if (player != null) unawaited(party.detachPlayer(player.adapter));
+      _attached = false;
+      notifyListeners();
+    } else if (player != null) {
+      playerOpened(player.adapter, shareable: player.shareable, roomLaunch: false);
+    }
+  }
+
+  /// The player's state changed: the party reads it now.
+  void playerChanged(PlezyPlayerAdapter adapter) {
+    if (_attached && identical(_player?.adapter, adapter)) _party?.playerChanged();
+  }
+
+  /// Host: shares the file [adapter] has open with the room, starting at
+  /// [positionMs]. Waits up to 30 s for the player's length when the server
+  /// has none. When the room can't get it, the room's media stops and the
+  /// host is told.
+  Future<bool> shareCopy(PlezyPlayerAdapter adapter, {int positionMs = 0}) async {
+    final party = _party;
+    final copy = adapter.copy;
+    if (party == null || !isHost || copy.item == null) return false;
+    final generation = ++_shareGeneration;
+    bool current() =>
+        !_disposed && identical(_party, party) && generation == _shareGeneration && isHost && !adapter.isReleased;
+    final client = _clientFor(copy.serverId);
+    if (client == null) return _shareFailed(party, current);
+    var result = await describeCopy(copy, client: client, playerDurationMs: adapter.durationMs);
+    if (result.failure == DescribeFailure.noDuration) {
+      final waited = clock.stopwatch()..start();
+      while (current() && adapter.durationMs == null && waited.elapsed < shareDurationWait) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      if (!current()) return false;
+      result = await describeCopy(copy, client: client, playerDurationMs: adapter.durationMs);
+    }
+    if (!current()) return false;
+    final media = result.media;
+    if (media == null) return _shareFailed(party, current);
+    try {
+      party.setMedia(media, copy, positionMs: positionMs < 0 ? 0 : positionMs);
+      return true;
+    } on owp.PartyException catch (error) {
+      appLogger.w('WatchTogether: setMedia refused: ${error.code} ${error.message}');
+      return _shareFailed(party, current);
+    }
+  }
+
+  bool _shareFailed(owp.WatchParty<WatchCopy> party, bool Function() current) {
+    if (!current()) return false;
+    _notify(const ShareFailedNotice());
+    if (_state.media != null) _guard(party.clearMedia);
+    return false;
+  }
+
+  /// Opens the room's file for this user, from the Watch Together screen's
+  /// "join playback" card.
+  Future<bool> openRoomCopy() {
+    final copy = roomCopy;
+    if (copy == null) return Future.value(false);
+    _openedKey = _keyFor(copy);
+    return _open(copy.ref);
+  }
+
+  // ---------------------------------------------------------------------------
+  // SDK streams
+
+  String _keyFor(owp.Candidate<WatchCopy> choice) => '${_state.room?.epoch}|${choice.ref}';
+
+  void _onState(owp.PartyState<WatchCopy> next) {
+    final previous = _state;
+    final wasFollowing = isFollowing;
+    _state = next;
+    if (next.connection != previous.connection) {
+      final reason = next.connection == owp.Connection.ended ? ' (${next.endReason?.name})' : '';
+      appLogger.i('WatchTogether: connection ${next.connection.name}$reason');
+    }
+    if (next.connection == owp.Connection.ended || next.room?.phase != owp.Phase.playing) _playBlocked = false;
+    // The room stopped the media this guest was watching with it.
+    if (wasFollowing &&
+        previous.media != null &&
+        next.media == null &&
+        next.connection == owp.Connection.connected &&
+        !next.isHost) {
+      _playerHooks?.exitPlayer();
+    }
+    // The room's end, not this player's, ends the item: the user's own file
+    // can be longer, shifted, or held a second short of its end.
+    final adapter = _player?.adapter;
+    if (adapter != null && isFollowing && _atMediaEnd(next) && !(wasFollowing && _atMediaEnd(previous))) {
+      _playerHooks?.mediaEnded(adapter);
+    }
+    _openChoice();
+    notifyListeners();
+  }
+
+  /// SDK.md §16.7: opens a new choice once per epoch and file. The party's
+  /// own media (id `""`) is never reopened on its own: the host is offered it.
+  void _openChoice() {
+    final choice = _state.choice;
+    if (choice == null || choice.id.isEmpty || _isAway || !isConnected) return;
+    if (_player?.adapter.copy == choice.ref) return;
+    final key = _keyFor(choice);
+    if (key == _openedKey) return;
+    _openedKey = key;
+    unawaited(_open(choice.ref));
+  }
+
+  Future<bool> _open(WatchCopy copy) async {
+    final opener = _playerHooks?.openInPlace ?? navigatorOpener;
+    var opening = false;
+    try {
+      opening = opener != null && await opener(copy);
+    } catch (error, stackTrace) {
+      appLogger.w('WatchTogether: could not open $copy', error: error, stackTrace: stackTrace);
+    }
+    if (!opening && !_disposed && _player == null && isConnected) {
+      _notify(const OpenFailedNotice());
+      unawaited(_party?.detachPlayer());
+    }
+    return opening;
+  }
+
+  void _onEvent(owp.PartyEvent event) {
+    final notice = switch (event) {
+      owp.ActionEvent(:final kind, :final by, :final byMe, :final room) when !byMe => ActionNotice(
+        kind: kind,
+        name: by?.name,
+        positionMs: kind == 'seek' ? room.positionMs + _state.offsetMs : null,
+        rate: kind == 'rate' ? room.rate : null,
+      ),
+      owp.ParticipantJoinedEvent(:final participant) => JoinedNotice(participant.name),
+      owp.ParticipantLeftEvent(:final participant) => LeftNotice(participant.name),
+      owp.ErrorEvent(:final error) => _refused(error),
+      owp.ResolveFailedEvent(:final error) => _resolveFailed(error),
+      owp.PlayBlockedEvent(:final error) => _blocked(error),
+      owp.EndedEvent(:final reason, :final error) => _ended(reason, error),
+      _ => null,
+    };
+    if (notice != null) _notify(notice);
+  }
+
+  WatchNotice _resolveFailed(Object error) {
+    appLogger.w('WatchTogether: library search failed: $error');
+    _searchFailedEpoch = room?.epoch;
+    notifyListeners();
+    return const SearchFailedNotice();
+  }
+
+  WatchNotice _refused(owp.PartyException error) {
+    appLogger.d('WatchTogether: ${error.code}: ${error.message}');
+    return RefusedNotice(error.code);
+  }
+
+  WatchNotice _blocked(Object error) {
+    appLogger.d('WatchTogether: the player refused to start: $error');
+    _playBlocked = true;
+    notifyListeners();
+    return const PlayBlockedNotice();
+  }
+
+  /// [error] says why a [owp.EndReason.lost] room could not be resumed.
+  WatchNotice? _ended(owp.EndReason reason, owp.PartyException? error) {
+    if (error != null) appLogger.w('WatchTogether: room lost: ${error.code}: ${error.message}');
+    _attached = false;
+    final party = _party;
+    // A player that keeps its file open is the next party's to attach.
+    if (party != null) {
+      scheduleMicrotask(() {
+        if (identical(_party, party) && party.state.connection == owp.Connection.ended) unawaited(_closeParty());
+      });
+    }
+    return reason == owp.EndReason.left ? null : EndedNotice(reason);
+  }
+
+  void _notify(WatchNotice notice) {
+    if (!_disposed) _notices.add(notice);
+  }
+
+  Future<void> _closeParty() async {
+    final party = _party;
+    if (party == null) return;
+    _party = null;
+    _attached = false;
+    // Cancelling stops the callbacks at once; the party closes now rather than
+    // after the cancels' futures, which may only complete on a later turn.
+    unawaited(_stateSubscription?.cancel());
+    unawaited(_eventSubscription?.cancel());
+    _stateSubscription = null;
+    _eventSubscription = null;
+    // The last state stays readable (the end reason) until the next party.
+    _state = party.state;
+    await party.close();
+    notifyListeners();
+  }
+
+  /// Batches the notifications of one turn (a room snapshot often changes
+  /// several things at once) into one rebuild, and keeps a player screen's
+  /// dispose, which reports its release here, from rebuilding a locked tree.
   @override
   void notifyListeners() {
     if (_disposed || _notifyScheduled) return;
@@ -67,906 +808,24 @@ class WatchTogetherProvider with ChangeNotifier {
     });
   }
 
-  // Host reconnect grace period
-  Timer? _hostReconnectTimer;
-  bool _isWaitingForHostReconnect = false;
-  bool _hostIntentionallyLeft = false;
-
-  // Debounce map for action events (peerId+type → last emission timestamp)
-  final Map<String, int> _lastActionEventMs = {};
-
-  /// Generate a random display name for this session
-  static String _generateDisplayName() {
-    const adjectives = ['Happy', 'Sleepy', 'Sunny', 'Cozy', 'Chill', 'Swift', 'Brave', 'Calm', 'Jolly', 'Lucky'];
-    const nouns = ['Panda', 'Koala', 'Fox', 'Owl', 'Cat', 'Dog', 'Bear', 'Bunny', 'Duck', 'Penguin'];
-    final random = Random();
-    return '${adjectives[random.nextInt(adjectives.length)]} ${nouns[random.nextInt(nouns.length)]}';
-  }
-
-  /// Callback for when host switches media (guests should navigate)
-  /// Used by MainScreen when VideoPlayerScreen is not active
-  MediaSwitchCallback? onMediaSwitched;
-
-  /// Callback for VideoPlayerScreen to handle media switch internally (guest only)
-  /// When set, takes priority over onMediaSwitched for proper navigation context
-  MediaSwitchCallback? onPlayerMediaSwitched;
-
-  /// Callback for when host exits the video player (guests should exit too)
-  VoidCallback? onHostExitedPlayer;
-
-  // Stream subscriptions
-  StreamSubscription<String>? _peerConnectedSubscription;
-  StreamSubscription<String>? _peerDisconnectedSubscription;
-  StreamSubscription<SyncMessage>? _messageSubscription;
-  StreamSubscription<PeerError>? _errorSubscription;
-  StreamSubscription<void>? _sessionEndedSubscription;
-
-  // Getters
-  bool get isInSession => _session != null;
-  bool get isHost => _session?.isHost ?? false;
-  bool get isConnected => _session?.isConnected ?? false;
-  bool get isSyncing => _isSyncing;
-  WatchSession? get session => _session;
-  List<Participant> get participants => List.unmodifiable(_participants);
-  int get participantCount => _participants.length;
-  ControlMode get controlMode => _session?.controlMode ?? ControlMode.hostOnly;
-  String? get sessionId => _session?.sessionId;
-  bool get isWaitingForHostReconnect => _isWaitingForHostReconnect;
-
-  /// Whether the room is held up waiting on peers (readiness or stalls) —
-  /// drives the "Waiting for …" pill.
-  bool get isWaitingForPeers => _isWaitingForPeers;
-
-  String? _displayNameForPeer(String? peerId) {
-    if (peerId == null) return null;
-    return _participants
-        .where((participant) => participant.peerId == peerId)
-        .map((participant) => participant.displayName)
-        .firstOrNull;
-  }
-
-  /// Display names of the peers the room is waiting on (excluding self).
-  List<String> get waitingOnNames {
-    final myPeerId = _peerService?.myPeerId;
-    if (_waitingOnPeerIds.isEmpty) {
-      // Guests waiting on a still-loading host have an empty digest.
-      if (!isHost && _playbackPhase == PlaybackPhase.loading) {
-        final hostName = _participants.where((p) => p.isHost).map((p) => p.displayName).firstOrNull;
-        return [?hostName];
-      }
-      return const [];
-    }
-    return [
-      for (final peerId in _waitingOnPeerIds)
-        if (peerId != myPeerId) _displayNameForPeer(peerId) ?? '?',
-    ];
-  }
-
-  /// Whether a player is currently attached to the sync controller.
-  bool get hasAttachedPlayer => _controller?.hasPlayer ?? false;
-
-  // Participant join/leave event stream
-  final StreamController<ParticipantEvent> _participantEventController = StreamController<ParticipantEvent>.broadcast();
-  Stream<ParticipantEvent> get participantEvents => _participantEventController.stream;
-
-  // Current media getters
-  String? get currentMediaRatingKey => _session?.mediaRatingKey;
-  String? get currentMediaServerId => _session?.mediaServerId;
-  String? get currentMediaTitle => _session?.mediaTitle;
-  bool get hasCurrentPlayback =>
-      currentMediaRatingKey != null && currentMediaServerId != null && currentMediaTitle != null;
-
-  String? _buildPlaybackKey(String? ratingKey, ServerId? serverId) {
-    if (ratingKey == null || serverId == null) return null;
-    return '$serverId:$ratingKey';
-  }
-
-  void _updateCurrentPlaybackSnapshot({
-    required String ratingKey,
-    required ServerId serverId,
-    required String mediaTitle,
-  }) {
-    _session = _session?.copyWith(mediaRatingKey: ratingKey, mediaServerId: serverId, mediaTitle: mediaTitle);
-  }
-
-  void _clearCurrentPlaybackSnapshot() {
-    final session = _session;
-    if (session == null) return;
-
-    _session = WatchSession(
-      sessionId: session.sessionId,
-      role: session.role,
-      controlMode: session.controlMode,
-      state: session.state,
-      errorMessage: session.errorMessage,
-      hostPeerId: session.hostPeerId,
-    );
-    _playbackDispatcher.reset();
-  }
-
-  void _dispatchCurrentPlayback({
-    required String ratingKey,
-    required ServerId serverId,
-    required String mediaTitle,
-    required String source,
-  }) {
-    final callback = onPlayerMediaSwitched ?? onMediaSwitched;
-    if (callback == null) {
-      appLogger.d('WatchTogether: No media switch callback set, keeping snapshot from $source only');
-      return;
-    }
-
-    appLogger.d('WatchTogether: Dispatching current playback from $source: $mediaTitle');
-    // The key is only marked handled if the callback reports success; a
-    // failed switch is retried on the host's next state heartbeat.
-    unawaited(
-      _playbackDispatcher.dispatch(
-        _buildPlaybackKey(ratingKey, serverId)!,
-        () => callback(ratingKey, serverId, mediaTitle),
-      ),
-    );
-  }
-
-  void markCurrentPlaybackHandled({required String ratingKey, required ServerId serverId}) {
-    _playbackDispatcher.markHandled(_buildPlaybackKey(ratingKey, serverId)!);
-  }
-
-  void requestCurrentPlaybackSnapshot() {
-    if (isHost) return;
-    appLogger.d('WatchTogether: Requesting current playback state from host');
-    _controller?.requestState();
-  }
-
-  void _requestCurrentPlaybackSnapshotIfHostConnected(WatchTogetherPeerService peerService) {
-    if (!identical(_peerService, peerService)) return;
-    final session = _session;
-    final hostPeerId = session?.hostPeerId;
-    if (session == null || session.isHost || hostPeerId == null || !peerService.connectedPeers.contains(hostPeerId)) {
-      return;
-    }
-    _controller?.updateSession(session);
-    requestCurrentPlaybackSnapshot();
-  }
-
-  /// Wire up reconnection handler to re-announce join and re-sync state
-  void _wireReconnectHandler() {
-    final peerService = _peerService!;
-    peerService.onReconnected = () {
-      if (_disposed || !identical(_peerService, peerService)) return;
-
-      final recoverableError = _recoverableTransportError;
-      final session = _session;
-      if (recoverableError != null &&
-          session != null &&
-          session.state == SessionState.error &&
-          session.errorMessage == recoverableError.message) {
-        _session = session.copyWith(state: SessionState.connected, errorMessage: null);
-        _recoverableTransportError = null;
-        notifyListeners();
-      } else {
-        _recoverableTransportError = null;
-      }
-
-      _controller?.announceJoin(_displayName);
-      _controller?.onReconnected();
-    };
-  }
-
-  /// Wire the controller's callbacks into provider/UI state
-  void _wireController() {
-    final controller = _controller!;
-
-    controller.onCorrectingChanged = (correcting) {
-      _isSyncing = correcting;
-      notifyListeners();
-    };
-
-    controller.onPhaseChanged = (phase) {
-      _playbackPhase = phase;
-      _updateWaitingState();
-    };
-
-    controller.onWaitingOnChanged = (peerIds) {
-      _waitingOnPeerIds = peerIds;
-      for (var i = 0; i < _participants.length; i++) {
-        final isWaitedOn = peerIds.contains(_participants[i].peerId);
-        if (_participants[i].isBuffering != isWaitedOn) {
-          _participants[i] = _participants[i].copyWith(isBuffering: isWaitedOn);
-          if (isWaitedOn) {
-            _emitActionEvent(_participants[i].peerId, ParticipantEventType.buffering);
-          }
-        }
-      }
-      _updateWaitingState();
-    };
-
-    controller.onControlModeReceived = (mode) {
-      if (isHost || _session == null) return;
-      if (_session!.controlMode == mode) return;
-      _session = _session!.copyWith(controlMode: mode);
-      controller.updateSession(_session!);
-      notifyListeners();
-    };
-
-    controller.onMediaStateReceived = _handleMediaStateReceived;
-
-    controller.onHostExitedPlayer = _handleHostExitedPlayer;
-
-    controller.onRemoteAction = (peerId, hint) {
-      final type = switch (hint) {
-        PlaybackActionHint.play => ParticipantEventType.resumed,
-        PlaybackActionHint.pause => ParticipantEventType.paused,
-        PlaybackActionHint.seek => ParticipantEventType.seeked,
-        PlaybackActionHint.rate || PlaybackActionHint.mediaSwitch => null,
-      };
-      if (type != null) _emitActionEvent(peerId, type);
-    };
-
-    controller.onPeerNeedsUpdate = (peerId) {
-      final name = _displayNameForPeer(peerId);
-      _participantEventController.add(
-        ParticipantEvent(displayName: name ?? peerId, type: ParticipantEventType.needsUpdate),
-      );
-    };
-
-    controller.onResumedWithout = (peerIds) {
-      for (final peerId in peerIds) {
-        final name = _displayNameForPeer(peerId);
-        if (name != null) {
-          _participantEventController.add(
-            ParticipantEvent(displayName: name, type: ParticipantEventType.resumedWithout),
-          );
-        }
-      }
-    };
-  }
-
-  void _updateWaitingState() {
-    final phase = _playbackPhase;
-    final waiting =
-        phase == PlaybackPhase.waitingForPeers ||
-        // Guests waiting on a still-loading host (no digest in that phase).
-        (!isHost && phase == PlaybackPhase.loading && hasCurrentPlayback);
-    if (waiting != _isWaitingForPeers) {
-      _isWaitingForPeers = waiting;
-    }
-    notifyListeners();
-  }
-
-  /// Create a new watch together session as host
-  Future<String> createSession({
-    required ControlMode controlMode,
-    required WatchTogetherRelayEndpoint relayEndpoint,
-    String? displayName,
-    String? sessionId,
-    String? mediaRatingKey,
-    String? mediaServerId,
-    String? mediaTitle,
-  }) async {
-    // Clean up any existing session
-    await leaveSession();
-    _playbackDispatcher.reset();
-
-    appLogger.d('WatchTogether: Creating session with control mode: $controlMode');
-
-    _peerService = _peerServiceFactory(endpoint: relayEndpoint);
-    _setupPeerServiceListeners();
-
-    try {
-      final createdSessionId = await _peerService!.createSession(sessionId: sessionId);
-
-      _session = WatchSession.createAsHost(
-        sessionId: createdSessionId,
-        hostPeerId: _peerService!.hostPeerId!,
-        controlMode: controlMode,
-        mediaRatingKey: mediaRatingKey,
-        mediaServerId: mediaServerId,
-        mediaTitle: mediaTitle,
-      ).copyWith(state: SessionState.connected);
-
-      _displayName = displayName ?? _generateDisplayName();
-      _participants.add(Participant(peerId: _peerService!.myPeerId!, displayName: _displayName, isHost: true));
-
-      _controller = WatchTogetherController(peerService: _peerService!, session: _session!);
-
-      _wireController();
-      _wireReconnectHandler();
-
-      notifyListeners();
-      appLogger.d('WatchTogether: Session created: $createdSessionId');
-
-      return createdSessionId;
-    } catch (e) {
-      appLogger.e('WatchTogether: Failed to create session', error: e);
-      _session = _session?.copyWith(state: SessionState.error, errorMessage: e.toString());
-      notifyListeners();
-      rethrow;
-    }
-  }
-
-  /// Join an existing session as guest
-  Future<void> joinSession(
-    String sessionId, {
-    required WatchTogetherRelayEndpoint relayEndpoint,
-    String? displayName,
-  }) async {
-    // Clean up any existing session
-    await leaveSession();
-    _playbackDispatcher.reset();
-
-    appLogger.d('WatchTogether: Joining session: $sessionId');
-
-    final peerService = _peerServiceFactory(endpoint: relayEndpoint);
-    _peerService = peerService;
-    _setupPeerServiceListeners();
-
-    final joiningSession = WatchSession.joinAsGuest(sessionId: sessionId);
-    _session = joiningSession;
-    notifyListeners();
-
-    try {
-      await peerService.joinSession(sessionId);
-      if (!identical(_peerService, peerService)) {
-        throw StateError('Watch Together join became stale');
-      }
-
-      // Host authority comes from the relay setup response rather than the
-      // public room code or a client-derived routing label.
-      _session = joiningSession.copyWith(state: SessionState.connected, hostPeerId: peerService.hostPeerId);
-
-      _displayName = displayName ?? _generateDisplayName();
-
-      _controller = WatchTogetherController(peerService: peerService, session: _session!);
-
-      _wireController();
-      _wireReconnectHandler();
-
-      // Add self to participants
-      _participants.add(Participant(peerId: peerService.myPeerId!, displayName: _displayName, isHost: false));
-
-      // Announce join to other participants
-      _controller!.announceJoin(_displayName);
-      _requestCurrentPlaybackSnapshotIfHostConnected(peerService);
-
-      notifyListeners();
-      appLogger.d('WatchTogether: Joined session successfully');
-    } catch (e) {
-      appLogger.e('WatchTogether: Failed to join session', error: e);
-      if (identical(_peerService, peerService)) {
-        await leaveSession();
-      }
-      rethrow;
-    }
-  }
-
-  /// Enter a room by code — joins a room that still has someone in it and
-  /// hosts the code otherwise.
-  Future<void> enterRoom(
-    String sessionId, {
-    required WatchTogetherRelayEndpoint relayEndpoint,
-    ControlMode controlMode = ControlMode.anyone,
-    String? displayName,
-  }) async {
-    // A successful join reserves a durable guest identity. Release that probe
-    // identity before opening the provider's real connection.
-    final probe = _peerServiceFactory(endpoint: relayEndpoint);
-    var shouldBeHost = false;
-    try {
-      var probeJoined = false;
-      try {
-        await probe.joinSession(sessionId);
-        probeJoined = true;
-      } on PeerError catch (error) {
-        if (error.serverCode != RelayProtocol.roomNotFoundCode) rethrow;
-      }
-      // A room the relay still holds but nobody is connected to is an
-      // abandoned code, not a session: its declared host is gone and the
-      // reservation only survives until the next cleanup sweep. Take the code
-      // over instead of waiting on a host that is never coming back.
-      shouldBeHost = !probeJoined || probe.connectedPeers.isEmpty;
-      if (probeJoined) {
-        await probe.releaseSession();
-      }
-    } finally {
-      await probe.disconnect();
-      probe.dispose();
-    }
-
-    if (shouldBeHost) {
-      await createSession(
-        controlMode: controlMode,
-        relayEndpoint: relayEndpoint,
-        displayName: displayName,
-        sessionId: sessionId,
-      );
-    } else {
-      await joinSession(sessionId, relayEndpoint: relayEndpoint, displayName: displayName);
-    }
-  }
-
-  /// Leave the current session. Local callbacks and player bindings are
-  /// detached synchronously; relay release remains awaitable and observable.
-  Future<void> leaveSession() async {
-    if (_session == null && _peerService == null) return;
-    appLogger.d('WatchTogether: Leaving session');
-    final peerService = _detachLocalSession(announceLeave: true);
-    if (peerService != null) {
-      await _finishPeerTeardown(peerService, release: true);
-    }
-    appLogger.d('WatchTogether: Session left');
-  }
-
-  WatchTogetherPeerService? _detachLocalSession({required bool announceLeave}) {
-    _recoverableTransportError = null;
-    if (announceLeave) _controller?.announceLeave();
-
-    final peerService = _peerService;
-    if (peerService != null) peerService.onReconnected = null;
-
-    _observeSubscriptionCancellation(_peerConnectedSubscription?.cancel());
-    _observeSubscriptionCancellation(_peerDisconnectedSubscription?.cancel());
-    _observeSubscriptionCancellation(_messageSubscription?.cancel());
-    _observeSubscriptionCancellation(_errorSubscription?.cancel());
-    _observeSubscriptionCancellation(_sessionEndedSubscription?.cancel());
-    _peerConnectedSubscription = null;
-    _peerDisconnectedSubscription = null;
-    _messageSubscription = null;
-    _errorSubscription = null;
-    _sessionEndedSubscription = null;
-
-    _hostReconnectTimer?.cancel();
-    _hostReconnectTimer = null;
-    _isWaitingForHostReconnect = false;
-
-    _controller?.dispose();
-    _controller = null;
-    _peerService = null;
-    _session = null;
-    _participants.clear();
-    _isSyncing = false;
-    _isWaitingForPeers = false;
-    _waitingOnPeerIds = const [];
-    _playbackPhase = null;
-    _playbackDispatcher.reset();
-    _lastActionEventMs.clear();
-    _hostIntentionallyLeft = false;
-
-    if (!_disposed) notifyListeners();
-    return peerService;
-  }
-
-  void _observeSubscriptionCancellation(Future<void>? cancellation) {
-    if (cancellation == null) return;
-    unawaited(
-      cancellation.catchError((Object error, StackTrace stackTrace) {
-        appLogger.e('WatchTogether: Failed to cancel local subscription', error: error, stackTrace: stackTrace);
-      }),
-    );
-  }
-
-  Future<void> _finishPeerTeardown(WatchTogetherPeerService peerService, {required bool release}) async {
-    Object? failure;
-    StackTrace? failureStackTrace;
-    if (release) {
-      try {
-        await peerService.releaseSession();
-      } catch (error, stackTrace) {
-        failure = error;
-        failureStackTrace = stackTrace;
-        appLogger.e('WatchTogether: Failed to release relay ownership', error: error, stackTrace: stackTrace);
-      }
-    }
-    try {
-      await peerService.disconnect();
-    } catch (error, stackTrace) {
-      failure ??= error;
-      failureStackTrace ??= stackTrace;
-      appLogger.e('WatchTogether: Failed to disconnect relay transport', error: error, stackTrace: stackTrace);
-    } finally {
-      peerService.dispose();
-    }
-    if (failure != null) {
-      Error.throwWithStackTrace(failure, failureStackTrace!);
-    }
-  }
-
-  void _leaveSessionBestEffort(String reason) {
-    unawaited(
-      leaveSession().catchError((Object error, StackTrace stackTrace) {
-        appLogger.e('WatchTogether: Best-effort $reason failed', error: error, stackTrace: stackTrace);
-      }),
-    );
-  }
-
-  /// Attach a player to the sync controller for the given media.
-  ///
-  /// [hasFirstFrame] is the screen's first-frame snapshot, [startupHold]
-  /// delays sync readiness past platform startup gates (frame-rate switch),
-  /// and [remoteSeek] routes sync-issued seeks through the screen's seek
-  /// path (Plex transcode restarts).
-  void attachPlayer(
-    Player player, {
-    required String ratingKey,
-    required String serverId,
-    String? mediaTitle,
-    bool hasFirstFrame = false,
-    Future<void>? startupHold,
-    Future<void> Function(Duration target)? remoteSeek,
-  }) {
-    if (_controller == null) {
-      appLogger.w('WatchTogether: Cannot attach player - no sync controller');
-      return;
-    }
-
-    _controller!.attachPlayer(
-      player,
-      ratingKey: ratingKey,
-      serverId: serverId,
-      mediaTitle: mediaTitle,
-      hasFirstFrame: hasFirstFrame,
-      startupHold: startupHold,
-      remoteSeek: remoteSeek,
-    );
-  }
-
-  /// Detach the player from the sync controller. [exiting] means the user
-  /// left the video player (ends the media epoch); episode switches detach
-  /// without exiting.
-  void detachPlayer({bool exiting = false}) {
-    _controller?.detachPlayer(exiting: exiting);
-  }
-
-  /// Pause a guest's player without pausing the room — see
-  /// [WatchTogetherController.pauseLocallyForSystem]. Returns false when there is no attachment, or
-  /// when this peer is the host and must pause the room the ordinary way, so the caller falls back
-  /// to its own pause.
-  Future<bool> pauseLocallyForSystem() async {
-    final controller = _controller;
-    if (controller == null) return false;
-    return controller.pauseLocallyForSystem();
-  }
-
-  /// Suppress sync heartbeats/corrections while the app is backgrounded.
-  void setBackgrounded(bool value) {
-    _controller?.setBackgrounded(value);
-  }
-
-  /// Set up listeners for peer service events
-  void _setupPeerServiceListeners() {
-    final peerService = _peerService!;
-    _peerConnectedSubscription = peerService.onPeerConnected.listen((peerId) {
-      if (_disposed || !identical(_peerService, peerService)) return;
-      appLogger.d('WatchTogether: Peer connected: $peerId');
-
-      // If host reconnected during grace period, cancel the timer
-      if (!isHost && peerId == _session?.hostPeerId && _isWaitingForHostReconnect) {
-        _cancelHostReconnectGracePeriod();
-      }
-
-      if (!isHost && peerId == _session?.hostPeerId) {
-        _requestCurrentPlaybackSnapshotIfHostConnected(peerService);
-      }
-
-      // Peer will announce themselves with a join message
-      notifyListeners();
-    });
-
-    _peerDisconnectedSubscription = peerService.onPeerDisconnected.listen((peerId) {
-      if (_disposed || !identical(_peerService, peerService)) return;
-      appLogger.d('WatchTogether: Peer disconnected: $peerId');
-
-      // Capture display name before removal for notification
-      final disconnectedName = _displayNameForPeer(peerId);
-
-      // The sync controller observes peer disconnects itself.
-      _participants.removeWhere((p) => p.peerId == peerId);
-
-      // If host disconnected unexpectedly, start grace period for reconnection.
-      // Skip if the host already sent a deliberate leave message.
-      if (!isHost && peerId == _session?.hostPeerId && !_hostIntentionallyLeft) {
-        _startHostReconnectGracePeriod();
-      } else if (disconnectedName != null) {
-        _participantEventController.add(
-          ParticipantEvent(displayName: disconnectedName, type: ParticipantEventType.left),
-        );
-      }
-
-      notifyListeners();
-    });
-
-    _messageSubscription = peerService.onMessageReceived.listen((message) {
-      if (_disposed || !identical(_peerService, peerService)) return;
-      _handleSyncMessage(message);
-    });
-
-    _errorSubscription = peerService.onError.listen((error) {
-      if (_disposed || !identical(_peerService, peerService)) return;
-      final hostPeerId = _session?.hostPeerId;
-      if (error.serverCode == 'not_in_room' &&
-          !isHost &&
-          hostPeerId != null &&
-          !peerService.connectedPeers.contains(hostPeerId)) {
-        appLogger.d('WatchTogether: Declared host is not connected yet; keeping the retained-room join pending');
-        return;
-      }
-      appLogger.e('WatchTogether: Peer error: ${error.message}');
-
-      // Only established transport stream errors are recoverable. Relay and
-      // terminal errors must survive any later reconnect callback.
-      if (_session != null && _session!.state == SessionState.connected) {
-        _recoverableTransportError = error.originalError != null && error.serverCode == null ? error : null;
-        _session = _session!.copyWith(state: SessionState.error, errorMessage: error.message);
-        notifyListeners();
-      }
-    });
-    _sessionEndedSubscription = peerService.onSessionEnded.listen((_) {
-      if (_disposed || !identical(_peerService, peerService) || isHost) return;
-      appLogger.d('WatchTogether: Relay confirmed that the host ended the room');
-      _hostIntentionallyLeft = true;
-      _handleHostExitedPlayer();
-      final detachedPeerService = _detachLocalSession(announceLeave: false);
-      if (detachedPeerService != null) {
-        unawaited(
-          _finishPeerTeardown(detachedPeerService, release: false).catchError((Object error, StackTrace stackTrace) {
-            appLogger.e('WatchTogether: Failed to close an ended relay session', error: error, stackTrace: stackTrace);
-          }),
-        );
-      }
-    });
-  }
-
-  /// Handle incoming sync messages for participant management
-  void _handleSyncMessage(SyncMessage message) {
-    switch (message.type) {
-      case SyncMessageType.join:
-        if (message.peerId != null && message.displayName != null) {
-          // Check if participant already exists
-          final existingIndex = _participants.indexWhere((p) => p.peerId == message.peerId);
-          if (existingIndex >= 0) {
-            // Update existing participant
-            _participants[existingIndex] = Participant(
-              peerId: message.peerId!,
-              displayName: message.displayName!,
-              isHost: message.isHost ?? false,
-            );
-          } else {
-            // Add new participant
-            _participants.add(
-              Participant(peerId: message.peerId!, displayName: message.displayName!, isHost: message.isHost ?? false),
-            );
-            _participantEventController.add(
-              ParticipantEvent(displayName: message.displayName!, type: ParticipantEventType.joined),
-            );
-
-            // Send our join info back so the new peer adds us to their
-            // participant list. Only reply to NEW peers to avoid an
-            // infinite join ping-pong (A→join→B→join→A→...). The host's
-            // reply also carries the room's control mode so lobby guests
-            // learn it before any playback state exists.
-            if (_peerService != null) {
-              _peerService!.sendTo(
-                message.peerId!,
-                SyncMessage.join(
-                  peerId: _peerService!.myPeerId!,
-                  displayName: _displayName,
-                  isHost: isHost,
-                  controlMode: isHost ? _session?.controlMode : null,
-                ),
-              );
-            }
-          }
-
-          notifyListeners();
-        }
-        break;
-
-      case SyncMessageType.leave:
-        if (message.peerId != null) {
-          final leavingName = _displayNameForPeer(message.peerId);
-          _participants.removeWhere((p) => p.peerId == message.peerId);
-          if (leavingName != null) {
-            _participantEventController.add(
-              ParticipantEvent(displayName: leavingName, type: ParticipantEventType.left),
-            );
-          }
-
-          // If the host deliberately left, end the session for everyone.
-          if (!isHost && message.peerId == _session?.hostPeerId) {
-            _hostIntentionallyLeft = true;
-            _handleHostExitedPlayer();
-            _leaveSessionBestEffort('host-leave cleanup');
-          }
-
-          notifyListeners();
-        }
-        break;
-
-      // hostExitedPlayer is routed through the controller's ordered message
-      // queue so it can't overtake (or be overtaken by) state messages.
-
-      default:
-        // Playback sync messages (state/status/control/...) are handled by
-        // the session controller.
-        break;
-    }
-  }
-
-  /// Emit an action event for a remote peer (with 1s debounce per peer+type)
-  void _emitActionEvent(String? peerId, ParticipantEventType type) {
-    if (peerId == null || peerId == _peerService?.myPeerId) return;
-
-    final key = '$peerId:${type.name}';
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final last = _lastActionEventMs[key] ?? 0;
-    if (now - last < 1000) return;
-    _lastActionEventMs[key] = now;
-
-    final name = _displayNameForPeer(peerId);
-    if (name != null) {
-      _participantEventController.add(ParticipantEvent(displayName: name, type: type));
-    }
-  }
-
-  /// Handle current-media info carried in the host's playback state
-  /// (guest only). Processed even when no player is attached so guests can
-  /// navigate into (or between) playback.
-  void _handleMediaStateReceived(String ratingKey, String serverId, String? mediaTitle) {
-    if (isHost) return;
-
-    final typedServerId = serverIdOrNull(serverId);
-    if (typedServerId == null) {
-      appLogger.w('WatchTogether: Ignoring playback state with blank serverId');
-      return;
-    }
-    final playbackKey = _buildPlaybackKey(ratingKey, typedServerId);
-
-    // Detached guests receive this on every heartbeat; only rebuild when the
-    // snapshot actually changes.
-    final session = _session;
-    final snapshotChanged =
-        session == null ||
-        session.mediaRatingKey != ratingKey ||
-        session.mediaServerId != typedServerId ||
-        session.mediaTitle != (mediaTitle ?? '');
-    _updateCurrentPlaybackSnapshot(ratingKey: ratingKey, serverId: typedServerId, mediaTitle: mediaTitle ?? '');
-    if (snapshotChanged) notifyListeners();
-
-    if (_playbackDispatcher.shouldDispatch(playbackKey)) {
-      _dispatchCurrentPlayback(
-        ratingKey: ratingKey,
-        serverId: typedServerId,
-        mediaTitle: mediaTitle ?? '',
-        source: 'playback state',
-      );
-    }
-  }
-
-  @visibleForTesting
-  void debugHandleMediaState(String ratingKey, String serverId, String? mediaTitle) =>
-      _handleMediaStateReceived(ratingKey, serverId, mediaTitle);
-
-  /// Called when user seeks locally (to sync with peers)
-  void onLocalSeek(Duration position) {
-    _controller?.onLocalSeek(position);
-  }
-
-  /// Whether the current user can control playback
-  bool canControl() {
-    if (_session == null) return true; // Not in session, can control
-    if (_session!.controlMode == ControlMode.anyone) return true;
-    return isHost;
-  }
-
-  /// Set the current media (host only) and broadcast to guests
-  ///
-  /// Call this when the host starts playing new content.
-  /// Guests will receive a media switch notification and should navigate.
-  void setCurrentMedia({required String ratingKey, required ServerId serverId, required String mediaTitle}) {
-    if (!isHost || _session == null || _peerService == null) {
-      appLogger.w('WatchTogether: Cannot set media - not host or not in session');
-      return;
-    }
-
-    appLogger.d('WatchTogether: Host setting current media: $mediaTitle (ratingKey: $ratingKey)');
-
-    // Update session with new media info
-    _session = _session!.copyWith(mediaRatingKey: ratingKey, mediaServerId: serverId, mediaTitle: mediaTitle);
-
-    // The controller broadcasts the new media epoch in its playback state.
-    _controller?.setCurrentMedia(ratingKey: ratingKey, serverId: serverId, mediaTitle: mediaTitle);
-
-    notifyListeners();
-  }
-
-  /// Notify guests that host is exiting the video player
-  ///
-  /// Call this from video player dispose when host exits.
-  void notifyHostExitedPlayer() {
-    if (!isHost || _session == null || _peerService == null) {
-      return;
-    }
-
-    appLogger.d('WatchTogether: Host exiting player, notifying guests');
-
-    _peerService!.broadcast(SyncMessage.hostExitedPlayer(peerId: _peerService!.myPeerId));
-  }
-
-  /// Handle host exited player message (guest only)
-  void _handleHostExitedPlayer() {
-    if (isHost) return; // Host doesn't need to handle their own exit
-
-    appLogger.d('WatchTogether: Host exited player, callback set: ${onHostExitedPlayer != null}');
-
-    _clearCurrentPlaybackSnapshot();
-
-    // Clear the player callback BEFORE popping so that any mediaSwitch message
-    // arriving during the pop animation routes to MainScreen's handler instead
-    // of the dying VideoPlayerScreen.
-    onPlayerMediaSwitched = null;
-    notifyListeners();
-
-    // Trigger callback for the app to navigate guest out of player
-    if (onHostExitedPlayer != null) {
-      onHostExitedPlayer!.call();
-    } else {
-      appLogger.w('WatchTogether: onHostExitedPlayer callback not set!');
-    }
-  }
-
-  /// Start a grace period for host reconnection (guest only)
-  void _startHostReconnectGracePeriod() {
-    _cancelHostReconnectGracePeriod();
-    _isWaitingForHostReconnect = true;
-    appLogger.d('WatchTogether: Host disconnected, waiting 15s for reconnection');
-    notifyListeners();
-
-    _hostReconnectTimer = Timer(const Duration(seconds: 15), () {
-      if (_isWaitingForHostReconnect) {
-        appLogger.d('WatchTogether: Host reconnect grace period expired');
-        _isWaitingForHostReconnect = false;
-        _recoverableTransportError = null;
-        _session = _session?.copyWith(state: SessionState.error, errorMessage: 'Host left the session');
-        onHostExitedPlayer?.call();
-        notifyListeners();
-      }
-    });
-  }
-
-  /// Cancel host reconnect grace period
-  void _cancelHostReconnectGracePeriod() {
-    _hostReconnectTimer?.cancel();
-    _hostReconnectTimer = null;
-    if (_isWaitingForHostReconnect) {
-      _isWaitingForHostReconnect = false;
-      appLogger.d('WatchTogether: Host reconnected, grace period cancelled');
-      notifyListeners();
-    }
-  }
-
   @override
   void dispose() {
-    if (_disposed) return;
     _disposed = true;
-    final peerService = _detachLocalSession(announceLeave: true);
-    unawaited(_participantEventController.close());
+    _player?.adapter.release();
+    _player = null;
+    unawaited(_closeParty());
+    unawaited(_notices.close());
     super.dispose();
-    if (peerService != null) {
-      unawaited(
-        _finishPeerTeardown(peerService, release: true).catchError((Object error, StackTrace stackTrace) {
-          appLogger.e('WatchTogether: Failed to release session during dispose', error: error, stackTrace: stackTrace);
-        }),
-      );
-    }
   }
 }
 
-/// Type of participant event
-enum ParticipantEventType { joined, left, paused, resumed, seeked, buffering, needsUpdate, resumedWithout }
-
-/// Event emitted when a participant joins or leaves
-class ParticipantEvent {
-  final String displayName;
-  final ParticipantEventType type;
-
-  const ParticipantEvent({required this.displayName, required this.type});
+/// [name] as an Open Watch Party display name: 1 to 32 code points of
+/// protocol text; "Plezy" when nothing is left.
+String _sanitizedName(String name) {
+  final text = descriptorText(name);
+  if (text == null) return 'Plezy';
+  final kept = String.fromCharCodes(text.runes.take(32)).trim();
+  return kept.isEmpty ? 'Plezy' : kept;
 }
+
+enum _Away { background, vehicle, profileSelection }

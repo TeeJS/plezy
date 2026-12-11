@@ -1,218 +1,308 @@
 part of '../../video_player_screen.dart';
 
+/// The player's side of Watch Together: one [PlezyPlayerAdapter] per file the
+/// player opened, handed to the room, and the user's presses routed to the
+/// room while it drives this player.
 extension _VideoPlayerWatchTogetherMethods on VideoPlayerScreenState {
-  /// Whether an active Watch Together session owns playback starts: media is
-  /// opened paused and the sync layer coordinates the (group) start.
+  /// The room, when this user is in one and this screen can take part: Live
+  /// TV never does.
+  WatchTogetherProvider? _watchTogetherRoom() {
+    final watchTogether = _watchTogetherProvider;
+    if (widget.isLive || watchTogether == null || !watchTogether.isInSession) return null;
+    return watchTogether;
+  }
+
+  /// The room, while it drives this screen's player.
+  WatchTogetherProvider? _followedRoom() {
+    final watchTogether = _watchTogetherProvider;
+    final adapter = _wtAdapter;
+    if (watchTogether == null || adapter == null || !watchTogether.follows(adapter)) return null;
+    return watchTogether;
+  }
+
+  /// The room starts this open, so it opens paused: a host's file waits for
+  /// everyone once shared, and a guest's for the room.
   bool _watchTogetherOwnsPlaybackStart() {
-    if (_isOfflinePlayback || widget.isLive) return false;
-    return _activeWatchTogetherSession() != null;
+    final room = _watchTogetherRoom();
+    if (room == null || !room.isConnected) return false;
+    if (room.isHost) return _roomCanGetOpenedFile();
+    return _wtRoomOpen || _followedRoom() != null;
   }
 
-  /// Attach player to Watch Together session for playback sync.
-  ///
-  /// [startupHold] delays sync readiness until platform startup gates (e.g.
-  /// the Android frame-rate switch) release.
-  void _attachToWatchTogetherSession({Future<void>? startupHold}) {
-    try {
-      final watchTogether = context.read<WatchTogetherProvider>();
-      _watchTogetherProvider = watchTogether; // Store reference for use in dispose
-      final serverId = _currentMetadata.serverId;
-      if (watchTogether.isInSession && player != null && serverId != null) {
-        watchTogether.attachPlayer(
-          player!,
-          ratingKey: _currentMetadata.id,
-          serverId: serverId,
-          mediaTitle: _currentMetadata.displayTitle,
-          hasFirstFrame: _hasFirstFrame.value,
-          startupHold: startupHold,
-          // Sync-issued seeks ride the screen's seek path so Plex transcode
-          // restarts keep working for out-of-buffer targets.
-          remoteSeek: _seekPlayback,
-        );
-        appLogger.d('WatchTogether: Player attached for sync');
+  /// Whether the room can get the file the player has open: a stream, or a
+  /// download of a server that is online now. A download is the server's
+  /// file, so the room shares the server's copy of it.
+  bool _roomCanGetOpenedFile() => !_isOfflinePlayback || _getOnlineMediaServerClient(context) != null;
 
-        // If guest, handle mediaSwitch internally for proper navigation context
-        if (!watchTogether.isHost) {
-          watchTogether.onPlayerMediaSwitched = _handlePlayerMediaSwitch;
-        }
-      }
-    } catch (e) {
-      // Watch together provider not available or not in session - non-critical
-      appLogger.d('Could not attach player to watch together', error: e);
+  /// The room sets the rate, not the item's remembered speed.
+  bool _watchTogetherOwnsPlaybackRate() => _watchTogetherOwnsPlaybackStart();
+
+  /// Without control of a room that drives this player, presses do nothing.
+  bool _canControlPlayback() => !_shuttingDown && (_followedRoom()?.canControl ?? true);
+
+  /// Another item replaces the room's media for everyone: host only.
+  bool _canNavigateMediaItems() => !_shuttingDown && (_followedRoom()?.isHost ?? true);
+
+  /// Registers this screen as the player the room switches and closes.
+  void _registerWithWatchTogether() {
+    final watchTogether = _watchTogetherProvider;
+    if (watchTogether == null) return;
+    watchTogether.registerPlayer(
+      this,
+      WatchPlayerHooks(
+        openInPlace: _openRoomCopyInPlace,
+        exitPlayer: _exitPlayerForRoom,
+        mediaEnded: _onRoomMediaEnded,
+      ),
+    );
+  }
+
+  /// The file the player has open, as the room knows it. A room's copy that
+  /// names this item without a version (the server listed none when it was
+  /// found) stands for whichever version opened. A download's session lists
+  /// no versions; the item's own list names the one on disk.
+  WatchCopy? _openedWatchCopy() {
+    if (widget.isLive) return null;
+    final session = _playbackSession;
+    final metadata = session?.metadata ?? _currentMetadata;
+    if (metadata.serverId == null) return null;
+    final sessionVersions = session?.availableVersions ?? const <MediaVersion>[];
+    final versions = sessionVersions.isNotEmpty ? sessionVersions : metadata.mediaVersions ?? const <MediaVersion>[];
+    final index = session?.mediaIndex ?? -1;
+    final sourceId = session?.mediaSourceId;
+    final version = index >= 0 && index < versions.length
+        ? versions[index]
+        : versions.where((v) => sourceId != null && v.id == sourceId).firstOrNull;
+    final opened = WatchCopy.of(metadata, version);
+    final roomRef = _watchTogetherProvider?.roomCopy?.ref;
+    if (roomRef != null &&
+        roomRef.serverId == opened.serverId &&
+        roomRef.itemId == opened.itemId &&
+        (roomRef.versionId.isEmpty || opened.versionId.isEmpty)) {
+      return roomRef;
     }
+    return opened;
   }
 
-  /// Detach player from Watch Together session (the user is leaving the
-  /// player, which ends the shared media epoch).
-  void _detachFromWatchTogetherSession() {
-    try {
-      final watchTogether = _watchTogetherProvider ?? context.read<WatchTogetherProvider>();
-      if (watchTogether.isInSession) {
-        watchTogether.detachPlayer(exiting: true);
-        appLogger.d('WatchTogether: Player detached');
+  /// The room's commands act on the player directly; none of them may come
+  /// back to the room as the user's press.
+  PlayerCommands _watchTogetherCommands(Player currentPlayer) => PlayerCommands(
+    play: () async {
+      if (!automotivePlaybackAllowedNow()) throw StateError('playback is restricted while driving');
+      if (_playbackHeldForProfileSelection) throw StateError('playback is held for profile selection');
+      await _playWithPlaybackIntent(currentPlayer);
+    },
+    pause: () => _pauseWithPlaybackIntent(currentPlayer),
+    seek: (position) => _performSeekPlayback(position),
+    setRate: (rate) => currentPlayer.setRate(rate),
+  );
+
+  /// Hands the file the player just committed to the room. The adapter of an
+  /// earlier open of the same file in the same player stays (a quality or
+  /// track reload); any other open gets a new one. [startupHold] keeps the
+  /// room waiting while the screen still prepares the file.
+  void _bindWatchTogether({Future<void>? startupHold}) {
+    final watchTogether = _watchTogetherProvider;
+    final currentPlayer = player;
+    final roomOpen = _wtRoomOpen;
+    _wtRoomOpen = false;
+    if (watchTogether == null || currentPlayer == null || _shuttingDown) return;
+    final copy = _openedWatchCopy();
+    final previous = _wtAdapter;
+    if (copy == null) {
+      if (previous != null) {
+        _wtAdapter = null;
+        unawaited(watchTogether.playerClosed(previous, continuing: true));
       }
-      watchTogether.onPlayerMediaSwitched = null; // Always clear player callback
-    } catch (e) {
-      // Non-critical
-      appLogger.d('Could not detach player from watch together', error: e);
+      return;
     }
+    if (previous != null && identical(previous.player, currentPlayer) && previous.copy == copy) {
+      if (startupHold != null) previous.hold(startupHold);
+      watchTogether.playerChanged(previous);
+      return;
+    }
+    final adapter = PlezyPlayerAdapter(
+      player: currentPlayer,
+      copy: copy,
+      commands: _watchTogetherCommands(currentPlayer),
+    );
+    if (startupHold != null) adapter.hold(startupHold);
+    _wtAdapter = adapter;
+    watchTogether.playerOpened(adapter, shareable: _roomCanGetOpenedFile(), roomLaunch: roomOpen);
   }
 
-  /// The active Watch Together session, or null when not in one (or the
-  /// provider is unavailable).
-  WatchTogetherProvider? _activeWatchTogetherSession() {
+  /// Keeps the room waiting until [until] completes: the player is busy with
+  /// the file (a reload, a display-mode switch), and the room's commands wait
+  /// for it.
+  void _holdWatchTogether(Future<void> until) => _wtAdapter?.hold(until);
+
+  /// Runs [body], which drives the player itself (the display measurement,
+  /// the hold around a display switch), with the room held off so it neither
+  /// counts the player ready nor commands it meanwhile.
+  Future<void> _withWatchTogetherHeld(Future<void> Function() body) {
+    final done = Completer<void>();
+    _holdWatchTogether(done.future);
+    return Future<void>.sync(body).whenComplete(done.complete);
+  }
+
+  /// The player is going away; a host's media stops for everyone unless
+  /// [continuing]. Completes once the room no longer commands the player.
+  Future<void> _releaseWatchTogether({required bool continuing}) {
+    final watchTogether = _watchTogetherProvider;
+    final adapter = _wtAdapter;
+    _wtAdapter = null;
+    _wtRoomOpen = false;
+    if (watchTogether == null) return Future<void>.value();
+    watchTogether.unregisterPlayer(this);
+    if (adapter != null) _wtReleased = watchTogether.playerClosed(adapter, continuing: continuing);
+    // A car's restriction, the background and the profile picker belonged to
+    // this player (their release never comes once it closed); the next one
+    // starts fresh.
+    watchTogether.setVehicleRestricted(false);
+    watchTogether.setBackgrounded(false);
+    watchTogether.setAwaitingProfileSelection(false);
+    return _wtReleased ?? Future<void>.value();
+  }
+
+  /// The file failed to play for good. The room stops commanding this
+  /// player and counting on it: it would seek the dead file every couple of
+  /// seconds and hold everyone for it. The room keeps its media, so the user
+  /// can join again from the Watch Together screen; a retry binds anew.
+  void _detachWatchTogetherAfterFailure() {
+    final watchTogether = _watchTogetherProvider;
+    final adapter = _wtAdapter;
+    _wtAdapter = null;
+    _wtRoomOpen = false;
+    if (watchTogether == null || adapter == null) return;
+    _wtReleased = watchTogether.playerClosed(adapter, continuing: true);
+  }
+
+  /// A user's play, pause or toggle. While the room drives this player, the
+  /// press goes to the room, which then commands the player.
+  Future<void> _transportIntent(Player currentPlayer, TransportCommand command) {
+    final room = _followedRoom();
+    if (room != null) {
+      final play = switch (command) {
+        TransportCommand.play => true,
+        TransportCommand.pause => false,
+        TransportCommand.toggle => !currentPlayer.state.playing,
+      };
+      // Under the profile picker a press must not start the room for
+      // everyone either; the wrappers below keep this player paused.
+      if (play && _playbackHeldForProfileSelection) return _playWithPlaybackIntent(currentPlayer);
+      if (play ? room.play() : room.pause()) {
+        _playbackIntentShouldPlay = play;
+        return Future<void>.value();
+      }
+    }
+    return switch (command) {
+      TransportCommand.play => _playWithPlaybackIntent(currentPlayer),
+      TransportCommand.pause => _pauseWithPlaybackIntent(currentPlayer),
+      TransportCommand.toggle => _playOrPauseWithPlaybackIntent(currentPlayer),
+    };
+  }
+
+  /// Applies a user-chosen rate. While the room drives this player the room
+  /// takes it, and everyone plays at it. Every deliberate rate change (speed
+  /// sheet, keyboard, long-press 2x, media controls) goes through here.
+  Future<void> _setPlaybackRate(double rate) {
+    final currentPlayer = player;
+    if (!mounted || currentPlayer == null) return Future<void>.value();
+    if (_followedRoom()?.setRate(rate) == true) return Future<void>.value();
+    final generation = _transitionGate.generation;
+    final operation = ++_userRateOperation;
+    final previous = _userRateMutation;
+    final mutation = () async {
+      await previous.catchError((Object error) {
+        appLogger.w('Previous playback rate change failed', error: error);
+      });
+      if (!_isCurrentPlaybackGeneration(generation, currentPlayer) || operation != _userRateOperation) return;
+      await currentPlayer.setRate(rate);
+    }();
+    _userRateMutation = mutation;
+    return mutation;
+  }
+
+  /// The room switches this player to [copy]: in place, or by replacing the
+  /// screen when it can't reload (Live TV, no player yet) or plays from the
+  /// offline library, which opens downloads only. Returns whether the file
+  /// is opening; the room binds it once it opened.
+  Future<bool> _openRoomCopyInPlace(WatchCopy copy) async {
+    if (!mounted || _shuttingDown) return false;
+    if (_wtAdapter?.copy == copy) return true;
+    final metadata = copy.item ?? await _fetchRoomItem(copy);
+    if (metadata == null || !mounted || _shuttingDown) return false;
+    if (_watchTogetherProvider?.roomCopy?.ref != copy) return false;
+    appLogger.d('WatchTogether: opening the room\'s file ${metadata.displayTitle}');
+    if (player == null || widget.isLive || _offlineLibraryMode) {
+      unawaited(_replaceScreenWithPlayer(metadata, watchTogetherCopy: copy));
+      return true;
+    }
+    // An auto-advance or another reload may still hold the player.
+    await _transitionGate.waitForIdle(() => mounted && !_shuttingDown);
+    if (!mounted || _shuttingDown || _watchTogetherProvider?.roomCopy?.ref != copy) return false;
+    final version = _versionOf(metadata, copy);
+    _wtRoomOpen = true;
+    final outcome = await _reloadMediaInPlace(
+      metadata: metadata,
+      selectedMediaIndex: version?.index ?? 0,
+      selectedMediaSourceId: version?.sourceId,
+      qualityPreset: _selectedQualityPreset,
+      preserveCurrentTrackSelection: false,
+      useCurrentAudioStreamSelection: false,
+      showErrorUi: false,
+      reason: 'watch together media switch',
+    );
+    if (!mounted) return false;
+    if (outcome == MediaReloadOutcome.rejected && player == null) {
+      _wtRoomOpen = false;
+      unawaited(_replaceScreenWithPlayer(metadata, watchTogetherCopy: copy));
+      return true;
+    }
+    if (outcome != MediaReloadOutcome.opened) _wtRoomOpen = false;
+    return outcome == MediaReloadOutcome.opened;
+  }
+
+  Future<MediaItem?> _fetchRoomItem(WatchCopy copy) async {
+    final client = context.read<MultiServerProvider>().getClientForServer(ServerId(copy.serverId));
+    if (client == null) return null;
     try {
-      final watchTogether = _watchTogetherProvider ?? context.read<WatchTogetherProvider>();
-      return watchTogether.isInSession ? watchTogether : null;
-    } catch (_) {
+      return await client.fetchItem(copy.itemId);
+    } catch (e, stackTrace) {
+      appLogger.w('WatchTogether: could not fetch ${copy.itemId}', error: e, stackTrace: stackTrace);
       return null;
     }
   }
 
-  /// Playback intent is guest-controllable only when the active room permits
-  /// it. Outside a room, the local screen remains authoritative.
-  bool _canControlPlayback() => _activeWatchTogetherSession()?.canControl() ?? true;
+  /// The index and source id of [copy]'s version among [metadata]'s.
+  ({int index, String? sourceId})? _versionOf(MediaItem metadata, WatchCopy copy) =>
+      watchTogetherVersionOf(metadata, copy);
 
-  /// Choosing another queue item or episode is host-only in every room mode.
-  bool _canNavigateMediaItems() => _activeWatchTogetherSession()?.isHost ?? true;
-
-  /// Notify watch together session of current media change (host only)
-  /// If [metadata] is provided, uses that instead of _currentMetadata (for episode navigation)
-  void _notifyWatchTogetherMediaChange({MediaItem? metadata}) {
-    final targetMetadata = metadata ?? _currentMetadata;
-    try {
-      final watchTogether = context.read<WatchTogetherProvider>();
-      if (watchTogether.isHost && watchTogether.isInSession) {
-        watchTogether.setCurrentMedia(
-          ratingKey: targetMetadata.id,
-          serverId: ServerId(targetMetadata.serverId!),
-          mediaTitle: targetMetadata.displayTitle,
-        );
-      }
-    } catch (e) {
-      // Watch together provider not available or not in session - non-critical
-      appLogger.d('Could not notify watch together of media change', error: e);
-    }
+  /// The room stopped the media this guest followed: close the player.
+  void _exitPlayerForRoom() {
+    if (!mounted || _shuttingDown) return;
+    appLogger.d('WatchTogether: the room stopped its media; leaving the player');
+    unawaited(_exitPlayerRoute(navigateHome: false));
   }
 
-  void _notifyWatchTogetherSeek(Duration position) {
-    try {
-      final watchTogether = context.read<WatchTogetherProvider>();
-      if (watchTogether.isInSession) {
-        // Sync manager applies canControl checks; matching play/pause avoids timing gaps.
-        watchTogether.onLocalSeek(position);
-      }
-    } catch (e) {
-      appLogger.d('Could not notify watch together of seek', error: e);
-    }
+  /// The room's media reached its end while it drives this player: the item
+  /// is over wherever this player's own file stands. The host's completion
+  /// decides what plays next; a guest's waits for the host to share it.
+  void _onRoomMediaEnded(PlezyPlayerAdapter adapter) {
+    if (!mounted || _shuttingDown || !identical(_wtAdapter, adapter)) return;
+    appLogger.d('WatchTogether: the room\'s media ended');
+    _onVideoCompleted(true);
   }
 
-  /// Handle media switch from host (guest only) using the in-place reload
-  /// path. Returns whether the switch was handled; unhandled switches are
-  /// re-dispatched on the host's next state heartbeat.
-  Future<bool> _handlePlayerMediaSwitch(String ratingKey, ServerId serverId, String title) async {
-    if (!mounted) return false;
-    final switchKey = '$serverId:$ratingKey';
-
-    // Idempotent retry: already on the target with a settled player. Don't
-    // test identity mid-transition — _currentMetadata is set eagerly at
-    // reload start and can roll back on failure.
-    if (_playbackTransition == _PlaybackTransition.idle &&
-        player != null &&
-        _currentMetadata.id == ratingKey &&
-        _currentMetadata.serverId == serverId) {
-      _wtSwitchToastShownForKey = null;
-      return true;
-    }
-
-    appLogger.d('WatchTogether: Guest handling media switch to $title');
-
-    // Fetch metadata for the new episode. WatchTogether's sync transport is
-    // backend-neutral (sync_message.dart carries `ratingKey` + `serverId`
-    // over WebRTC); resolving the item is just a `fetchItem` on whichever
-    // backend the guest has registered for [serverId].
-    final multiServer = context.read<MultiServerProvider>();
-    final client = multiServer.getClientForServer(serverId);
-    if (client == null) {
-      appLogger.w('WatchTogether: Server $serverId not found for media switch');
-      _showSwitchFailureToastOnce(switchKey, t.watchTogether.guestSwitchUnavailable);
-      return false;
-    }
-
-    MediaItem? metadata;
-    try {
-      metadata = await client.fetchItem(ratingKey);
-    } catch (e, stackTrace) {
-      appLogger.w('WatchTogether: Could not fetch metadata for $ratingKey', error: e, stackTrace: stackTrace);
-    }
-    if (!mounted) return false;
-    if (metadata == null) {
-      appLogger.w('WatchTogether: Could not fetch metadata for $ratingKey');
-      _showSwitchFailureToastOnce(switchKey, t.watchTogether.guestSwitchFailed);
-      return false;
-    }
-
-    // The fetch can outlive the dispatch that requested it (slow server,
-    // host switching again, dispatcher timeout); reloading then would swap
-    // the live screen to stale media. Unhandled: the current key rides the
-    // next heartbeat.
-    final watchTogether = _activeWatchTogetherSession();
-    if (watchTogether == null ||
-        watchTogether.currentMediaRatingKey != ratingKey ||
-        watchTogether.currentMediaServerId != serverId) {
-      appLogger.d('WatchTogether: Skipping stale media switch to $ratingKey');
-      return false;
-    }
-
-    if (player == null || widget.isLive) {
-      // Route replacement: report handled at initiation — the navigation
-      // future only completes when the pushed route pops.
-      unawaited(_replaceScreenWithPlayer(metadata));
-      return true;
-    }
-
-    // fetchItem populates mediaVersions, so the saved preference resolves to
-    // a verified index/id here rather than a raw stored index.
-    final savedVersion = await resolveSavedMediaVersionFor(metadata);
-    final outcome = await _reloadMediaInPlace(
-      metadata: metadata,
-      selectedMediaIndex: savedVersion?.index ?? 0,
-      selectedMediaSourceId: savedVersion?.sourceId,
-      preferredVersionSignature: savedVersion?.signature,
-      qualityPreset: _selectedQualityPreset,
-      preserveCurrentTrackSelection: false,
-      useCurrentAudioStreamSelection: false,
-      showErrorUi: false, // the retry loop owns user feedback (once per key)
-      reason: 'watch together media switch',
-    );
-    if (!mounted) return false;
-    if (outcome == _MediaReloadOutcome.rejected) {
-      if (player == null) {
-        unawaited(_replaceScreenWithPlayer(metadata));
-        return true;
-      }
-      // Busy transition (e.g. auto-advance racing the host switch) — not an
-      // error; the next heartbeat re-dispatches and converges once idle.
-      return false;
-    }
-    // failed (after rollback) and superseded land here too — trust only the
-    // committed identity.
-    final onTarget = _currentMetadata.id == ratingKey && _currentMetadata.serverId == serverId;
-    if (onTarget) {
-      // A success ends the failure episode for this key; a later failure to
-      // switch back here must toast again.
-      _wtSwitchToastShownForKey = null;
-    } else {
-      _showSwitchFailureToastOnce(switchKey, t.watchTogether.guestSwitchFailed);
-    }
-    return onTarget;
-  }
-
-  /// Toast a Watch Together switch failure at most once per media key (the
-  /// heartbeat retry loop calls the handler every few seconds).
-  void _showSwitchFailureToastOnce(String switchKey, String message) {
-    if (_wtSwitchToastShownForKey == switchKey) return;
-    _wtSwitchToastShownForKey = switchKey;
-    if (mounted) showAppSnackBar(context, message);
+  /// Pauses for something the environment forced on this user alone (a car
+  /// that forbids video). While the room drives this player, the room stops
+  /// waiting for this user instead of pausing for everyone, and catches the
+  /// player up once [VideoPlayerScreenState._handleCarRestrictionsChanged]
+  /// or the app's return lifts it. Returns whether the room owns the resume.
+  Future<bool> _pauseWithoutDisturbingTheRoom(Player currentPlayer) async {
+    final room = _followedRoom();
+    room?.setVehicleRestricted(true);
+    await _pauseWithPlaybackIntent(currentPlayer);
+    return room != null;
   }
 }

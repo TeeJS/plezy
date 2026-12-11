@@ -57,7 +57,7 @@ import wakelock_plus
     }
 
     let subtype = event.subtype
-    print("PlezyTvRemote: remote control event subtype=\(remoteControlSubtypeName(subtype))")
+    MpvLog.debug("PlezyTvRemote: remote control event subtype=\(remoteControlSubtypeName(subtype))")
     switch subtype {
     case .remoteControlPlay, .remoteControlPause, .remoteControlTogglePlayPause:
       sendPlayPauseEvent(source: "remote_control", detail: remoteControlSubtypeName(subtype))
@@ -80,7 +80,7 @@ import wakelock_plus
   }
 
   private func sendPlayPauseEvent(source: String, detail: String) {
-    print("PlezyTvRemote: intercepted play/pause source=\(source) detail=\(detail)")
+    MpvLog.debug("PlezyTvRemote: intercepted play/pause source=\(source) detail=\(detail)")
     tvRemoteChannel.sendMessage(["type": "play_pause", "source": source, "detail": detail])
   }
 
@@ -113,78 +113,83 @@ import wakelock_plus
 }
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    // Set the long-form profile before activation so Dolby capabilities are
-    // available before playback.
+    // Configure the long-form profile before playback. The media controls
+    // plugin claims the session when playback actually starts.
     do {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(
         .playback, mode: .default, policy: .longFormAudio, options: [])
-      try session.setActive(true)
     } catch {
-      print("Failed to configure long-form audio session: \(error)")
+      MpvLog.debug("Failed to configure long-form audio session: \(error)")
       do {
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
       } catch {
-        print("Failed to configure audio session: \(error)")
+        MpvLog.error("Failed to configure audio session: \(error)")
       }
     }
 
     application.beginReceivingRemoteControlEvents()
 
-    if let url = launchOptions?[UIApplication.LaunchOptionsKey.url] as? URL {
-      _ = SystemShelfPlugin.handleOpenURL(url)
-    }
-
-    if let r = self.registrar(forPlugin: "SharedPreferencesPlugin") {
-      SharedPreferencesPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "MpvPlayerPlugin") {
-      MpvPlayerPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "MpvAudioPlayerPlugin") {
-      MpvAudioPlayerPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "PackageInfoPlusPlugin") {
-      PackageInfoPlusPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "PathProviderPlugin") {
-      PathProviderPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "GamepadPlugin") {
-      GamepadPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "DeviceInfoPlusPlugin") {
-      DeviceInfoPlusPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "ConnectivityPlusPlugin") {
-      ConnectivityPlusPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "OsMediaControlsPlugin") {
-      OsMediaControlsPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "WakelockPlusPlugin") {
-      WakelockPlusPlugin.register(with: r)
-    }
-    if let r = self.registrar(forPlugin: "SystemShelfPlugin") {
-      SystemShelfPlugin.register(with: r)
-    }
-
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  override func application(
-    _ application: UIApplication,
-    open url: URL,
-    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-  ) -> Bool {
-    if SystemShelfPlugin.handleOpenURL(url) {
-      return true
+  // UIScene creates the storyboard's Flutter engine after application launch.
+  // Register plugins against that engine instead of creating a second one.
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    let pluginRegistry = engineBridge.pluginRegistry
+
+    if let r = pluginRegistry.registrar(forPlugin: "SharedPreferencesPlugin") {
+      SharedPreferencesPlugin.register(with: r)
     }
-    return super.application(application, open: url, options: options)
+    if let r = pluginRegistry.registrar(forPlugin: "MpvPlayerPlugin") {
+      MpvPlayerPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "MpvAudioPlayerPlugin") {
+      MpvAudioPlayerPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "PackageInfoPlusPlugin") {
+      PackageInfoPlusPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "PathProviderPlugin") {
+      PathProviderPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "GamepadPlugin") {
+      GamepadPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "DeviceInfoPlusPlugin") {
+      DeviceInfoPlusPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "ConnectivityPlusPlugin") {
+      ConnectivityPlusPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "OsMediaControlsPlugin") {
+      OsMediaControlsPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "WakelockPlusPlugin") {
+      WakelockPlusPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "SystemShelfPlugin") {
+      SystemShelfPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "DeepLinkPlugin") {
+      DeepLinkPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "AppIconPlugin") {
+      AppIconPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "VideoDecodeCapabilitiesPlugin") {
+      VideoDecodeCapabilitiesPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "ExternalPlayerPlugin") {
+      ExternalPlayerPlugin.register(with: r)
+    }
+    if let r = pluginRegistry.registrar(forPlugin: "InAppPurchasePlugin") {
+      InAppPurchasePlugin.register(with: r)
+    }
   }
 }

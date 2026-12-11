@@ -4,7 +4,7 @@ import UIKit
 import Flutter
 import XCTest
 
-@testable import Runner
+@testable import Plezy
 
 final class ControllablePropertyCore: MpvPlayerCoreBase {
   var nextResult: Result<Void, Error>?
@@ -44,6 +44,7 @@ final class RecordingMpvPlugin: MpvPluginShared {
 
   func setPlayerVisible(_ visible: Bool, restoreOnWindowVisible: Bool) {}
   func updatePlayerFrame() {}
+  func setPlayerVideoZoom(_ scale: Double) {}
 
   func didSetPauseProperty(value: String) {
     pauseHookValues.append(value)
@@ -54,12 +55,24 @@ final class RecordingLifecycleDelegate: MpvPlayerDelegate {
   private(set) var events: [String] = []
   private(set) var properties: [String] = []
 
-  func onPropertyChange(name: String, value: Any?) {
+  func onPropertyChange(name: String, value: Any?, sourceId: Int64?) {
     properties.append(name)
   }
 
   func onEvent(name: String, data: [String: Any]?) {
     events.append(name)
+  }
+}
+
+final class EventOrderRecorder: MpvPlayerDelegate {
+  private(set) var events: [(name: String, data: [String: Any]?)] = []
+  var onEndFile: (() -> Void)?
+
+  func onPropertyChange(name: String, value: Any?, sourceId: Int64?) {}
+
+  func onEvent(name: String, data: [String: Any]?) {
+    events.append((name, data))
+    if name == "end-file" { onEndFile?() }
   }
 }
 
@@ -90,6 +103,7 @@ final class RecordingPipDelegate: MpvPipDelegate {
   func pipSkip(byInterval seconds: Double, completion: @escaping () -> Void) { completion() }
   var isPipPlaying: Bool { true }
   var pipDuration: Double { 60 }
+  var pipPosition: Double { 0 }
 }
 
 final class ReleaseTrackingCore: MpvPlayerCoreBase {
@@ -101,12 +115,88 @@ final class ReleaseTrackingCore: MpvPlayerCoreBase {
   deinit { onDeinit() }
 }
 
+/// Stands in for `AVAudioSession` behind `MpvAudioSessionActivation`.
+final class RecordingAudioSession {
+  private let lock = NSLock()
+  private var recordedCalls: [String] = []
+  private var activatedOnMainThread = false
+  /// Held by `activate` until signalled, when set.
+  var activationGate: DispatchSemaphore?
+  /// Thrown by `activate`, after it is recorded, when set.
+  var activationError: Error?
+
+  var calls: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return recordedCalls
+  }
+
+  var didActivateOnMainThread: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return activatedOnMainThread
+  }
+
+  var session: MpvAudioSessionActivation.Session {
+    .init(
+      activate: { [self] in
+        activationGate?.wait()
+        lock.lock()
+        recordedCalls.append("activate")
+        activatedOnMainThread = Thread.isMainThread
+        lock.unlock()
+        if let activationError { throw activationError }
+      },
+      deactivate: { [self] in
+        lock.lock()
+        recordedCalls.append("deactivate")
+        lock.unlock()
+      }
+    )
+  }
+}
+
 final class MpvPlayerContractTests: XCTestCase {
   private let failure = NSError(
     domain: "MpvPlayerContractTests",
     code: 1,
     userInfo: [NSLocalizedDescriptionKey: "controlled failure"]
   )
+
+  func testSharedTransportEmitsSourceQualifiedPayloads() {
+    let plugin = RecordingMpvPlugin(core: nil)
+    plugin.nameToId["time-pos"] = 27
+    var messages: [Any?] = []
+    plugin.eventSink = { messages.append($0) }
+    let sourceId = Int64.max - 7
+
+    plugin.onPropertyChange(name: "time-pos", value: 12.5, sourceId: sourceId)
+    plugin.onPropertyChange(name: "time-pos", value: nil, sourceId: nil)
+    plugin.onEvent(
+      name: "playback-restart",
+      data: ["sourceId": sourceId, "positionSeconds": 12.5]
+    )
+
+    XCTAssertEqual(messages.count, 3)
+    guard
+      let sourcedProperty = messages[0] as? [Any?],
+      let preStartProperty = messages[1] as? [Any?],
+      let lifecycleEvent = messages[2] as? [String: Any],
+      let lifecycleData = lifecycleEvent["data"] as? [String: Any]
+    else {
+      return XCTFail("Expected property triples and a lifecycle event map")
+    }
+    XCTAssertEqual(sourcedProperty.count, 3)
+    XCTAssertEqual(sourcedProperty[0] as? Int, 27)
+    XCTAssertEqual(sourcedProperty[1] as? Double, 12.5)
+    XCTAssertEqual(sourcedProperty[2] as? Int64, sourceId)
+    XCTAssertEqual(preStartProperty.count, 3)
+    XCTAssertNil(preStartProperty[1])
+    XCTAssertNil(preStartProperty[2])
+    XCTAssertEqual(lifecycleEvent["name"] as? String, "playback-restart")
+    XCTAssertEqual(lifecycleData["sourceId"] as? Int64, sourceId)
+    XCTAssertEqual(lifecycleData["positionSeconds"] as? Double, 12.5)
+  }
 
   func testSharedSetPropertyMapsSuccessFailureMissingCoreAndInvalidArguments() {
     let core = ControllablePropertyCore()
@@ -173,6 +263,193 @@ final class MpvPlayerContractTests: XCTestCase {
     XCTAssertFalse(core.isPaused, "The accepted pause write must commit before completion")
   }
 
+  func testMpvContextsPreferAVFoundationOverAudioUnit() {
+    // ao_audiounit remixes 5.1/7.1 to stereo on AirPods (#2264); both the
+    // video and the music core must probe AVFoundation first. From iOS 26,
+    // ao_spatial precedes it and refuses everything but TrueHD and DTS-HD.
+    let core = MpvAudioPlayerCore()
+    XCTAssertTrue(core.initialize())
+    defer {
+      core.dispose()
+      core.queue.sync {}
+    }
+
+    let expected: String
+    if #available(iOS 26, *) {
+      expected = "spatial,avfoundation,audiounit"
+    } else {
+      expected = "avfoundation,audiounit"
+    }
+    XCTAssertEqual(try awaitGetProperty(core, name: "options/ao").get(), expected)
+  }
+
+  func testVideoContextActivatesTheAudioSessionOffTheMainThreadWithoutBlockingItsCaller() {
+    let session = RecordingAudioSession()
+    let gate = DispatchSemaphore(value: 0)
+    session.activationGate = gate
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    // Returns while the activation is still held: the main thread, where the
+    // player screen is opening, never waits for the audio server.
+    activation.contextWillBeCreated(activating: true)
+    XCTAssertEqual(session.calls, [])
+
+    gate.signal()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate"])
+    XCTAssertFalse(session.didActivateOnMainThread)
+  }
+
+  func testLastMpvContextDeactivatesTheAudioSessionAVideoContextActivated() {
+    // A video core whose open failed, or whose file had no audio, never opens
+    // the audio output that would deactivate the session.
+    let session = RecordingAudioSession()
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    activation.contextWillBeCreated(activating: true)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "deactivate"])
+
+    // Nothing is left to deactivate for a later music core.
+    activation.contextWillBeCreated(activating: false)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "deactivate"])
+  }
+
+  func testAudioSessionStaysActiveWhileAnotherMpvContextIsAlive() {
+    let session = RecordingAudioSession()
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    // A video core replaced by another: the old one is destroyed after the
+    // new one exists.
+    activation.contextWillBeCreated(activating: true)
+    activation.contextWillBeCreated(activating: true)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "activate"])
+
+    // Music started while the video core was still being torn down must not
+    // have its session deactivated under it.
+    activation.contextWillBeCreated(activating: false)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "activate"])
+
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "activate", "deactivate"])
+  }
+
+  func testMusicContextsLeaveTheAudioSessionToMpv() {
+    // A music core can exist long before it plays; activating for it would
+    // stop other apps' audio with nothing to play.
+    let session = RecordingAudioSession()
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    activation.contextWillBeCreated(activating: false)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, [])
+  }
+
+  func testADeactivationQueuedBehindAnActivationSparesAContextCreatedSince() {
+    // A video core torn down while its activation still waits on the audio
+    // server, and music started before that activation returns: the music
+    // core's output may already have activated the session itself.
+    let session = RecordingAudioSession()
+    let gate = DispatchSemaphore(value: 0)
+    session.activationGate = gate
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    activation.contextWillBeCreated(activating: true)
+    activation.contextWasDestroyed()
+    activation.contextWillBeCreated(activating: false)
+    gate.signal()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate"])
+
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate", "deactivate"])
+  }
+
+  func testAFailedActivationLeavesTheSessionToWhoeverActivatedIt() {
+    // During a call, say: whatever activates the session later (mpv's audio
+    // output, the media controls) deactivates it too.
+    let session = RecordingAudioSession()
+    session.activationError = failure
+    let activation = MpvAudioSessionActivation(session: session.session)
+
+    activation.contextWillBeCreated(activating: true)
+    activation.contextWasDestroyed()
+    activation.queue.sync {}
+    XCTAssertEqual(session.calls, ["activate"])
+  }
+
+  func testVideoCoreActivatesTheAudioSessionBeforeItsFirstFileAndStillPlays() throws {
+    let audioSession = AVAudioSession.sharedInstance()
+    // As the app delegate leaves it at launch.
+    try audioSession.setCategory(.playback, mode: .default)
+
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let core = MpvPlayerCore()
+    XCTAssertTrue(core.initialize(in: window))
+    let file = FileManager.default.temporaryDirectory
+      .appendingPathComponent("plezy-silence-\(UUID().uuidString).wav")
+    defer {
+      core.dispose()
+      // Waited for on the run loop: a video core's teardown may need the
+      // main thread.
+      let destroyed = expectation(description: "core destroyed")
+      core.queue.async { destroyed.fulfill() }
+      wait(for: [destroyed], timeout: 10)
+      MpvAudioSessionActivation.shared.queue.sync {}
+      // The process-wide session as the app delegate leaves it, for the tests after this one.
+      try? audioSession.setCategory(.playback, mode: .default)
+      try? FileManager.default.removeItem(at: file)
+    }
+
+    // No file is loaded, so mpv has opened no audio output: the mode the
+    // output would set can only come from the core's own activation.
+    MpvAudioSessionActivation.shared.queue.sync {}
+    XCTAssertEqual(audioSession.category, .playback)
+    XCTAssertEqual(audioSession.mode, .moviePlayback)
+
+    // The output's own activation, on a session that is already active.
+    try silentWav(seconds: 30).write(to: file)
+    core.command(["loadfile", file.path])
+    XCTAssertSuccess(awaitProperty(core, name: "pause", value: "no"))
+    // time-pos is unavailable until the file has loaded.
+    var position = 0.0
+    let deadline = Date().addingTimeInterval(10)
+    while position < 0.5, Date() < deadline {
+      pump(0.25)
+      if case .success(let value?) = awaitGetProperty(core, name: "time-pos") {
+        position = Double(value) ?? 0
+      }
+    }
+    XCTAssertEqual(try awaitGetProperty(core, name: "current-ao").get(), "avfoundation")
+    XCTAssertGreaterThanOrEqual(position, 0.5)
+  }
+
+  func testMpvContextsKeepAConstantTitle() {
+    // mpv's default title is a `media-title` expansion redone on every OSD
+    // update, for a window and an audio stream name iPhone and iPad lack.
+    // The video and the music core share this context setup.
+    let core = MpvAudioPlayerCore()
+    XCTAssertTrue(core.initialize())
+    defer {
+      core.dispose()
+      core.queue.sync {}
+    }
+
+    XCTAssertEqual(try awaitGetProperty(core, name: "options/title").get(), "mpv")
+    XCTAssertEqual(try awaitGetProperty(core, name: "title").get(), "mpv")
+  }
+
   func testPauseIntentUpdatesCacheBeforeAsyncWriteCompletes() {
     let core = MpvAudioPlayerCore()
     XCTAssertTrue(core.initialize())
@@ -200,6 +477,42 @@ final class MpvPlayerContractTests: XCTestCase {
     XCTAssertFalse(core.isPaused, "The public pause intent must be visible before the native write completes")
     releaseQueue.signal()
     wait(for: [completion], timeout: 2)
+  }
+
+  // ao_avfoundation queues seconds of audio filtered at the old speed. A Watch
+  // Together room pauses, changes its rate and plays; playback must run at the
+  // new rate from the paused position, not drift off while that queue drains.
+  //
+  // Unflushed, mpv's audio clock drops by that queue the moment the write
+  // lands, about 3 s on the iOS 26.5 simulator, and playback stays about 4 s
+  // behind. Each test checks the position right after the write, then the
+  // rate once output has restarted. One wall-clock span measured from before
+  // the restart kept failing CI even at 1.5 s: it also carries the restart
+  // itself, and the paused flush reads 0.5 s ahead until playback resumes.
+  private let speedWriteJumpTolerance: TimeInterval = 1
+
+  func testSpeedWrittenWhilePausedTakesEffectOnPlay() throws {
+    let (core, file) = try startSilentPlayback()
+    defer { stopSilentPlayback(core, file: file) }
+
+    XCTAssertSuccess(awaitProperty(core, name: "pause", value: "yes"))
+    pump(0.5)
+    let pausedAt = try timePos(core)
+    XCTAssertSuccess(awaitProperty(core, name: "speed", value: "2"))
+    XCTAssertEqual(try timePos(core), pausedAt, accuracy: speedWriteJumpTolerance)
+    pump(0.5)
+    XCTAssertSuccess(awaitProperty(core, name: "pause", value: "no"))
+    try assertPlaysAtDoubleSpeed(core)
+  }
+
+  func testSpeedWrittenWhilePlayingTakesEffectAtOnce() throws {
+    let (core, file) = try startSilentPlayback()
+    defer { stopSilentPlayback(core, file: file) }
+
+    let changedFrom = try timePos(core)
+    XCTAssertSuccess(awaitProperty(core, name: "speed", value: "2"))
+    XCTAssertEqual(try timePos(core), changedFrom, accuracy: speedWriteJumpTolerance)
+    try assertPlaysAtDoubleSpeed(core)
   }
 
   func testOlderPauseReplyCannotOverwriteNewerUserIntent() {
@@ -329,7 +642,7 @@ final class MpvPlayerContractTests: XCTestCase {
     core.delegate = delegate
     let enqueueAndDispose = {
       core.dispatchDelegateEvent(name: "file-loaded", data: nil)
-      core.dispatchDelegateProperty(name: "time-pos", value: 1.0)
+      core.dispatchDelegateProperty(name: "time-pos", value: 1.0, sourceId: 7)
       XCTAssertTrue(core.beginDisposal())
     }
     if Thread.isMainThread {
@@ -377,6 +690,59 @@ final class MpvPlayerContractTests: XCTestCase {
     }
     wait(for: [completed], timeout: 2)
     XCTAssertEqual(completionCount, 1)
+  }
+
+  func testFailedOpenDeliversItsErrorLinesBeforeEndFileWhenTheEventQueueLags() {
+    let core = MpvAudioPlayerCore()
+    let recorder = EventOrderRecorder()
+    core.delegate = recorder
+    XCTAssertTrue(core.initialize())
+    defer {
+      core.dispose()
+      core.queue.sync {}
+    }
+
+    let missingFile = FileManager.default.temporaryDirectory
+      .appendingPathComponent("plezy-missing-\(UUID().uuidString).mkv").path
+    let events = eventsOfOpenFailingBehindHeldQueue(core, recorder: recorder, url: missingFile)
+
+    guard let endFile = events.firstIndex(where: { $0.name == "end-file" }) else {
+      return XCTFail("No end-file delivered")
+    }
+    XCTAssertEqual(events[endFile].data?["reason"] as? Int, Int(MPV_END_FILE_REASON_ERROR.rawValue))
+    XCTAssertTrue(
+      events[..<endFile].contains { isLogLine($0, level: "error", containing: "Failed to open") },
+      "The line explaining the failure must reach the delegate before the end-file"
+    )
+  }
+
+  func testBackgroundedCoreStillDeliversAFailedOpensWarningsAndErrorsOnly() {
+    let core = MpvAudioPlayerCore()
+    let recorder = EventOrderRecorder()
+    core.delegate = recorder
+    core.setBackgrounded(true)
+    XCTAssertTrue(core.initialize())
+    defer {
+      core.dispose()
+      core.queue.sync {}
+    }
+
+    let missingFile = FileManager.default.temporaryDirectory
+      .appendingPathComponent("plezy-missing-\(UUID().uuidString).mkv").path
+    let events = eventsOfOpenFailingBehindHeldQueue(core, recorder: recorder, url: missingFile)
+
+    guard let endFile = events.firstIndex(where: { $0.name == "end-file" }) else {
+      return XCTFail("No end-file delivered")
+    }
+    XCTAssertTrue(
+      events[..<endFile].contains { isLogLine($0, level: "error", containing: "Failed to open") },
+      "A failure while backgrounded must keep its explanation"
+    )
+    let levels = Set(events.compactMap { $0.name == "log-message" ? $0.data?["level"] as? String : nil })
+    XCTAssertTrue(
+      levels.isSubset(of: ["fatal", "error", "warn"]),
+      "Backgrounded, chattier lines stay native: \(levels)"
+    )
   }
 
   func testNormalizedPlaybackDelayStringsPassThroughUnchanged() {
@@ -468,6 +834,32 @@ final class MpvPlayerContractTests: XCTestCase {
     XCTAssertEqual(results, [true])
   }
 
+  func testPipStartWaitsOutTheTurnThatCreatedItsController() {
+    // AVKit drops a start issued in the turn that created its controller,
+    // with no delegate callback, while PiP already reads as possible (#3016).
+    let fake = FakePictureInPictureController()
+    var settle: (() -> Void)?
+    var retries: [() -> Void] = []
+    let controller = MpvPipController(
+      controller: fake,
+      readiness: { (true, true, true) },
+      retryScheduler: { retries.append($0) },
+      controllerSettles: { settle = $0 }
+    )
+    var results: [Bool] = []
+
+    controller.startPip { results.append($0) }
+    XCTAssertEqual(fake.startCount, 0, "A start in the creating turn never reports back")
+    XCTAssertEqual(retries.count, 1)
+
+    settle?()
+    retries[0]()
+    XCTAssertEqual(fake.startCount, 1)
+    controller.pictureInPictureWillStart()
+    controller.pictureInPictureDidStart()
+    XCTAssertEqual(results, [true])
+  }
+
   func testRepeatedAutoStartDuringCurrentControllerStartDoesNotRejectDidStart() {
     let fake = FakePictureInPictureController()
     let controller = MpvPipController(
@@ -517,24 +909,18 @@ final class MpvPlayerContractTests: XCTestCase {
     XCTAssertEqual(results, [false])
   }
 
-  func testPipTimeoutRecreatesControllerAndRejectsRetiredCallbacks() {
+  func testPipTimeoutKeepsTheLayersControllerForTheNextStart() {
+    // A second AVKit controller on the same layer crashes once the timed-out
+    // one is freed (AVSBDLPlayerControllerKey, #2884).
     let displayLayer = AVSampleBufferDisplayLayer()
-    let retired = FakePictureInPictureController()
-    let replacement = FakePictureInPictureController()
-    retired.isPictureInPicturePossible = true
-    replacement.isPictureInPicturePossible = true
+    let fake = FakePictureInPictureController()
     var timeouts: [() -> Void] = []
-    var replacementLayers: [AVSampleBufferDisplayLayer?] = []
     let controller = MpvPipController(
-      controller: retired,
+      controller: fake,
       sampleBufferDisplayLayer: displayLayer,
       readiness: { (true, true, true) },
       retryScheduler: { $0() },
-      startTimeoutScheduler: { timeouts.append($0) },
-      replacementControllerFactory: { layer in
-        replacementLayers.append(layer)
-        return replacement
-      }
+      startTimeoutScheduler: { timeouts.append($0) }
     )
     let delegate = RecordingPipDelegate()
     controller.delegate = delegate
@@ -542,42 +928,27 @@ final class MpvPlayerContractTests: XCTestCase {
     var results: [Bool] = []
 
     controller.startPip { results.append($0) }
-    XCTAssertEqual(retired.startCount, 1)
-    XCTAssertEqual(timeouts.count, 1)
-
     timeouts[0]()
     XCTAssertEqual(results, [false])
-    XCTAssertEqual(retired.stopCount, 1)
-    XCTAssertEqual(retired.automaticStartValues, [true, false])
-    XCTAssertEqual(replacementLayers.count, 1)
-    XCTAssertTrue(replacementLayers[0] === displayLayer)
-    XCTAssertEqual(replacement.automaticStartValues, [true])
+    XCTAssertEqual(fake.stopCount, 1)
+    XCTAssertEqual(fake.automaticStartValues, [true])
+
+    controller.pictureInPictureDidStart(from: fake)
+    XCTAssertEqual(fake.stopCount, 2, "A late start from the timed-out request must be stopped")
+    XCTAssertTrue(delegate.events.isEmpty)
 
     controller.startPip { results.append($0) }
-    XCTAssertEqual(replacement.startCount, 1)
+    XCTAssertEqual(fake.startCount, 2, "The next start must reuse the layer's controller")
     XCTAssertEqual(timeouts.count, 2)
 
-    controller.pictureInPictureWillStart(from: retired)
-    controller.pictureInPictureDidStart(from: retired)
-    controller.pictureInPictureFailedToStart(
-      from: retired,
-      error: NSError(domain: "late-retired-controller", code: 1)
-    )
-    controller.pictureInPictureDidStop(from: retired)
-    XCTAssertEqual(results, [false])
-    XCTAssertTrue(delegate.events.isEmpty)
-    XCTAssertEqual(retired.stopCount, 1)
-    XCTAssertEqual(
-      replacement.startCount,
-      1,
-      "A retired controller callback must not disturb the replacement's pending start"
-    )
-
-    controller.pictureInPictureWillStart(from: replacement)
-    controller.pictureInPictureDidStart(from: replacement)
+    controller.pictureInPictureWillStart(from: fake)
+    controller.pictureInPictureDidStart(from: fake)
     XCTAssertEqual(results, [false, true])
     XCTAssertEqual(delegate.events, ["willStart", "didStart"])
-    XCTAssertEqual(replacementLayers.count, 1)
+
+    timeouts[1]()
+    XCTAssertEqual(results, [false, true])
+    XCTAssertEqual(fake.stopCount, 2)
   }
 
   func testPipTeardownCancelsRetryAndLateWork() {
@@ -648,6 +1019,127 @@ final class MpvPlayerContractTests: XCTestCase {
     return results
   }
 
+  /// Opens `url` while `core`'s event queue is held and releases the queue
+  /// only once mpv has posted END_FILE, so the end-file and the lines logged
+  /// before it are all pending when the drain runs: the lag under which mpv
+  /// hands END_FILE out first. Returns the events delivered through the
+  /// end-file.
+  private func eventsOfOpenFailingBehindHeldQueue(
+    _ core: MpvPlayerCoreBase,
+    recorder: EventOrderRecorder,
+    url: String
+  ) -> [(name: String, data: [String: Any]?)] {
+    guard let observer = core.createClientForTesting() else {
+      XCTFail("No second mpv client")
+      return []
+    }
+    defer { mpv_destroy(observer) }
+
+    let queueHeld = expectation(description: "mpv queue held")
+    let releaseQueue = DispatchSemaphore(value: 0)
+    core.queue.async {
+      queueHeld.fulfill()
+      releaseQueue.wait()
+    }
+    wait(for: [queueHeld], timeout: 2)
+
+    let endFileDelivered = expectation(description: "end-file delivered")
+    endFileDelivered.assertForOverFulfill = false
+    recorder.onEndFile = { endFileDelivered.fulfill() }
+    core.command(["loadfile", url])
+    var endFilePosted = false
+    while !endFilePosted, let event = mpv_wait_event(observer, 5), event.pointee.event_id != MPV_EVENT_NONE {
+      endFilePosted = event.pointee.event_id == MPV_EVENT_END_FILE
+    }
+    releaseQueue.signal()
+    XCTAssertTrue(endFilePosted, "mpv never ended the file")
+    wait(for: [endFileDelivered], timeout: 5)
+    return recorder.events
+  }
+
+  private func isLogLine(
+    _ event: (name: String, data: [String: Any]?),
+    level: String,
+    containing text: String
+  ) -> Bool {
+    event.name == "log-message" && event.data?["level"] as? String == level
+      && (event.data?["text"] as? String)?.contains(text) == true
+  }
+
+  /// An audio core playing 30 s of silence through ao_avfoundation for three
+  /// seconds, long enough to fill the renderer's read-ahead.
+  private func startSilentPlayback() throws -> (MpvAudioPlayerCore, URL) {
+    let file = FileManager.default.temporaryDirectory
+      .appendingPathComponent("plezy-silence-\(UUID().uuidString).wav")
+    try silentWav(seconds: 30).write(to: file)
+    let core = MpvAudioPlayerCore()
+    XCTAssertTrue(core.initialize())
+    core.command(["loadfile", file.path])
+    XCTAssertSuccess(awaitProperty(core, name: "pause", value: "no"))
+    pump(3)
+    XCTAssertEqual(try awaitGetProperty(core, name: "current-ao").get(), "avfoundation")
+    XCTAssertGreaterThan(try timePos(core), 2)
+    return (core, file)
+  }
+
+  private func stopSilentPlayback(_ core: MpvAudioPlayerCore, file: URL) {
+    core.dispose()
+    core.queue.sync {}
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  /// Measures from a second after the caller's write or resume, once output
+  /// has restarted, over three seconds: time-pos advances in steps of up to a
+  /// second at 2x, so a shorter span reads well off the rate. Playback left at
+  /// 1x reads about 1.
+  private func assertPlaysAtDoubleSpeed(
+    _ core: MpvPlayerCoreBase,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) throws {
+    pump(1)
+    let startPosition = try timePos(core)
+    let startedAt = Date()
+    pump(3)
+    let rate = (try timePos(core) - startPosition) / Date().timeIntervalSince(startedAt)
+    XCTAssertEqual(rate, 2, accuracy: 0.5, "Playback rate after the speed write", file: file, line: line)
+  }
+
+  /// 48 kHz stereo 16-bit PCM silence.
+  private func silentWav(seconds: Int) -> Data {
+    let sampleRate = 48_000
+    let blockAlign = 4
+    let dataSize = seconds * sampleRate * blockAlign
+    var wav = Data()
+    func append<T: FixedWidthInteger>(_ value: T) {
+      withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) }
+    }
+    wav.append(contentsOf: Array("RIFF".utf8))
+    append(UInt32(36 + dataSize))
+    wav.append(contentsOf: Array("WAVEfmt ".utf8))
+    append(UInt32(16))
+    append(UInt16(1))
+    append(UInt16(2))
+    append(UInt32(sampleRate))
+    append(UInt32(sampleRate * blockAlign))
+    append(UInt16(blockAlign))
+    append(UInt16(16))
+    wav.append(contentsOf: Array("data".utf8))
+    append(UInt32(dataSize))
+    wav.append(Data(count: dataSize))
+    return wav
+  }
+
+  private func pump(_ seconds: TimeInterval) {
+    let elapsed = expectation(description: "\(seconds) s elapsed")
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { elapsed.fulfill() }
+    wait(for: [elapsed], timeout: seconds + 2)
+  }
+
+  private func timePos(_ core: MpvPlayerCoreBase) throws -> Double {
+    try XCTUnwrap(Double(try awaitGetProperty(core, name: "time-pos").get() ?? ""))
+  }
+
   private func awaitProperty(
     _ core: MpvPlayerCoreBase,
     name: String,
@@ -656,6 +1148,17 @@ final class MpvPlayerContractTests: XCTestCase {
     let completion = expectation(description: "set \(name)")
     var propertyResult: Result<Void, Error>?
     core.setPropertyAsync(name, value: value) {
+      propertyResult = $0
+      completion.fulfill()
+    }
+    wait(for: [completion], timeout: 2)
+    return propertyResult ?? .failure(failure)
+  }
+
+  private func awaitGetProperty(_ core: MpvPlayerCoreBase, name: String) -> Result<String?, Error> {
+    let completion = expectation(description: "get \(name)")
+    var propertyResult: Result<String?, Error>?
+    core.getPropertyAsync(name) {
       propertyResult = $0
       completion.fulfill()
     }
@@ -683,3 +1186,36 @@ final class MpvPlayerContractTests: XCTestCase {
     }
   }
 }
+
+#if compiler(>=6.4)
+  /// Built with the iOS 27 SDK, the app gets its video-only external-display
+  /// scene only for a registered scene accessory; iOS mirrors the device
+  /// without one (#2471).
+  final class ExternalDisplayAccessoryTests: XCTestCase {
+    @MainActor
+    func testRootViewControllerRegistersExternalDisplayAccessory() throws {
+      guard #available(iOS 27.0, *) else { throw XCTSkip("Scene accessories need iOS 27") }
+
+      let controller = try XCTUnwrap(
+        UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .filter { !ExternalDisplayManager.isExternalDisplayRole($0.session.role) }
+          .flatMap(\.windows)
+          .lazy.compactMap { $0.rootViewController as? PlezyFlutterViewController }
+          .first)
+      let registration = try XCTUnwrap(controller.externalDisplayAccessory as? UISceneAccessoryRegistration)
+      XCTAssertTrue(registration.isEnabled)
+    }
+
+    @MainActor
+    func testExternalDisplayAccessoryConfigurationUsesExternalDisplaySceneDelegate() throws {
+      guard #available(iOS 27.0, *) else { throw XCTSkip("Scene accessories need iOS 27") }
+
+      let configuration = ExternalDisplayManager.makeSceneAccessoryConfiguration()
+      XCTAssertEqual(configuration.name, "external-display")
+      XCTAssertEqual(configuration.role, .windowExternalDisplayNonInteractive)
+      XCTAssertTrue(configuration.sceneClass == UIWindowScene.self)
+      XCTAssertTrue(configuration.delegateClass == ExternalDisplaySceneDelegate.self)
+    }
+  }
+#endif

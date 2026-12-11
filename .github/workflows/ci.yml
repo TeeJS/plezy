@@ -20,7 +20,7 @@ on:
 
 env:
   # Only place this workflow names the SDK; .github/actions/setup-flutter-git pins the same release.
-  FLUTTER_VERSION: "3.44.0"
+  FLUTTER_VERSION: "3.47.1"
 
 jobs:
   analyze:
@@ -64,12 +64,12 @@ jobs:
       - name: Verify translation hygiene
         # Fork-only: the fork's Plex Watchlist strings are intentionally
         # English-only and rely on slang's `fallback_strategy: base_locale`
-        # (see slang.yaml) to serve English for the other 15 locales. The
+        # (see slang.yaml) to serve English for the other locales. The
         # cleanup pass instead requires every locale to declare every key and
         # fills the gaps with "", which slang emits verbatim — a blank
-        # Watchlist label in 15 languages. The unused-key scan still runs here.
-        # Restore the full check by dropping the repository branch once the
-        # watchlist strings are translated.
+        # Watchlist label in every other language. The unused-key scan still
+        # runs here. Restore the full check by dropping the repository branch
+        # once the watchlist strings are translated.
         run: |
           if [ "$GITHUB_REPOSITORY" = "edde746/plezy" ]; then
             python3 scripts/checks/clean_translations.py --check --strict
@@ -265,9 +265,6 @@ jobs:
       - name: Verify native formatting
         run: scripts/format_native.sh --check
 
-      - name: Verify Linux native acquisition and build plan
-        run: bash linux/packaging/build-libmpv_test.sh
-
   linux-native-test:
     name: Linux native reliability (${{ matrix.sanitizer }})
     runs-on: ubuntu-latest
@@ -330,7 +327,8 @@ jobs:
             mpv_property_result_contract_test \
             hdr_metadata_test \
             plane_geometry_test \
-            video_params_test
+            video_params_test \
+            plane_render_executor_test
 
       - name: Run Linux native reliability tests
         run: |
@@ -416,7 +414,9 @@ jobs:
 
       - name: Verify tvOS project wiring
         if: matrix.platform == 'tvOS'
-        run: ruby tvos/scripts/test_wire_mpv.rb
+        run: |
+          ruby tvos/scripts/test_wire_mpv.rb
+          ruby tvos/scripts/test_wire_top_shelf.rb
 
       - name: Select Apple test destination
         env:
@@ -640,7 +640,7 @@ jobs:
   linux-packages:
     name: Linux package smoke build
     if: ${{ inputs.build_linux_packages || github.event_name == 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -657,10 +657,10 @@ jobs:
           cache: true
           pub-cache: false
 
-      # The packaging deps, minus libmpv: this job builds it from source below,
-      # because the distro's is a different version with different windowing
-      # backends, and a package smoke-built against it cannot show that
-      # build-libmpv.sh still works or that the bundle it produces is coherent.
+      # The packaging deps, minus libmpv: that arrives prebuilt from mpv-build
+      # below. The dev packages still matter — they install the runtime
+      # libraries the pinned libmpv links (ass, pulse, pipewire, ...), which
+      # bundle-libs.sh resolves off the host into the bundle.
       - name: Install packaging dependencies
         run: |
           sudo apt-get update
@@ -671,28 +671,33 @@ jobs:
             libharfbuzz-dev libegl-dev libgl-dev libgnutls28-dev libpipewire-0.3-dev \
             libva-dev libxkbcommon-dev libpulse-dev libdbus-1-dev libdrm-dev \
             libdisplay-info-dev libgbm-dev libwayland-dev wayland-protocols liblcms2-dev libmujs-dev \
-            liblua5.2-dev rpm libarchive-tools imagemagick ruby-dev build-essential
+            liblua5.2-dev rpm libarchive-tools imagemagick ruby-dev build-essential \
+            zsync desktop-file-utils
           sudo gem install fpm --version 1.17.0 --no-document
 
-      # Keyed the same way build.yml keys it, so editing the script or its pinned
-      # inputs is what invalidates the cache - and this branch's whole point is
-      # that those edits get exercised somewhere.
-      - name: Cache libmpv build
+      # Keyed the same way build.yml keys it: the lock names the asset and its
+      # checksum, so editing the lock is what invalidates the cache.
+      - name: Cache libmpv prefix
         id: libmpv-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: libmpv-prefix
-          key: ci-libmpv-${{ runner.arch }}-${{ hashFiles('linux/packaging/build-libmpv.sh', 'linux/packaging/native-inputs.json') }}
+          key: ci-libmpv-${{ runner.arch }}-${{ hashFiles('mpv-build.lock.json') }}
 
-      - name: Build libmpv
+      # Same contract as build.yml: the script reads mpv-build.lock.json,
+      # downloads the linux asset for this arch, verifies its SHA-256, and
+      # extracts the prefix tree.
+      - name: Fetch libmpv
         if: steps.libmpv-cache.outputs.cache-hit != 'true'
-        run: bash linux/packaging/build-libmpv.sh
+        run: |
+          command -v zstd >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
+          python3 scripts/fetch_linux_libmpv.py --dest libmpv-prefix
 
-      # The windowing backends the runner depends on, read off the library the
-      # script just produced. The plane hands mpv MPV_RENDER_PARAM_WL_DISPLAY, so
-      # a libmpv without Wayland cannot find the VAAPI device and quietly decodes
-      # in software; X11 and VDPAU are gone with the texture path.
-      - name: Check the built libmpv's backends
+      # The windowing backends the runner depends on, read off the pinned
+      # library just extracted. The plane hands mpv MPV_RENDER_PARAM_WL_DISPLAY,
+      # so a libmpv without Wayland cannot find the VAAPI device and quietly
+      # decodes in software; X11 and VDPAU are gone with the texture path.
+      - name: Check the pinned libmpv's backends
         run: |
           LIB=$(find libmpv-prefix -name 'libmpv.so.2' | head -1)
           echo "== $LIB =="
@@ -763,6 +768,36 @@ jobs:
           tar -czf "$OUTPUT_DIR/plezy-linux-x64.tar.gz" -C "$BUNDLE_DIR" .
           echo "=== libmpv travelling in every artifact ==="
           ldd "$BUNDLE_DIR/lib/libmpv.so" | grep -iE 'wayland|libX11|vdpau' || echo '(none)'
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/packages
+
+      # Same bundle again, built the way build.yml builds the release AppImage.
+      - name: Build the AppImage
+        run: |
+          bash linux/packaging/fetch-appimage-tools.sh x64 "$RUNNER_TEMP/appimage"
+          APPIMAGETOOL="$RUNNER_TEMP/appimage/appimagetool" \
+          RUNTIME_FILE="$RUNNER_TEMP/appimage/runtime" \
+          bash linux/packaging/build-appimage.sh build/linux/x64/release/bundle x64 "$OUTPUT_DIR"
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/packages
+          UPDATE_REPO: ${{ github.repository }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+
+      # Gear Lever reads the embedded update information, downloads the release
+      # asset whose name is the .zsync's minus that suffix, and offers an update
+      # when the .zsync's SHA-1 differs from the installed file's. A mismatch
+      # here would mean every install sees an update that never goes away.
+      - name: Verify the AppImage's update information
+        run: |
+          APPIMAGE="$OUTPUT_DIR/plezy-linux-x64.AppImage"
+          readelf --string-dump=.upd_info --wide "$APPIMAGE" \
+            | grep -F "gh-releases-zsync|${GITHUB_REPOSITORY%/*}|${GITHUB_REPOSITORY#*/}|latest|plezy-linux-x64.AppImage.zsync"
+          ZSYNC_SHA1=$(grep -a -m1 '^SHA-1: ' "$APPIMAGE.zsync" | cut -d' ' -f2)
+          FILE_SHA1=$(sha1sum "$APPIMAGE" | cut -d' ' -f1)
+          if [[ "$ZSYNC_SHA1" != "$FILE_SHA1" ]]; then
+            echo "::error::the .zsync records SHA-1 $ZSYNC_SHA1 but the AppImage is $FILE_SHA1"
+            exit 1
+          fi
         env:
           OUTPUT_DIR: ${{ github.workspace }}/packages
 

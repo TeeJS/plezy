@@ -21,6 +21,7 @@ import '../../media/media_item.dart';
 import '../../media/stepped_seek.dart';
 import '../../media/media_server_client.dart';
 import '../../mixins/context_menu_tap_mixin.dart';
+import '../../mpv/mpv.dart';
 import '../../services/device_performance.dart';
 import '../../services/music/music_playback_service.dart';
 import '../../theme/mono_motion.dart';
@@ -40,6 +41,7 @@ import '../../widgets/music/repeat_mode.dart';
 import '../../widgets/optimized_media_image.dart';
 import '../../widgets/overlay_sheet.dart';
 import 'queue_sheet.dart';
+import '../../utils/error_message_utils.dart';
 
 /// Full-screen music player. Pushed via [openNowPlaying]; popping never
 /// touches playback — audio continues under the mini-player.
@@ -108,7 +110,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Surface playback failures while the screen is open — the service
       // already recovers (skip / stop) by itself.
       _errorsSub = service.errors.listen((error) {
-        if (mounted) showErrorSnackBar(context, t.messages.errorLoading(error: error.toString()));
+        if (!mounted) return;
+        // The init sentinel deliberately carries no prose, so `toString()`
+        // would put its class name in front of the user; it gets the same
+        // localized copy the video player shows.
+        showErrorSnackBar(
+          context,
+          error is PlayerInitializationException
+              ? t.messages.playbackFailed
+              : t.messages.errorLoading(error: localizedErrorReason(error)),
+        );
       });
     }
   }
@@ -230,6 +241,23 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
   }
 
+  /// Leaves the screen once the session has ended. Another screen (an artist
+  /// or album page, or the video that claimed audio) may have been pushed on
+  /// top meanwhile: popping would close that one, so a covered route removes
+  /// itself instead. The first route stays rather than strand an empty
+  /// navigator.
+  void _closeForIdle() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || route.isFirst || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+  }
+
   // -------------------------------------------------------------------
   // Build
   // -------------------------------------------------------------------
@@ -245,9 +273,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // empty player is a dead end, leave the screen.
       if (!_poppedForIdle) {
         _poppedForIdle = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && Navigator.canPop(context)) Navigator.pop(context);
-        });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _closeForIdle());
       }
       return Scaffold(backgroundColor: tk.bg, body: const SizedBox.expand());
     }

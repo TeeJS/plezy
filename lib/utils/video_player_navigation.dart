@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import '../media/ids.dart';
 
 import 'package:flutter/material.dart';
@@ -14,12 +15,17 @@ import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../watch_together/providers/watch_together_provider.dart';
+import '../watch_together/models/watch_copy.dart';
 import '../screens/video_player_screen.dart';
 import '../services/external_player_service.dart';
 import '../services/local_playback_history.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/settings_service.dart';
+import '../services/playback_launch_observer.dart';
+import '../services/playback_coordinator.dart';
+import '../services/music/music_playback_service.dart';
 import 'app_logger.dart';
+import 'dialogs.dart';
 import 'global_key_utils.dart';
 import 'platform_detector.dart';
 import 'download_version_utils.dart';
@@ -30,18 +36,67 @@ import '../i18n/strings.g.dart';
 
 const String kVideoPlayerRouteName = '/video_player';
 
-/// The route contract shared by VOD and Live TV playback.
+/// One video route per navigator, shared by VOD and Live TV.
 ///
-/// The stable route name drives player lifecycle observation, while the
-/// opaque zero-duration route prevents the underlying detail screen flashing
-/// during player startup and teardown.
-PageRouteBuilder<bool> buildVideoPlayerRoute({required WidgetBuilder builder}) {
-  return PageRouteBuilder<bool>(
-    settings: const RouteSettings(name: kVideoPlayerRouteName),
-    pageBuilder: (context, _, _) => builder(context),
-    transitionDuration: Duration.zero,
-    reverseTransitionDuration: Duration.zero,
-  );
+/// Commit through [push], not Navigator.push: a covered player still owns the
+/// native channel and must leave before another playback can take ownership.
+class VideoPlayerRoute extends PageRouteBuilder<bool> {
+  /// [joinsWatchTogether]: the player can take part in a Watch Together
+  /// room (video on demand, streamed or downloaded; not Live TV).
+  VideoPlayerRoute({required WidgetBuilder builder, this.joinsWatchTogether = false})
+    : super(
+        settings: const RouteSettings(name: kVideoPlayerRouteName),
+        pageBuilder: (context, _, _) => builder(context),
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+      );
+
+  // Reserve at route commit, not screen initState: another launch can arrive
+  // before the first frame. Navigator identity also isolates profile sessions.
+  static final _activeRoutes = Expando<VideoPlayerRoute>();
+  bool get isReplacingWithVideo => _isReplacingWithVideo;
+  bool _isReplacingWithVideo = false;
+  final bool joinsWatchTogether;
+
+  /// Whether a player that can take part in a Watch Together room replaces
+  /// this one. Consults the committed successor, not just the first
+  /// replacement: several launches can commit before this screen is disposed.
+  bool get replacedByWatchTogetherPlayer {
+    final owner = navigator;
+    if (!_isReplacingWithVideo || owner == null) return false;
+    final successor = _activeRoutes[owner];
+    return successor != this && successor?.isActive == true && successor!.joinsWatchTogether;
+  }
+
+  Future<bool?> push(NavigatorState navigator, {bool replaceCurrent = false}) {
+    final previous = _activeRoutes[navigator];
+    final replacingVideo = previous != null && previous.isActive;
+    if (replacingVideo) {
+      previous._isReplacingWithVideo = true;
+      dismissDialogsOwnedBy(previous);
+    }
+
+    final Future<bool?> result;
+    if (replacingVideo && !previous.isCurrent) {
+      // Unrelated covering routes are not part of the player session.
+      // Remove the exact old player, then put the new one above the cover.
+      navigator.removeRoute(previous, true);
+      result = navigator.push<bool>(this);
+    } else if (replacingVideo || replaceCurrent) {
+      result = navigator.pushReplacement<bool, bool>(this, result: true);
+    } else {
+      result = navigator.push<bool>(this);
+    }
+    _activeRoutes[navigator] = this;
+    return result;
+  }
+
+  @override
+  void dispose() {
+    final owner = navigator;
+    if (owner != null && identical(_activeRoutes[owner], this)) _activeRoutes[owner] = null;
+    super.dispose();
+  }
 }
 
 enum VideoPlayerRouteKind { vod, liveTv }
@@ -86,19 +141,14 @@ final class VideoPlayerLaunchIdentity {
   int get hashCode => Object.hash(globalKey, mediaIndex, mediaSourceId, selectedQualityPreset, isOffline, routeKind);
 }
 
-class VideoPlayerNavigationInFlightGuard {
-  final Set<VideoPlayerLaunchIdentity> _identities = <VideoPlayerLaunchIdentity>{};
-
-  bool tryStart(VideoPlayerLaunchIdentity identity) => _identities.add(identity);
-
-  void finish(VideoPlayerLaunchIdentity identity) => _identities.remove(identity);
-}
-
 class VideoPlayerActiveRouteGuard {
   Object? _owner;
   VideoPlayerLaunchIdentity? _identity;
 
   String? get activeGlobalKey => _identity?.globalKey;
+
+  /// The state that owns the active player route, if any.
+  Object? get owner => _owner;
 
   VideoPlayerLaunchIdentity? identityFor(Object owner) => identical(_owner, owner) ? _identity : null;
 
@@ -123,16 +173,9 @@ class VideoPlayerActiveRouteGuard {
   }
 }
 
-final _videoPlayerNavigationInFlightGuard = VideoPlayerNavigationInFlightGuard();
-
-class WatchTogetherPlaybackNavigationException implements Exception {
-  final String message;
-
-  const WatchTogetherPlaybackNavigationException(this.message);
-
-  @override
-  String toString() => message;
-}
+/// Launch identities currently between the duplicate check and the route
+/// push; a second launch of the same identity in that window is dropped.
+final _inFlightLaunches = <VideoPlayerLaunchIdentity>{};
 
 /// Series (keyed by grandparent) or standalone-item key under
 /// [SettingsService.mediaVersionPreferences], scoped by server — raw Plex
@@ -172,8 +215,10 @@ Future<void> saveMediaVersionPreferenceFor(
   MediaItem metadata, {
   required int index,
   required List<MediaVersion> versions,
+  void Function()? checkCurrent,
 }) async {
   final settingsService = await SettingsService.getInstance();
+  checkCurrent?.call();
   final pref = index >= 0 && index < versions.length
       ? MediaVersionPreference.forVersion(versions[index], index)
       : MediaVersionPreference(index: index, updatedAt: DateTime.now().millisecondsSinceEpoch);
@@ -181,6 +226,15 @@ Future<void> saveMediaVersionPreferenceFor(
     ..remove(_legacyMediaVersionPreferenceKey(metadata))
     ..[_mediaVersionPreferenceKey(metadata)] = pref;
   await settingsService.write(SettingsService.mediaVersionPreferences, _pruneMediaVersionPreferences(updated));
+}
+
+Future<void> resetSavedMediaVersionPreferenceFor(MediaItem metadata, {void Function()? checkCurrent}) async {
+  final settingsService = await SettingsService.getInstance();
+  checkCurrent?.call();
+  final updated = {...settingsService.read(SettingsService.mediaVersionPreferences)}
+    ..remove(_legacyMediaVersionPreferenceKey(metadata))
+    ..remove(_mediaVersionPreferenceKey(metadata));
+  await settingsService.write(SettingsService.mediaVersionPreferences, updated);
 }
 
 Map<String, MediaVersionPreference> _pruneMediaVersionPreferences(Map<String, MediaVersionPreference> prefs) {
@@ -211,6 +265,19 @@ Future<ResolvedMediaVersionPreference?> resolveSavedMediaVersionFor(MediaItem me
   if (index == null) return null;
   final version = versions[index];
   return (index: index, sourceId: version.id.isEmpty ? null : version.id, signature: version.signature);
+}
+
+/// The index and source id of [copy]'s version among [metadata]'s versions,
+/// for opening the Watch Together room's file; null when [copy] names no
+/// version or [metadata] doesn't list it (the viewer's own remembered version
+/// applies then).
+({int index, String? sourceId})? watchTogetherVersionOf(MediaItem metadata, WatchCopy copy) {
+  if (copy.versionId.isEmpty) return null;
+  final versions = metadata.mediaVersions ?? const <MediaVersion>[];
+  if (versions.isEmpty) return (index: 0, sourceId: copy.versionId);
+  final index = versions.indexWhere((v) => v.id == copy.versionId);
+  if (index < 0) return null;
+  return (index: index, sourceId: copy.versionId);
 }
 
 /// Navigates to the VideoPlayerScreen with instant transitions to prevent white flash.
@@ -248,12 +315,27 @@ Future<bool?> navigateToVideoPlayer(
   bool usePushReplacement = false,
   bool isOffline = false,
   bool resolveWatchState = true,
+  WatchCopy? watchTogetherCopy,
+  bool Function()? isLaunchCurrent,
+  Duration? initialPosition,
+  bool strictMediaSelection = false,
+  bool explicitStartPolicy = false,
+  PlaybackLaunchObserver? launchObserver,
 }) async {
+  final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
+  // A launch for the Watch Together room is stale once the room moved on.
+  bool launchCurrent() =>
+      (isLaunchCurrent?.call() ?? true) &&
+      (launchObserver?.isCurrent ?? true) &&
+      (watchTogetherCopy == null || watchTogether?.roomCopy?.ref == watchTogetherCopy);
+  if (!launchCurrent()) return null;
   if (resolveWatchState) {
     metadata = context.readFreshWatchState(metadata);
   }
   final navigator = Navigator.of(context);
+  final sourceRoute = ModalRoute.of(context);
   final downloadProvider = context.read<DownloadProvider>();
+  final launchMusic = launchObserver == null ? null : context.read<MusicPlaybackService>();
   // Use the manager-routed lookup so Jellyfin items don't trip the
   // Plex-only client. The player branches on the returned type internally.
   final manager = context.read<MultiServerProvider>().serverManager;
@@ -264,12 +346,15 @@ Future<bool?> navigateToVideoPlayer(
       : null;
 
   // Plain Play on a downloaded item must target the version actually on
-  // disk. Only one version can be downloaded per item, and saved version
-  // preferences describe online intent — they may point at a version that
-  // was never downloaded (issue #1440). Explicit caller selections still win.
+  // disk, online too, so the player can open the local copy instead of
+  // streaming it (issue #2466). Only one version can be downloaded per item,
+  // and saved version preferences describe online intent — they may point at
+  // a version that was never downloaded (issue #1440). Explicit caller
+  // selections still win. A Watch Together launch is never retargeted: it
+  // opens the room's file.
   int? downloadedMediaIndex;
   String? downloadedMediaSourceId;
-  if (isOffline && selectedMediaIndex == null && selectedMediaSourceId == null) {
+  if ((isOffline || watchTogetherCopy == null) && selectedMediaIndex == null && selectedMediaSourceId == null) {
     final downloaded = await downloadProvider.getCompletedDownload(metadata.globalKey);
     if (downloaded != null) {
       downloadedMediaIndex = downloaded.mediaIndex;
@@ -277,18 +362,28 @@ Future<bool?> navigateToVideoPlayer(
     }
   }
 
+  // A launch for the Watch Together room opens the room's file, not this
+  // viewer's remembered version.
+  final roomVersion = watchTogetherCopy == null || selectedMediaIndex != null || selectedMediaSourceId != null
+      ? null
+      : watchTogetherVersionOf(metadata, watchTogetherCopy);
+
   // Saved preferences only apply when nothing explicit is in play — an
-  // explicit caller selection or a downloaded version must never be
-  // second-guessed by a remembered choice.
+  // explicit caller selection, a downloaded version, or the room's version
+  // must never be second-guessed by a remembered choice.
   ResolvedMediaVersionPreference? savedVersion;
   if (selectedMediaIndex == null &&
       selectedMediaSourceId == null &&
       downloadedMediaIndex == null &&
-      downloadedMediaSourceId == null) {
+      downloadedMediaSourceId == null &&
+      roomVersion == null) {
     savedVersion = await resolveSavedMediaVersionFor(metadata);
   }
-  final mediaIndex = selectedMediaIndex ?? downloadedMediaIndex ?? savedVersion?.index ?? 0;
-  final mediaSourceId = selectedMediaSourceId ?? downloadedMediaSourceId ?? savedVersion?.sourceId;
+  if (!launchCurrent()) return null;
+  final preferredVersion = savedVersion;
+  final mediaIndex = selectedMediaIndex ?? downloadedMediaIndex ?? roomVersion?.index ?? preferredVersion?.index ?? 0;
+  final mediaSourceId =
+      selectedMediaSourceId ?? downloadedMediaSourceId ?? roomVersion?.sourceId ?? preferredVersion?.sourceId;
 
   final launchIdentity = VideoPlayerLaunchIdentity(
     metadata: metadata,
@@ -300,7 +395,7 @@ Future<bool?> navigateToVideoPlayer(
   );
   var markedInFlight = false;
   if (!usePushReplacement) {
-    markedInFlight = _videoPlayerNavigationInFlightGuard.tryStart(launchIdentity);
+    markedInFlight = _inFlightLaunches.add(launchIdentity);
     if (!markedInFlight) {
       appLogger.d(
         'Video player navigation already in flight for ${metadata.id} (mediaIndex=$mediaIndex), '
@@ -310,6 +405,10 @@ Future<bool?> navigateToVideoPlayer(
     }
   }
 
+  // Deliberately not awaited inside the try: the route future completes when
+  // the player pops, but the in-flight guard must release once the push is
+  // committed. Returned after the finally so the guard timing is unchanged.
+  Future<bool?>? pushFuture;
   try {
     // Check if external player is enabled. The platform guard comes first so
     // platforms that can never launch an external player skip the settings
@@ -319,43 +418,47 @@ Future<bool?> navigateToVideoPlayer(
     try {
       if (PlatformDetector.supportsExternalPlayers()) {
         final settingsService = SettingsService.instanceOrNull ?? await SettingsService.getInstance();
-        if (settingsService.read(SettingsService.useExternalPlayer)) {
-          bool launched = false;
-
-          if (isOffline) {
-            final globalKey = metadata.globalKey;
+        if (!launchCurrent()) return null;
+        // The room can't drive an external player: its launches stay inside.
+        if (settingsService.read(SettingsService.useExternalPlayer) && watchTogetherCopy == null) {
+          if (launchObserver != null && (initialPosition != null || strictMediaSelection || explicitStartPolicy)) {
+            launchObserver.mark('blocked', blocker: 'externalPlayerOptionsUnsupported');
+            return null;
+          }
+          String? videoUrl;
+          // A reachable download of the requested version plays from disk,
+          // online too; anything else streams from the server.
+          if (isOffline || downloadProvider.isDownloaded(metadata.globalKey)) {
             final videoPath = await downloadProvider.getVideoFilePath(
-              globalKey,
+              metadata.globalKey,
               mediaIndex: mediaIndex,
               mediaSourceId: mediaSourceId,
             );
-            if (videoPath != null && context.mounted) {
-              final videoUrl = videoPath.contains('://') ? videoPath : 'file://$videoPath';
-              launched = await ExternalPlayerService.launch(
-                context: context,
-                videoUrl: videoUrl,
-                metadata: metadata,
-                client: mediaClient,
-                offlineWatchService: offlineWatchService,
-                mediaIndex: mediaIndex,
-                mediaSourceId: mediaSourceId,
-              );
-            }
-          } else if (context.mounted) {
+            if (!launchCurrent()) return null;
+            if (videoPath != null) videoUrl = videoPath.contains('://') ? videoPath : 'file://$videoPath';
+          }
+          // An offline item with no local file falls through to the built-in player.
+          var launched = false;
+          if ((!isOffline || videoUrl != null) && context.mounted) {
             launched = await ExternalPlayerService.launch(
               context: context,
+              videoUrl: videoUrl,
               metadata: metadata,
               client: mediaClient,
               offlineWatchService: offlineWatchService,
               mediaIndex: mediaIndex,
               mediaSourceId: mediaSourceId,
+              isLaunchCurrent: launchCurrent,
+              onHandoffPending: () => launchObserver?.mark('blocked', blocker: 'externalHandoffPending'),
+              onLaunched: () => launchObserver?.mark('externalLaunched'),
             );
           }
 
           if (launched) {
+            launchObserver?.mark('externalLaunched');
             // External playback never reaches the in-player session commit, so
             // record the local last-played history here.
-            if (!isOffline) unawaited(LocalPlaybackHistory.recordPlayback(metadata));
+            if (!isOffline && launchCurrent()) unawaited(LocalPlaybackHistory.recordPlayback(metadata));
             return null;
           }
         }
@@ -372,7 +475,23 @@ Future<bool?> navigateToVideoPlayer(
       return null;
     }
 
-    final route = buildVideoPlayerRoute(
+    // The source route can be removed while the version/preference/external
+    // player awaits above run (e.g. the detail deleted from under the launch);
+    // a push now would land on top of whatever is current instead. Only the
+    // route matters: the launching widget itself (a menu entry, a card) may
+    // legitimately be gone by now.
+    if (sourceRoute != null && !sourceRoute.isActive) {
+      appLogger.d('Video player navigation source route is gone for ${metadata.globalKey}, skipping navigation');
+      return null;
+    }
+    if (!launchCurrent()) return null;
+    if (launchObserver != null && (PlaybackCoordinator.instance.hasVideoSession || launchMusic?.currentTrack != null)) {
+      launchObserver.mark('blocked', blocker: 'playbackActive');
+      return null;
+    }
+
+    final route = VideoPlayerRoute(
+      joinsWatchTogether: true,
       builder: (_) => VideoPlayerScreen(
         metadata: metadata,
         preferredAudioTrack: preferredAudioTrack,
@@ -380,18 +499,23 @@ Future<bool?> navigateToVideoPlayer(
         preferredSecondarySubtitleTrack: preferredSecondarySubtitleTrack,
         selectedMediaIndex: mediaIndex,
         selectedMediaSourceId: mediaSourceId,
-        preferredVersionSignature: savedVersion?.signature,
+        preferredVersionSignature: preferredVersion?.signature,
         selectedQualityPreset: selectedQualityPreset,
         isOffline: isOffline,
+        watchTogetherCopy: watchTogetherCopy,
+        initialPosition: initialPosition,
+        strictMediaSelection: strictMediaSelection,
+        isLaunchCurrent: isLaunchCurrent,
+        launchObserver: launchObserver,
       ),
     );
 
-    return usePushReplacement ? navigator.pushReplacement<bool, bool>(route) : navigator.push<bool>(route);
+    pushFuture = route.push(navigator, replaceCurrent: usePushReplacement);
+    launchObserver?.mark('opening');
   } finally {
-    if (markedInFlight) {
-      _videoPlayerNavigationInFlightGuard.finish(launchIdentity);
-    }
+    if (markedInFlight) _inFlightLaunches.remove(launchIdentity);
   }
+  return pushFuture;
 }
 
 /// Navigates to the video player and optionally refreshes content when returning.
@@ -419,6 +543,7 @@ Future<bool?> navigateToVideoPlayerWithRefresh(
   int? selectedMediaIndex,
   String? selectedMediaSourceId,
   bool usePushReplacement = false,
+  bool Function()? isLaunchCurrent,
 }) async {
   final result = await navigateToVideoPlayer(
     context,
@@ -430,11 +555,12 @@ Future<bool?> navigateToVideoPlayerWithRefresh(
     selectedMediaIndex: selectedMediaIndex,
     selectedMediaSourceId: selectedMediaSourceId,
     usePushReplacement: usePushReplacement,
+    isLaunchCurrent: isLaunchCurrent,
   );
 
   appLogger.d('Returned from playback, refreshing metadata');
 
-  if (!isOffline && onRefresh != null && context.mounted) {
+  if (!isOffline && onRefresh != null && context.mounted && (isLaunchCurrent?.call() ?? true)) {
     onRefresh();
   }
 
@@ -515,40 +641,22 @@ Future<bool> promptAndPlayVersion(BuildContext context, MediaItem item) async {
   return true;
 }
 
-/// Resolves the current Watch Together media and opens the video player.
-///
-/// Returns whether navigation was initiated. The fetch can outlive the
-/// dispatch that requested it (slow server, host switching again, dispatcher
-/// timeout); navigating then would stack a stale player route on top of the
-/// live one, so the key is re-validated against the session's current
-/// playback snapshot before the push.
-Future<bool> navigateToWatchTogetherPlayback(
-  BuildContext context, {
-  required String ratingKey,
-  required ServerId serverId,
-  VoidCallback? onBeforeNavigate,
-}) async {
-  final multiServer = context.read<MultiServerProvider>();
-  final client = multiServer.getClientForServer(serverId);
-
-  if (client == null) {
-    throw const WatchTogetherPlaybackNavigationException('Watch Together server is unavailable');
-  }
-
-  final metadata = await client.fetchItem(ratingKey);
-  if (metadata == null) {
-    throw const WatchTogetherPlaybackNavigationException('Current Watch Together media is unavailable');
-  }
-
-  if (!context.mounted) return false;
-
+/// Opens the Watch Together room's file [copy] in a new player. Returns
+/// whether navigation started; false when the item can't be fetched or the
+/// room moved on meanwhile.
+Future<bool> navigateToWatchTogetherPlayback(BuildContext context, WatchCopy copy) async {
   final watchTogether = context.read<WatchTogetherProvider>();
-  if (watchTogether.currentMediaRatingKey != ratingKey || watchTogether.currentMediaServerId != serverId) {
-    appLogger.d('WatchTogether: Skipping stale navigation to $ratingKey');
+  var metadata = copy.item;
+  if (metadata == null) {
+    final client = context.read<MultiServerProvider>().getClientForServer(ServerId(copy.serverId));
+    if (client == null) return false;
+    metadata = await client.fetchItem(copy.itemId);
+    if (metadata == null || !context.mounted) return false;
+  }
+  if (watchTogether.roomCopy?.ref != copy) {
+    appLogger.d('WatchTogether: skipping stale navigation to $copy');
     return false;
   }
-
-  onBeforeNavigate?.call();
-  unawaited(navigateToVideoPlayer(context, metadata: metadata));
+  unawaited(navigateToVideoPlayer(context, metadata: metadata, watchTogetherCopy: copy));
   return true;
 }

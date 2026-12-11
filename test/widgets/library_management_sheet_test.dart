@@ -35,13 +35,17 @@ const _qualifiedLibrary = MediaLibrary(
   serverId: 'server-a',
 );
 
-Future<({int Function() selects, int Function() backs})> _pumpLibraryManagementLauncher(
+Future<({int Function() selects, int Function() backs, LibrariesProvider libraries})> _pumpLibraryManagementLauncher(
   WidgetTester tester, {
   MediaLibrary library = _qualifiedLibrary,
+  List<MediaLibrary>? libraries,
   MultiServerProvider? multiServerProvider,
+  // Admin actions are offered to owners and administrators only. Most tests
+  // exercise the actions themselves, so they skip that check; null keeps it.
+  bool Function(MediaLibrary library)? canAdministerLibrary = _alwaysAdmin,
 }) async {
   final librariesProvider = LibrariesProvider();
-  await librariesProvider.updateLibraryOrder([library]);
+  await librariesProvider.updateLibraryOrder(libraries ?? [library]);
   addTearDown(librariesProvider.dispose);
 
   final hiddenLibrariesProvider = HiddenLibrariesProvider();
@@ -70,7 +74,7 @@ Future<({int Function() selects, int Function() backs})> _pumpLibraryManagementL
             ChangeNotifierProvider<MultiServerProvider>.value(value: effectiveMultiServerProvider),
           ],
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Focus(
               onKeyEvent: (_, event) {
                 if (event is KeyDownEvent && event.logicalKey.isSelectKey) underlyingSelects++;
@@ -83,7 +87,8 @@ Future<({int Function() selects, int Function() backs})> _pumpLibraryManagementL
                     child: Builder(
                       builder: (context) => ElevatedButton(
                         autofocus: true,
-                        onPressed: () => showLibraryManagementSheet(context),
+                        onPressed: () =>
+                            showLibraryManagementSheet(context, canAdministerLibrary: canAdministerLibrary),
                         child: const Text('Open library management'),
                       ),
                     ),
@@ -98,8 +103,10 @@ Future<({int Function() selects, int Function() backs})> _pumpLibraryManagementL
   );
   await tester.pumpAndSettle();
 
-  return (selects: () => underlyingSelects, backs: () => underlyingBacks);
+  return (selects: () => underlyingSelects, backs: () => underlyingBacks, libraries: librariesProvider);
 }
+
+bool _alwaysAdmin(MediaLibrary library) => true;
 
 Future<void> _openScanConfirmation(WidgetTester tester) async {
   // Switch from the desktop pointer default to keyboard mode, then activate the
@@ -207,6 +214,134 @@ void main() {
     });
   }
 
+  testWidgets('the D-pad cursor stays on screen while walking a long library list', (tester) async {
+    TvDetectionService.debugSetAppleTVOverride(true);
+    // Shield-class TV output: 1080p at a 2.0 ratio.
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await _pumpLibraryManagementLauncher(
+      tester,
+      libraries: [
+        for (var i = 0; i < 60; i++)
+          MediaLibrary(
+            id: 'section-$i',
+            backend: MediaBackend.plex,
+            title: 'Library $i',
+            kind: MediaKind.movie,
+            serverId: 'server-a',
+          ),
+      ],
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    // One server means no server subtitle, so rows are shorter than the
+    // two-line height the reveal arithmetic used to assume.
+    final firstRow = tester.getRect(find.byType(ListTile).at(0));
+    final rowPitch = tester.getRect(find.byType(ListTile).at(1)).top - firstRow.top;
+    expect(rowPitch, lessThan(72.0));
+
+    final viewport = tester.getRect(find.descendant(of: find.byType(Dialog), matching: find.byType(Scrollable)).first);
+
+    for (var index = 1; index <= 20; index++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+
+      final row = find.text('Library $index');
+      expect(row, findsOneWidget, reason: 'focused row $index scrolled out of the built range');
+      final rect = tester.getRect(row);
+      expect(rect.top, greaterThanOrEqualTo(viewport.top), reason: 'focused row $index sits above the viewport');
+      expect(rect.bottom, lessThanOrEqualTo(viewport.bottom), reason: 'focused row $index sits below the viewport');
+    }
+  });
+
+  test('reconcileLibraryOrder keeps the sheet order over the current libraries', () {
+    MediaLibrary library(String id, {String title = ''}) =>
+        MediaLibrary(id: id, backend: MediaBackend.plex, title: title, kind: MediaKind.movie, serverId: 'server-a');
+
+    final reconciled = reconcileLibraryOrder(
+      [library('b'), library('gone'), library('a')],
+      [library('a', title: 'fresh'), library('b'), library('new')],
+    );
+
+    expect(reconciled.map((l) => l.id), ['b', 'a', 'new']);
+    expect(reconciled[1].title, 'fresh');
+  });
+
+  testWidgets('a reorder after libraries load mid-sheet keeps the new libraries', (tester) async {
+    MediaLibrary library(String id) => MediaLibrary(
+      id: id,
+      backend: MediaBackend.plex,
+      title: 'Library $id',
+      kind: MediaKind.movie,
+      serverId: 'server-a',
+    );
+
+    final launcher = await _pumpLibraryManagementLauncher(tester, libraries: [library('a'), library('b')]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    // Another server's libraries finish loading while the sheet is open.
+    await launcher.libraries.updateLibraryOrder([library('a'), library('b'), library('c')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Library c'), findsOneWidget);
+
+    // Move the first row down one place and confirm.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(launcher.libraries.libraries.map((l) => l.id), ['b', 'a', 'c']);
+  });
+
+  testWidgets('library admin actions are offered only on servers the user administers', (tester) async {
+    final adminClient = testJellyfinClient(
+      connection: testJellyfinConnection(machineId: 'admin-srv', isAdministrator: true),
+    );
+    final userClient = testJellyfinClient(connection: testJellyfinConnection(machineId: 'user-srv'));
+    final manager = MultiServerManager()
+      ..debugRegisterJellyfinClientForTesting(adminClient)
+      ..debugRegisterJellyfinClientForTesting(userClient);
+    final provider = testMultiServerProvider(manager);
+    addTearDown(() {
+      provider.dispose();
+      manager.dispose();
+    });
+
+    MediaLibrary library(String serverId, String title) => MediaLibrary(
+      id: '$serverId-movies',
+      backend: MediaBackend.jellyfin,
+      title: title,
+      kind: MediaKind.movie,
+      serverId: serverId,
+    );
+
+    await _pumpLibraryManagementLauncher(
+      tester,
+      libraries: [library('admin-srv', 'Admin Movies'), library('user-srv', 'User Movies')],
+      multiServerProvider: provider,
+      canAdministerLibrary: null,
+    );
+    await tester.tap(find.text('Open library management'));
+    await tester.pumpAndSettle();
+
+    Finder optionsIn(String title) => find.descendant(
+      of: find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
+      matching: find.byTooltip(t.libraries.libraryOptions),
+    );
+    expect(optionsIn('Admin Movies'), findsOneWidget);
+    expect(optionsIn('User Movies'), findsNothing);
+  });
+
   for (final action in ['scan', 'empty_trash']) {
     testWidgets('$action refuses an absent library owner while another Plex server is online', (tester) async {
       final harness = _LibraryActionHarness(includeOwner: false);
@@ -240,6 +375,40 @@ void main() {
       expect(find.text(successMessage), findsOneWidget);
     });
   }
+
+  testWidgets('Jellyfin scan keeps metadata while refresh replaces it (issue #2702)', (tester) async {
+    final requests = <http.Request>[];
+    final client = testJellyfinClient(
+      connection: testJellyfinConnection(machineId: 'jf-srv', isAdministrator: true),
+      handler: (request) async {
+        requests.add(request);
+        return http.Response('', 204);
+      },
+    );
+    final manager = MultiServerManager()..debugRegisterJellyfinClientForTesting(client);
+    final provider = testMultiServerProvider(manager);
+    addTearDown(() {
+      provider.dispose();
+      manager.dispose();
+    });
+    const library = MediaLibrary(
+      id: 'jf-movies',
+      backend: MediaBackend.jellyfin,
+      title: 'Movies',
+      kind: MediaKind.movie,
+      serverId: 'jf-srv',
+    );
+
+    await _pumpLibraryManagementLauncher(tester, library: library, multiServerProvider: provider);
+    await _confirmLibraryAction(tester, t.libraries.scanLibraryFiles);
+    expect(find.text(t.messages.libraryScanStarted(title: library.title)), findsOneWidget);
+    await _confirmLibraryAction(tester, t.libraries.refreshMetadata);
+
+    final refreshes = requests.where((r) => r.method == 'POST' && r.url.path == '/Items/jf-movies/Refresh').toList();
+    expect(refreshes.map((r) => r.url.queryParameters['metadataRefreshMode']), ['Default', 'FullRefresh']);
+    expect(refreshes.first.url.queryParameters['Recursive'], 'true');
+    expect(refreshes.first.url.queryParameters['replaceAllMetadata'], 'false');
+  });
 }
 
 class _LibraryActionHarness {

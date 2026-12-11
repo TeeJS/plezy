@@ -19,6 +19,11 @@ const _HubRetryPolicy _continueWatchingRetry = (
   deadline: MediaServerTimeouts.homeHubDeadline,
 );
 
+const _HubRetryPolicy _libraryLookupRetry = (
+  operation: 'Jellyfin library lookup',
+  deadline: MediaServerTimeouts.libraryLookup,
+);
+
 List<Map<String, dynamic>> _itemsArray(Object? data) {
   if (data is Map<String, dynamic>) {
     final items = data['Items'];
@@ -58,6 +63,9 @@ LibraryPage<T> _pagedItems<T>(
 ///  - `RecursiveItemCount`/`ChildCount` for series leaf count
 ///  - `OriginalTitle`/`SortName` for sort + alphabetised display
 ///  - `Overview` so list rows can show their description
+///  - `DateCreated` so `addedAt` is populated — unlike year/rating, Jellyfin
+///    gates it behind `ItemFields`, and recency ordering ("Date Added" sorts,
+///    [MediaItem.recencySortKey]) degrades to `addedAt` for never-played rows
 ///
 /// Heavier fields (`MediaSources`, `People`, `Genres`, `Tags`, `Studios`,
 /// `Taglines`, `ProviderIds`, `Chapters`) stay in [_detailFields] — together
@@ -68,12 +76,14 @@ LibraryPage<T> _pagedItems<T>(
 /// `CommaDelimitedCollectionModelBinder` drops them element-by-element and
 /// they never did anything. `UserData` is governed by `EnableUserData`
 /// (default true) and `dto.PremiereDate` is set unconditionally.
-const _baseBrowseFields = 'RecursiveItemCount,ChildCount,OriginalTitle,SortName,Overview';
+const _baseBrowseFields = 'RecursiveItemCount,ChildCount,OriginalTitle,SortName,Overview,DateCreated';
 
 /// Field set for the home / per-library hub rows (Recently Added, Continue
 /// Watching, Next Up). Poster cards render artwork, title, year and the
-/// watch badge; only `Overview` needs asking for, to feed the mobile hero
-/// (`discover_screen`) and the TV spotlight blurb.
+/// watch badge; `Overview` feeds the mobile hero (`discover_screen`) and the
+/// TV spotlight blurb, and `DateCreated` backs the `addedAt` recency keys
+/// (hub see-all "Date Added" sorting, [MediaItem.recencySortKey]) — Jellyfin
+/// withholds it unless named in `Fields`.
 ///
 /// Crucially this drops `RecursiveItemCount`/`ChildCount`. `/Items/Latest`
 /// groups a TV library by series, so those rows are Series FOLDER dtos and
@@ -87,7 +97,7 @@ const _baseBrowseFields = 'RecursiveItemCount,ChildCount,OriginalTitle,SortName,
 /// (`Folder.FillUserDataDtoValues`), and [MediaItem.unwatchedCount] falls back
 /// to `UserData.UnplayedItemCount`. Only the season progress bar needs real
 /// leaf totals, and seasons never appear on a hub row.
-const _baseHubRowFields = 'Overview';
+const _baseHubRowFields = 'Overview,DateCreated';
 
 /// How far back `/Shows/NextUp` looks for a series to resume, mirroring
 /// Jellyfin web's `maxDaysForNextUp` default. Without it the server's
@@ -103,9 +113,30 @@ String _nextUpDateCutoff() =>
 /// queries because it is the heaviest item field Jellyfin returns.
 const _baseEpisodeRowFields = '$_baseBrowseFields,MediaSources';
 
-/// Media types global search surfaces. Episodes are included so a user can
-/// find a single episode by name.
-const _searchItemTypes = 'Movie,Series,Episode,MusicAlbum,Audio';
+/// `IncludeItemTypes` for a scoped search of one non-music library, narrowed to
+/// what its kind can hold. Emby 4.11 answers a library-scoped search of a large
+/// TV library in ~70 ms for `Series,Episode` but takes 11–12 s once
+/// `MusicAlbum,Audio` join the list (#2581). Episodes are included so a user
+/// can find a single episode by name. A library of unknown kind (mixed
+/// content, books) keeps the broad list.
+String _searchItemTypesFor(MediaKind libraryKind) => switch (libraryKind) {
+  MediaKind.movie => 'Movie',
+  MediaKind.show => 'Series,Episode',
+  // Home video and music video libraries.
+  MediaKind.clip => 'Video,MusicVideo',
+  _ => 'Movie,Series,Episode,MusicAlbum,Audio',
+};
+
+/// Title types a person's filmography lists. People search checks each
+/// candidate against the same set, so a person it returns never opens an empty
+/// [MediaServerClient.fetchPersonMediaPage].
+const _personMediaItemTypes = 'Movie,Series';
+
+/// `/Persons` candidates fetched per people search. The server orders them by
+/// name, not relevance, so asking for only the caller's limit can cut off the
+/// best match behind alphabetically earlier partial matches; ranking runs
+/// client-side over this pool instead.
+const _peopleSearchCandidateLimit = 100;
 
 /// Folder-tree field set for MEDIA children. The tree renders
 /// title/thumb/watch state plus default dto fields (year, runtime, ratings);
@@ -132,8 +163,12 @@ const _baseFolderRowFields = 'SortName';
 /// count fields are needed; queried with `EnableUserData=false` like the
 /// filesystem folder rows. Trade-off: fully played albums lose the watched
 /// checkmark on this row (Jellyfin web's latest-albums row shows no play
-/// state either).
-const _baseMusicAlbumRowFields = 'PremiereDate,OriginalTitle,SortName';
+/// state either). `DateCreated` stays in the set despite the slimness goal:
+/// it is a direct dto property (no COUNT query), and the Latest Albums
+/// see-all sheet offers the "Date Added" sort, whose [MediaItem.recencySortKey]
+/// degrades to null-comparing no-ops without it — the same gap #1552's
+/// DateCreated work closed for catalog and hub rows.
+const _baseMusicAlbumRowFields = 'PremiereDate,OriginalTitle,SortName,DateCreated';
 
 /// Played-track hub rows (Recently Played / Most Played): Audio LEAF dtos.
 /// Keeps `UserData` — a cheap direct lookup on leaves that drives the
@@ -208,6 +243,14 @@ const _episodeOrderQueryParameters = {
   'SortBy': 'ParentIndexNumber,IndexNumber,SortName',
   'SortOrder': 'Ascending,Ascending,Ascending',
 };
+
+/// Hides the placeholder (virtual) episodes a server synthesises for episodes
+/// that have no file — missing and not-yet-aired alike (#2551). Recursive
+/// `/Items` queries return them unless asked not to, and they carry a fresh
+/// `DateCreated`, so they float to the top of date-sorted lists. `/Items` does
+/// not accept the `IsVirtualUnaired` key the `/Shows/{id}/Episodes` calls use;
+/// this is the filter Jellyfin Web's playback queries send.
+const _excludeVirtualItemsQuery = {'ExcludeLocationTypes': 'Virtual'};
 
 bool _isJellyfinFolderDto(Map<String, dynamic> item) {
   final type = (item['Type'] as String?)?.toLowerCase();
@@ -368,27 +411,37 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// branch concurrently reads `/Genres`, `/Tags`, and `/Years`. The
   /// unwatched/unplayed boolean remains synthetic because both dialects expose
   /// it as an `/Items` query filter. Keys are translated to Plex's filter
-  /// naming so the existing filter-param map round-trips through
-  /// `_buildFilterParams` unchanged; the synthesised `MediaFilter.key` keeps
-  /// the historic `jellyfin:` prefix so existing cached preferences remain valid.
+  /// naming so a selection round-trips through the neutral clause model
+  /// unchanged; the synthesised `MediaFilter.key` keeps the historic
+  /// `jellyfin:` prefix so existing cached preferences remain valid.
   @override
   Future<LibraryFilterResult> fetchLibraryFiltersWithValues(String libraryId, {MediaKind? libraryKind}) async {
+    // MediaBrowser can negate the played state (`Filters=IsPlayed`) but
+    // nothing else: `/Items` has no `IsNotFavorite`, and `isFavorite=false`
+    // is a UserData join that also drops every item the user never touched
+    // (0 of 250 series on a library with no favorites). The value facets have
+    // no per-field exclusion either, so both declare equality only and the
+    // editor hides the include/exclude control for them.
+    const booleanOperators = [LibraryFilterOperator.is_, LibraryFilterOperator.isNot];
+    const valueOperators = [LibraryFilterOperator.is_];
     final filters = <MediaFilter>[
       MediaFilter(
-        filter: 'unwatched',
-        filterType: 'boolean',
+        filter: MediaFilterField.unwatched,
+        filterType: MediaFilterType.boolean,
         key: 'jellyfin:unwatched',
         title: libraryKind?.isMusic == true
             ? t.libraries.filterCategories.unplayed
             : t.libraries.filterCategories.unwatched,
         type: 'filter',
+        operators: booleanOperators,
       ),
       MediaFilter(
-        filter: 'favorite',
-        filterType: 'boolean',
+        filter: MediaFilterField.favorite,
+        filterType: MediaFilterType.boolean,
         key: 'jellyfin:favorite',
         title: t.libraries.filterCategories.favorites,
         type: 'filter',
+        operators: valueOperators,
       ),
     ];
     final data = await _safeFetchFilterPayload(libraryId);
@@ -431,7 +484,14 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       final entries = raw[key];
       if (entries == null || entries.isEmpty) continue;
       filters.add(
-        MediaFilter(filter: key, filterType: 'string', key: 'jellyfin:$key', title: titles[key] ?? key, type: 'filter'),
+        MediaFilter(
+          filter: key,
+          filterType: key == MediaFilterField.year ? MediaFilterType.integer : MediaFilterType.tag,
+          key: 'jellyfin:$key',
+          title: titles[key] ?? key,
+          type: 'filter',
+          operators: valueOperators,
+        ),
       );
       final sorted = List<String>.from(entries);
       if (key == 'year') {
@@ -442,6 +502,48 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       values[key] = sorted.map((v) => MediaFilterValue(key: v, title: v)).toList();
     }
     return LibraryFilterResult(filters: filters, cachedValues: values);
+  }
+
+  /// `/Genres` scoped to the library and to the item type its Browse tab
+  /// lists: unscoped, a show library also reports genres no show carries
+  /// (2 of 32 on Jellyfin 10.11), and those tiles would filter Browse down to
+  /// nothing. A genre is selected by name, as in
+  /// [fetchLibraryFiltersWithValues]. Emby serves the same route (see
+  /// [_fetchFilterFacet]).
+  @override
+  Future<List<LibraryGenre>> fetchLibraryGenres(String libraryId, {required MediaKind libraryKind}) async {
+    final rows = await _fetchItemsArray('/Genres', {
+      'UserId': connection.userId,
+      'ParentId': libraryId,
+      'Recursive': 'true',
+      'IncludeItemTypes': ?switch (libraryKind) {
+        MediaKind.movie => 'Movie',
+        MediaKind.show => 'Series',
+        _ => null,
+      },
+      'SortBy': 'SortName',
+      'EnableImageTypes': 'Primary',
+      'ImageTypeLimit': '1',
+      'EnableTotalRecordCount': 'false',
+    });
+    final genres = <LibraryGenre>[];
+    for (final row in rows) {
+      final id = row['Id'];
+      final name = row['Name'];
+      if (name is! String || name.isEmpty) continue;
+      final imageTags = row['ImageTags'];
+      final primaryTag = imageTags is Map<String, dynamic> ? imageTags['Primary'] : null;
+      genres.add(
+        LibraryGenre(
+          title: name,
+          filterValue: name,
+          artPath: id is String && id.isNotEmpty && primaryTag is String && primaryTag.isNotEmpty
+              ? '/Items/${_segment(id)}/Images/Primary?tag=${Uri.encodeComponent(primaryTag)}'
+              : null,
+        ),
+      );
+    }
+    return genres;
   }
 
   Future<Map<String, dynamic>?> _safeFetchFilterPayload(String libraryId) async {
@@ -472,42 +574,48 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// `/OfficialRatings`, not the `/Items/OfficialRatings` form its siblings
   /// might suggest (that one 404s). Jellyfin has none of these four and answers
   /// the aggregate route instead.
+  ///
+  /// Same failure policy as the Jellyfin aggregate above: a transient failure
+  /// leaves that facet empty, anything else (auth, 5xx, cancellation) throws
+  /// so a real outage does not look like a library with no genres.
   Future<Map<String, dynamic>> _safeFetchFilterFacets(String libraryId) async {
-    final facets = await Future.wait([
-      _safeFetchFilterFacet('/Genres', libraryId),
-      _safeFetchFilterFacet('/OfficialRatings', libraryId),
-      _safeFetchFilterFacet('/Tags', libraryId),
-      _safeFetchFilterFacet('/Years', libraryId),
-    ]);
+    Future<List<String>> facet(String endpoint) async {
+      try {
+        return await _fetchFilterFacet(endpoint, libraryId);
+      } on MediaServerHttpException catch (e, st) {
+        if (!e.isTransient) rethrow;
+        appLogger.w('MediaBrowserClient: $endpoint filter facet unreachable (facet empty)', error: e, stackTrace: st);
+        return const [];
+      }
+    }
+
+    final facets = await Future.wait([facet('/Genres'), facet('/OfficialRatings'), facet('/Tags'), facet('/Years')]);
     return {'Genres': facets[0], 'OfficialRatings': facets[1], 'Tags': facets[2], 'Years': facets[3]};
   }
 
-  Future<List<String>> _safeFetchFilterFacet(String endpoint, String libraryId) async {
-    try {
-      final response = await _http.get(
-        endpoint,
-        // `Recursive=true` is required: without it Emby only considers the
-        // library view's direct children and every facet comes back empty
-        // (measured against Emby 4.9.5 — `/Years` returns 0 vs 15 rows).
-        queryParameters: {'UserId': connection.userId, 'ParentId': libraryId, 'Recursive': 'true'},
-        timeout: _filtersTimeout,
-      );
-      throwIfHttpError(response);
-      final data = response.data;
-      if (data is! Map<String, dynamic>) return const [];
-      final items = data['Items'];
-      if (items is! List) return const [];
-      final names = <String>[];
-      for (final item in items) {
-        if (item is! Map<String, dynamic>) continue;
-        final name = item['Name'];
-        if (name is String && name.isNotEmpty) names.add(name);
-      }
-      return names;
-    } catch (e, st) {
-      appLogger.w('MediaBrowserClient: $endpoint filter facet unavailable', error: e, stackTrace: st);
-      return const [];
+  @override
+  Future<List<String>> _fetchFilterFacet(String endpoint, String? libraryId) async {
+    final response = await _http.get(
+      endpoint,
+      // `Recursive=true` is required: without it Emby only considers the
+      // library view's direct children and every facet comes back empty
+      // (measured against Emby 4.9.5 — `/Years` returns 0 vs 15 rows).
+      // A null [libraryId] scopes the facet server-wide, which is what tag
+      // suggestions want: MediaBrowser item DTOs carry no library id.
+      queryParameters: {'UserId': connection.userId, 'ParentId': ?libraryId, 'Recursive': 'true'},
+    );
+    throwIfHttpError(response);
+    final data = response.data;
+    if (data is! Map<String, dynamic>) return const [];
+    final items = data['Items'];
+    if (items is! List) return const [];
+    final names = <String>[];
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) continue;
+      final name = item['Name'];
+      if (name is String && name.isNotEmpty) names.add(name);
     }
+    return names;
   }
 
   /// Jellyfin has no `/sorts` listing endpoint, so this returns a hardcoded
@@ -627,44 +735,6 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     return _fetchLibraryContent(libraryId, effective, abort: abort);
   }
 
-  /// Synthesised 27-letter alphabet — Jellyfin has no equivalent of Plex's
-  /// `/firstCharacter` endpoint, so the UI treats the bar as a name-prefix
-  /// filter instead of a scroll affordance. Each entry has `size: 1` so
-  /// the alpha-jump helper renders it without trying to do offset math.
-  @override
-  Future<List<LibraryFirstCharacter>> fetchFirstCharacters(String libraryId, {Map<String, String>? filters}) async {
-    const letters = [
-      '#',
-      'A',
-      'B',
-      'C',
-      'D',
-      'E',
-      'F',
-      'G',
-      'H',
-      'I',
-      'J',
-      'K',
-      'L',
-      'M',
-      'N',
-      'O',
-      'P',
-      'Q',
-      'R',
-      'S',
-      'T',
-      'U',
-      'V',
-      'W',
-      'X',
-      'Y',
-      'Z',
-    ];
-    return [for (final l in letters) LibraryFirstCharacter(key: l, title: l, size: 1)];
-  }
-
   /// Queue a metadata refresh for the library. Jellyfin treats a library
   /// view as an item, so we POST to `/Items/{id}/Refresh`. `FullRefresh`
   /// re-pulls metadata from configured providers; `replaceAllMetadata=false`
@@ -675,6 +745,25 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       '/Items/${_segment(libraryId)}/Refresh',
       queryParameters: {
         'metadataRefreshMode': 'FullRefresh',
+        'imageRefreshMode': 'Default',
+        'replaceAllMetadata': 'false',
+        'replaceAllImages': 'false',
+      },
+    );
+    throwIfHttpError(response);
+  }
+
+  /// Mirrors jellyfin-web's refresh dialog in "Scan for new and updated
+  /// files" mode: `Default` refresh modes walk the folder for new, changed,
+  /// and removed files and fill only missing metadata, unlike the
+  /// `FullRefresh` sent by [refreshLibraryMetadata].
+  @override
+  Future<void> scanLibrary(String libraryId) async {
+    final response = await _http.post(
+      '/Items/${_segment(libraryId)}/Refresh',
+      queryParameters: {
+        'Recursive': 'true',
+        'metadataRefreshMode': 'Default',
         'imageRefreshMode': 'Default',
         'replaceAllMetadata': 'false',
         'replaceAllImages': 'false',
@@ -714,6 +803,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       'userId': connection.userId,
       'Limit': '1',
       'Fields': _episodeRowFields,
+      if (sendNextUpRewatching) 'EnableRewatching': 'true',
       ...jellyfinImageQueryParameters,
     });
     final onDeckEpisode = nextUp.isEmpty ? null : _mapItem(nextUp.first);
@@ -888,36 +978,27 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     // Generic direct-children query: works for season → episodes,
     // collection → items, etc. Page it so large seasons/folders don't truncate
     // at Jellyfin's per-request limit.
-    final allRaw = <Map<String, dynamic>>[];
-    var startIndex = 0;
-    int? totalRecordCount;
-    while (totalRecordCount == null || startIndex < totalRecordCount) {
-      final response = await _http.get(
-        '/Items',
-        queryParameters: {
-          'userId': connection.userId,
-          'ParentId': parentId,
-          'Fields': _episodeRowFields,
-          'StartIndex': '$startIndex',
-          'Limit': '$_childrenPageSize',
-          ..._episodeOrderQueryParameters,
-          ...jellyfinImageQueryParameters,
-        },
-      );
-      throwIfHttpError(response);
-      final data = response.data;
-      final page = _itemsArray(data);
-      allRaw.addAll(page);
-      if (data is Map<String, dynamic>) {
-        final rawTotal = data['TotalRecordCount'];
-        if (rawTotal is int) totalRecordCount = rawTotal;
-      }
-      if (page.isEmpty || page.length < _childrenPageSize) break;
-      startIndex += page.length;
-      if (onPage != null && (totalRecordCount == null || startIndex < totalRecordCount)) {
-        onPage(_mapItems(allRaw));
-      }
-    }
+    final allRaw = await drainPages<Map<String, dynamic>>(
+      (start, size) async {
+        final response = await _http.get(
+          '/Items',
+          queryParameters: {
+            'userId': connection.userId,
+            'ParentId': parentId,
+            'Fields': _episodeRowFields,
+            'StartIndex': '$start',
+            'Limit': '$size',
+            ..._episodeOrderQueryParameters,
+            ...jellyfinImageQueryParameters,
+          },
+        );
+        throwIfHttpError(response);
+        return _pagedItems(response.data, offset: start, requestedSize: size, map: (rows) => rows);
+      },
+      pageSize: _childrenPageSize,
+      stopOnShortPage: true,
+      onPage: onPage == null ? null : (raw) => onPage(_mapItems(raw)),
+    );
     try {
       await cache.put(ServerId(cacheServerId), childrenKey, {'Items': allRaw, 'TotalRecordCount': allRaw.length});
     } catch (e, st) {
@@ -1073,42 +1154,32 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     Map<String, String> typeParams,
     String fields, {
     void Function(List<Map<String, dynamic>> rowsSoFar)? onRawPage,
-  }) async {
-    final out = <Map<String, dynamic>>[];
-    var startIndex = 0;
-    int? totalRecordCount;
-    while (totalRecordCount == null || startIndex < totalRecordCount) {
-      final response = await _http.get(
-        '/Items',
-        queryParameters: {
-          'userId': connection.userId,
-          'ParentId': parentId,
-          'Recursive': 'false',
-          'StartIndex': '$startIndex',
-          'Limit': '$_childrenPageSize',
-          'EnableTotalRecordCount': 'true',
-          'SortBy': 'SortName',
-          'SortOrder': 'Ascending',
-          'Fields': fields,
-          ...typeParams,
-          ...jellyfinImageQueryParameters,
-        },
-      );
-      throwIfHttpError(response);
-      final data = response.data;
-      final page = _itemsArray(data);
-      out.addAll(page);
-      if (data is Map<String, dynamic>) {
-        final rawTotal = data['TotalRecordCount'];
-        if (rawTotal is int) totalRecordCount = rawTotal;
-      }
-      if (page.isEmpty || page.length < _childrenPageSize) break;
-      startIndex += page.length;
-      if (onRawPage != null && (totalRecordCount == null || startIndex < totalRecordCount)) {
-        onRawPage(out);
-      }
-    }
-    return out;
+  }) {
+    return drainPages<Map<String, dynamic>>(
+      (start, size) async {
+        final response = await _http.get(
+          '/Items',
+          queryParameters: {
+            'userId': connection.userId,
+            'ParentId': parentId,
+            'Recursive': 'false',
+            'StartIndex': '$start',
+            'Limit': '$size',
+            'EnableTotalRecordCount': 'true',
+            'SortBy': 'SortName',
+            'SortOrder': 'Ascending',
+            'Fields': fields,
+            ...typeParams,
+            ...jellyfinImageQueryParameters,
+          },
+        );
+        throwIfHttpError(response);
+        return _pagedItems(response.data, offset: start, requestedSize: size, map: (rows) => rows);
+      },
+      pageSize: _childrenPageSize,
+      stopOnShortPage: true,
+      onPage: onRawPage,
+    );
   }
 
   Future<List<MediaItem>> _fetchFolderChildren(
@@ -1171,7 +1242,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// collection containing a Series plays its episodes instead of the
   /// unplayable Series entry, a playlist mixing both comes through the same
   /// path, and an album/artist/audio-playlist expands to its tracks.
-  /// Direct browsing keeps using [fetchChildren] / [fetchPlaylistItems]
+  /// Direct browsing keeps using [fetchChildren] / [fetchPlaylistPage]
   /// since those preserve the container shape (Series rows, PlaylistItemId).
   ///
   @override
@@ -1196,6 +1267,25 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// but deliberately excludes `Audio` so folder playback never starts music.
   Future<List<MediaItem>> fetchPlayableFolderDescendants(String parentId, {AbortController? abort}) {
     return _fetchAllPlayableDescendants(parentId, includeItemTypes: _playableFolderDescendantTypes, abort: abort);
+  }
+
+  /// Up to [limit] playable videos from library [libraryId], in an order the
+  /// server randomizes (`SortBy=Random`). One request: a random order is not
+  /// stable across pages, so paging would repeat some items and skip others.
+  Future<List<MediaItem>> fetchRandomLibraryVideos(
+    String libraryId, {
+    required int limit,
+    AbortController? abort,
+  }) async {
+    final page = await _fetchPlayableDescendantsPage(
+      libraryId,
+      start: 0,
+      size: limit,
+      abort: abort,
+      includeItemTypes: _playableFolderDescendantTypes,
+      randomOrder: true,
+    );
+    return page.items;
   }
 
   Future<List<MediaItem>> _fetchAllPlayableDescendants(
@@ -1241,6 +1331,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     AbortController? abort,
     required String includeItemTypes,
     bool byAlbumArtist = false,
+    bool randomOrder = false,
   }) async {
     final offset = start ?? 0;
     final pageSize = size ?? _pagedListPageSize;
@@ -1253,9 +1344,11 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
         if (byAlbumArtist) 'AlbumArtistIds': parentId else 'ParentId': parentId,
         'Recursive': 'true',
         'IncludeItemTypes': includeItemTypes,
+        if (randomOrder) 'SortBy': 'Random',
         'StartIndex': offset.toString(),
         'Limit': pageSize.toString(),
         'Fields': _episodeRowFields,
+        ..._excludeVirtualItemsQuery,
         ...jellyfinImageQueryParameters,
       },
       abort: abort,
@@ -1288,39 +1381,30 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// a complete client-side next/previous queue without one huge response.
   @override
   Future<List<MediaItem>?> fetchClientSideEpisodeQueue(String seriesId, {AbortController? abort}) async {
-    final all = <MediaItem>[];
-    var startIndex = 0;
-    int? totalRecordCount;
-
-    while (totalRecordCount == null || startIndex < totalRecordCount) {
-      abort?.throwIfAborted();
-      final response = await _http.get(
-        '/Shows/${_segment(seriesId)}/Episodes',
-        queryParameters: {
-          'userId': connection.userId,
-          'Fields': _queueFields,
-          'StartIndex': '$startIndex',
-          'Limit': '$_episodeQueuePageSize',
-          'IsMissing': 'false',
-          'IsVirtualUnaired': 'false',
-          ..._episodeOrderQueryParameters,
-          ...jellyfinImageQueryParameters,
-        },
-        abort: abort,
-      );
-      abort?.throwIfAborted();
-      throwIfHttpError(response);
-      final data = response.data;
-      final page = _mapItems(_itemsArray(data));
-      abort?.throwIfAborted();
-      all.addAll(page);
-      if (data is Map<String, dynamic>) {
-        final rawTotal = data['TotalRecordCount'];
-        if (rawTotal is int) totalRecordCount = rawTotal;
-      }
-      if (page.length < _episodeQueuePageSize) break;
-      startIndex += page.length;
-    }
+    final all = await drainPages<MediaItem>(
+      (start, size) async {
+        final response = await _http.get(
+          '/Shows/${_segment(seriesId)}/Episodes',
+          queryParameters: {
+            'userId': connection.userId,
+            'Fields': _queueFields,
+            'StartIndex': '$start',
+            'Limit': '$size',
+            'IsMissing': 'false',
+            'IsVirtualUnaired': 'false',
+            ..._episodeOrderQueryParameters,
+            ...jellyfinImageQueryParameters,
+          },
+          abort: abort,
+        );
+        abort?.throwIfAborted();
+        throwIfHttpError(response);
+        return _pagedItems(response.data, offset: start, requestedSize: size, map: _mapItems);
+      },
+      pageSize: _episodeQueuePageSize,
+      abort: abort,
+      stopOnShortPage: true,
+    );
 
     abort?.throwIfAborted();
     final ordering = effectiveSpecialsOrdering();
@@ -1343,17 +1427,11 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     // CollectionFolder. Searching one scoped request per visible library is
     // therefore the only way a hit ever learns which library it came from
     // (#1970) — and the only way a hidden library can be excluded at all.
-    var libraries = _loadedLibraryViews;
-    if (libraries == null) {
-      libraries = await _fetchLibraries(abort: abort);
-      // `??=`, not `=`: an explicit library load that started later can finish
-      // first, and this older response must not clobber its newer views.
-      _loadedLibraryViews ??= libraries;
-    }
-    abort?.throwIfAborted();
+    final libraries = await _searchLibraryViews(abort: abort);
     final visible = [
       for (final library in libraries)
-        if (!excludedLibraryIds.contains(library.id)) library,
+        // A photo library holds nothing search surfaces.
+        if (!excludedLibraryIds.contains(library.id) && library.kind != MediaKind.photo) library,
     ];
     if (visible.isEmpty) return const [];
 
@@ -1420,13 +1498,34 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
               ...jellyfinImageQueryParameters,
             }, abort: abort),
           ]
+        : library.kind == MediaKind.movie && dialect.searchesMovieLibrariesByMediaType
+        // Emby answers `IncludeItemTypes=Movie` searches in seconds on large
+        // libraries; `MediaTypes=Video` returns the same rows in milliseconds.
+        ? <Future<List<Map<String, dynamic>>>>[
+            _fetchItemsArray('/Items', {
+              'userId': connection.userId,
+              'SearchTerm': query,
+              'Recursive': 'true',
+              'Limit': limit.toString(),
+              'MediaTypes': 'Video',
+              'ParentId': library.id,
+              'Fields': _browseFields,
+              'EnableTotalRecordCount': 'false',
+              ...jellyfinImageQueryParameters,
+            }, abort: abort).then(
+              (rows) => [
+                for (final row in rows)
+                  if (row['Type'] == 'Movie') row,
+              ],
+            ),
+          ]
         : <Future<List<Map<String, dynamic>>>>[
             _fetchItemsArray('/Items', {
               'userId': connection.userId,
               'SearchTerm': query,
               'Recursive': 'true',
               'Limit': limit.toString(),
-              'IncludeItemTypes': _searchItemTypes,
+              'IncludeItemTypes': _searchItemTypesFor(library.kind),
               'ParentId': library.id,
               'Fields': _browseFields,
               'EnableTotalRecordCount': 'false',
@@ -1458,21 +1557,150 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     ];
   }
 
+  /// Library views a scoped search pass works from: the last load's when warm
+  /// (see [_loadedLibraryViews]), otherwise fetched under [abort].
+  Future<List<MediaLibrary>> _searchLibraryViews({AbortController? abort}) async {
+    var libraries = _loadedLibraryViews;
+    if (libraries == null) {
+      libraries = await _fetchLibraries(abort: abort);
+      // `??=`, not `=`: an explicit library load that started later can finish
+      // first, and this older response must not clobber its newer views.
+      _loadedLibraryViews ??= libraries;
+    }
+    abort?.throwIfAborted();
+    return libraries;
+  }
+
+  /// `/Persons` lists people with no title this user can see and ignores
+  /// `parentId`, so every candidate is confirmed against the same `/Items`
+  /// query [fetchPersonMediaPage] runs. Hidden libraries can only be honoured
+  /// there: the check is scoped to each library that stays visible.
+  @override
+  Future<List<MediaPerson>> searchPeople(
+    String query, {
+    int limit = defaultPeopleSearchLimit,
+    AbortController? abort,
+    Set<String> excludedLibraryIds = const {},
+  }) async {
+    // Null = one unscoped check per person, which is exact whenever no
+    // library that can hold a filmography title is hidden.
+    List<MediaLibrary>? checkedLibraries;
+    if (excludedLibraryIds.isNotEmpty) {
+      final titleLibraries = [
+        for (final library in await _searchLibraryViews(abort: abort))
+          // Music and photo libraries never hold a Movie or Series.
+          if (library.kind != MediaKind.artist && library.kind != MediaKind.photo) library,
+      ];
+      final visible = [
+        for (final library in titleLibraries)
+          if (!excludedLibraryIds.contains(library.id)) library,
+      ];
+      if (visible.isEmpty) return const [];
+      if (visible.length < titleLibraries.length) checkedLibraries = visible;
+    }
+
+    // Emby's `/Persons` takes 20+ s on a large server, past the search
+    // deadline; its `/Items` index answers the same query in milliseconds
+    // (see [MediaBrowserDialect.searchesPeopleThroughItems]).
+    final viaItems = dialect.searchesPeopleThroughItems;
+    final rows = await _fetchItemsArray(viaItems ? '/Items' : '/Persons', {
+      'userId': connection.userId,
+      'SearchTerm': query,
+      if (viaItems) ...{'IncludeItemTypes': 'Person', 'Recursive': 'true'},
+      'PersonTypes': 'Actor,Director',
+      'Limit': '$_peopleSearchCandidateLimit',
+      'EnableImageTypes': 'Primary',
+      'ImageTypeLimit': '1',
+      'EnableUserData': 'false',
+      'EnableTotalRecordCount': 'false',
+    }, abort: abort);
+    final ranked = rankPeopleSearchResults([for (final row in rows) ?_personFromJson(row)], query, limit: limit);
+
+    const concurrency = 3;
+    final found = <MediaPerson>[];
+    for (var start = 0; start < ranked.length; start += concurrency) {
+      abort?.throwIfAborted();
+      final batch = ranked.skip(start).take(concurrency).toList(growable: false);
+      final hasMedia = await Future.wait([
+        for (final person in batch) _personHasVisibleMedia(person.id, libraries: checkedLibraries, abort: abort),
+      ]);
+      for (var index = 0; index < batch.length; index++) {
+        if (hasMedia[index]) found.add(batch[index]);
+      }
+    }
+    return found;
+  }
+
+  MediaPerson? _personFromJson(Map<String, dynamic> json) {
+    final id = json['Id'];
+    final name = json['Name'];
+    if (id is! String || id.isEmpty || name is! String || name.trim().isEmpty) return null;
+    final imageTags = json['ImageTags'];
+    final primaryTag = imageTags is Map<String, dynamic> ? imageTags['Primary'] : null;
+    return MediaPerson(
+      id: id,
+      name: name,
+      // No tagless fallback: a person without a primary image 404s there.
+      thumbPath: primaryTag is String && primaryTag.isNotEmpty
+          ? _absolutizeImagePath('/Items/${_segment(id)}/Images/Primary?tag=${Uri.encodeComponent(primaryTag)}')
+          : null,
+      backend: backend,
+      serverId: serverId,
+      serverName: serverName,
+    );
+  }
+
+  /// Whether [personId] has a filmography title in any of [libraries], or
+  /// anywhere this user can see when [libraries] is null. Libraries are asked
+  /// in turn and the first hit ends the walk.
+  Future<bool> _personHasVisibleMedia(
+    String personId, {
+    required List<MediaLibrary>? libraries,
+    AbortController? abort,
+  }) async {
+    if (libraries == null) return _personHasMedia(personId, abort: abort);
+    for (final library in libraries) {
+      if (await _personHasMedia(personId, parentId: library.id, abort: abort)) return true;
+    }
+    return false;
+  }
+
+  Future<bool> _personHasMedia(String personId, {String? parentId, AbortController? abort}) async {
+    final items = await _fetchItemsArray('/Items', {
+      'userId': connection.userId,
+      'PersonIds': personId,
+      'IncludeItemTypes': _personMediaItemTypes,
+      'Recursive': 'true',
+      'ParentId': ?parentId,
+      'Limit': '1',
+      'CollapseBoxSetItems': 'false',
+      'EnableTotalRecordCount': 'false',
+      'EnableImages': 'false',
+      'EnableUserData': 'false',
+    }, abort: abort);
+    return items.isNotEmpty;
+  }
+
   /// Jellyfin removed `anyProviderIdEquals` (silently ignored on 10.11.10, so
   /// it returns the unfiltered page), leaving a title search verified against
   /// each candidate's inline `ProviderIds`. [plexGuid] is a Plex-only hint and
   /// has no meaning in Jellyfin's provider-id model, so it is ignored.
   ///
-  /// Every id-verified candidate of the first matching title is returned, not
-  /// just the first: one movie can sit in both a 4K library and an HD library
-  /// as two separate items, and the caller shows the user each copy (#1754).
+  /// Every title runs concurrently and every id-verified candidate of every
+  /// title is returned: one movie can sit in both a 4K library and an HD
+  /// library as two separate items (#1754), and a copy filed under another
+  /// language's title is only reachable through that title (#2098). Id
+  /// verification is the only correctness gate, so a title that hit cannot
+  /// make its siblings redundant. [year] narrows the entry's own title to a
+  /// ±1 window — `SearchTerm` is a substring match and the first page of a
+  /// short title can fill with other shows.
   ///
   /// Jellyfin cannot report season ordering to a non-admin: on 10.11.10,
   /// `/Library/VirtualFolders` returns 403 and Series items omit
   /// `DisplayOrder`. Resolve against an unknown provider rather than guessing
   /// from `ProviderIds`, so only seasons on which TVDB and TMDB agree are gated.
   @override
-  Future<List<MediaItem>> findByExternalIds(
+  Future<List<MediaItem>?> findByExternalIds(
     ExternalIds ids, {
     required MediaKind kind,
     List<String> titles = const [],
@@ -1485,7 +1713,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       MediaKind.show => 'Series',
       _ => null,
     };
-    if (itemType == null || !ids.hasAny || titles.isEmpty) return const [];
+    if (itemType == null || !ids.hasAny || titles.isEmpty) return null;
 
     final seasonIndex = season?.agreedSeason;
     final shouldGateSeason = kind == MediaKind.show && seasonIndex != null && seasonIndex > 1;
@@ -1494,30 +1722,32 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     // sequel's own year excludes the parent show (its year is season one's).
     final skipYearWindow = season?.isSequel ?? false;
 
-    for (var index = 0; index < titles.length; index++) {
-      final isFirstCandidate = index == 0;
-      final years = isFirstCandidate && year != null && !skipYearWindow ? '${year - 1},$year,${year + 1}' : null;
-      final candidates = await _fetchItemsArray('/Items', {
-        'userId': connection.userId,
-        'SearchTerm': titles[index],
-        'Recursive': 'true',
-        'Limit': isFirstCandidate ? '20' : '50',
-        'IncludeItemTypes': itemType,
-        'Fields': 'ProviderIds,$_browseFields',
-        'years': ?years,
-        ...jellyfinImageQueryParameters,
-      });
-      final matches = _mapItems(ExternalIds.jellyfinCandidatesMatching(candidates, ids));
-      if (matches.isEmpty) continue;
+    // The window narrows the entry's own title only; broader forms are meant
+    // to reach the parent show, whose year is not the entry's.
+    final years = year != null && !skipYearWindow ? '${year - 1},$year,${year + 1}' : null;
+    final pages = await Future.wait([
+      for (var index = 0; index < titles.length; index++)
+        _fetchItemsArray('/Items', {
+          'userId': connection.userId,
+          'SearchTerm': titles[index],
+          'Recursive': 'true',
+          'Limit': '50',
+          'IncludeItemTypes': itemType,
+          'Fields': 'ProviderIds,$_browseFields',
+          'years': ?(index == 0 ? years : null),
+          ...jellyfinImageQueryParameters,
+        }, retry: _libraryLookupRetry),
+    ]);
+    final seen = <String>{};
+    final matches = [
+      for (final page in pages)
+        for (final item in _mapItems(ExternalIds.jellyfinCandidatesMatching(page, ids)))
+          if (seen.add(item.id)) item,
+    ];
+    if (matches.isEmpty) return const [];
 
-      final kept = shouldGateSeason ? await _keepMatchesWithSeason(matches, seasonIndex) : matches;
-      // A title that verified but has no season-gated survivor is a definitive
-      // "this server has the show, just not that season"; broader title forms
-      // would only reach other shows.
-      if (kept.isEmpty) return const [];
-      return Future.wait([for (final item in kept) _withLibraryFromAncestors(item)]);
-    }
-    return const [];
+    final kept = shouldGateSeason ? await _keepMatchesWithSeason(matches, seasonIndex) : matches;
+    return Future.wait([for (final item in kept) _withLibraryFromAncestors(item)]);
   }
 
   /// Keep only the series that actually have [seasonIndex]. One
@@ -1543,6 +1773,12 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// match by the session-level matcher cache); failures return the item
   /// unstamped.
   Future<MediaItem> _withLibraryFromAncestors(MediaItem item) => _stampAncestorLibrary(item, _libraryAncestor(item.id));
+
+  /// Stamps library identity onto an item that lacks it (the download
+  /// pipeline's enqueue path). Same ancestors lookup as
+  /// [_withLibraryFromAncestors]; failures return the item unstamped.
+  @override
+  Future<MediaItem> stampLibrary(MediaItem item) => _withLibraryFromAncestors(item);
 
   /// Applies a settled [_libraryAncestor] lookup, or returns [item] unchanged
   /// when the lookup found nothing.
@@ -1577,12 +1813,6 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   }
 
   @override
-  Future<List<MediaItem>> fetchPersonMedia(String personId) => drainPages<MediaItem>(
-    (start, size) => fetchPersonMediaPage(personId, start: start, size: size),
-    pageSize: _pagedListPageSize,
-  );
-
-  @override
   Future<LibraryPage<MediaItem>> fetchPersonMediaPage(
     String personId, {
     int? start,
@@ -1596,7 +1826,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       queryParameters: {
         'userId': connection.userId,
         'PersonIds': personId,
-        'IncludeItemTypes': 'Movie,Series',
+        'IncludeItemTypes': _personMediaItemTypes,
         'Recursive': 'true',
         'StartIndex': offset.toString(),
         'Limit': pageSize.toString(),
@@ -1612,48 +1842,103 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     return _pagedItems(response.data, offset: offset, requestedSize: pageSize, map: _mapItems);
   }
 
+  /// Not cached: [fetchItem] is the single writer of this endpoint's cache
+  /// row, and a person carries none of its detail fields.
   @override
-  Future<List<MediaItem>> fetchContinueWatching({int? count = 20}) async {
+  Future<MediaPersonDetails> fetchPersonDetails(String personId, {AbortController? abort}) async {
+    if (isOfflineMode) return MediaPersonDetails.empty;
+    final response = await _http.get(
+      '/Users/${_segment(connection.userId)}/Items/${_segment(personId)}',
+      queryParameters: {'Fields': 'Overview,ProductionLocations'},
+      abort: abort,
+    );
+    throwIfHttpError(response);
+    final data = response.data;
+    return data is Map<String, dynamic> ? JellyfinMappers.personDetails(data) : MediaPersonDetails.empty;
+  }
+
+  @override
+  Future<List<MediaItem>> fetchContinueWatching({int? count = 20, Set<String> excludedLibraryIds = const {}}) async {
+    if (excludedLibraryIds.isEmpty) {
+      final rows = await _continueWatchingRows(count: count);
+      return _mergeContinueWatchingAndNextUp(resume: rows.resume, nextUp: rows.nextUp, limit: count);
+    }
+
+    // Resume and Next Up rows name no library, so the caller cannot drop a
+    // hidden library's rows. As in [searchItems] (#1970), asking each visible
+    // library on its own is the only way to leave one out, and it stamps every
+    // row with the library it came from. Music is skipped: both queries are
+    // video-only there.
+    var libraries = _loadedLibraryViews;
+    if (libraries == null) {
+      libraries = await _fetchLibraries();
+      _loadedLibraryViews ??= libraries;
+    }
+    final visible = [
+      for (final library in libraries)
+        if (!excludedLibraryIds.contains(library.id) && library.kind != MediaKind.artist) library,
+    ];
+    const concurrency = 3;
+    final resume = <MediaItem>[];
+    final nextUp = <MediaItem>[];
+    for (var start = 0; start < visible.length; start += concurrency) {
+      final batch = await Future.wait([
+        for (final library in visible.skip(start).take(concurrency))
+          _continueWatchingRows(count: count, library: library),
+      ]);
+      for (final rows in batch) {
+        resume.addAll(rows.resume);
+        nextUp.addAll(rows.nextUp);
+      }
+    }
+    return _mergeContinueWatchingAndNextUp(resume: resume, nextUp: nextUp, limit: count);
+  }
+
+  /// The two Continue Watching halves, server-wide or scoped to [library]
+  /// (whose rows are then stamped with it).
+  Future<({List<MediaItem> resume, List<MediaItem> nextUp})> _continueWatchingRows({
+    int? count,
+    MediaLibrary? library,
+  }) async {
+    final parentId = library?.id;
+    List<MediaItem> stamped(List<MediaItem> items) => library == null
+        ? items
+        : [for (final item in items) item.copyWith(libraryId: library.id, libraryTitle: library.title)];
+
     if (!dialect.resumeReturnsOnlyStartedItems) {
       // Emby: both shelf halves ride the one hide-aware window request — see
       // [_embyResumeWindowQuery].
       final split = _splitEmbyResumeRows(
-        await _fetchItemsArray(paths.resumeItems, _embyResumeWindowQuery(), retry: _continueWatchingRetry),
+        await _fetchItemsArray(
+          paths.resumeItems,
+          _embyResumeWindowQuery(parentId: parentId),
+          retry: _continueWatchingRetry,
+        ),
       );
-      return _mergeContinueWatchingAndNextUp(
-        resume: _mapItems(split.resume),
-        nextUp: _mapItems(await _stampEmbyNextUpRows(split.nextUp)),
-        limit: count,
+      return (
+        resume: stamped(_mapItems(split.resume)),
+        nextUp: stamped(_mapItems(await _stampEmbyNextUpRows(split.nextUp, parentId: parentId))),
       );
     }
 
     final results = await Future.wait([
-      _fetchItemsArray(paths.resumeItems, {
-        'userId': connection.userId,
-        'Limit': ?count?.toString(),
-        'Fields': _hubRowFields,
-        'MediaTypes': 'Video',
-        'Recursive': 'true',
-        'EnableTotalRecordCount': 'false',
-        ...jellyfinImageQueryParameters,
-      }, retry: _continueWatchingRetry),
-      _safeFetchItemsArray('/Shows/NextUp', {
-        'userId': connection.userId,
-        'Limit': ?count?.toString(),
-        'Fields': _hubRowFields,
-        'EnableResumable': 'false',
-        'NextUpDateCutoff': _nextUpDateCutoff(),
-        'EnableTotalRecordCount': 'false',
-        ...jellyfinImageQueryParameters,
-      }, retry: _continueWatchingRetry),
+      _fetchItemsArray(
+        paths.resumeItems,
+        _resumeItemsQuery(limit: count, parentId: parentId),
+        retry: _continueWatchingRetry,
+      ),
+      _safeFetchItemsArray(
+        '/Shows/NextUp',
+        _nextUpQuery(limit: count, parentId: parentId),
+        retry: _continueWatchingRetry,
+      ),
     ]);
 
-    return _mergeContinueWatchingAndNextUp(
-      resume: _mapItems(results.first),
+    return (
+      resume: stamped(_mapItems(results.first)),
       // `/Shows/NextUp` rows carry no series play date, so stamp them with one
       // before the recency merge.
-      nextUp: await _attachSeriesLastPlayed(_mapItems(results[1])),
-      limit: count,
+      nextUp: stamped(await _attachSeriesLastPlayed(_mapItems(results[1]))),
     );
   }
 
@@ -1712,7 +1997,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     // When the caller knows the library kind, skip NextUp for movie libraries;
     // Jellyfin can otherwise spend time scanning TV state only to return [].
     return _playbackHubSet(
-      parentId: libraryId,
+      library: (id: libraryId, name: libraryName),
       idPrefix: 'library.$libraryId',
       limit: limit,
       includePlaybackHubs: includePlaybackHubs,
@@ -1728,7 +2013,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// Latest + Continue Watching + Next Up row set shared by the home and
   /// per-library surfaces. Both scopes issue the same three requests in the
   /// same order and synthesise the same three rows; they differ only in
-  /// [parentId], the row identifier prefix, the titles, and the transport
+  /// [library], the row identifier prefix, the titles, and the transport
   /// policy. The Latest request fires before the [includePlaybackHubs]
   /// short-circuit so callers that only want Recently Added still get it in
   /// one round-trip.
@@ -1741,12 +2026,14 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     required String continueTitle,
     required String nextUpTitle,
     required String recentTitle,
-    String? parentId,
+    ({String id, String name})? library,
     String? latestItemTypes,
     HubFetchDiagnostics? diagnostics,
   }) async {
+    final parentId = library?.id;
+    final mapItem = library == null ? _mapItem : _libraryRowMapper(library.id, library.name);
     final latestFuture = _safeFetchItemsArray(
-      '/Users/${_segment(connection.userId)}/Items/Latest',
+      _latestItemsPath,
       {
         'Limit': limit.toString(),
         'ParentId': ?parentId,
@@ -1760,7 +2047,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
 
     MediaHub hub(String suffix, String title, String type, List<Map<String, dynamic>> items) =>
         JellyfinMappers.syntheticHub(
-          mapItem: _mapItem,
+          mapItem: mapItem,
           identifier: '$idPrefix.$suffix',
           title: title,
           type: type,
@@ -1780,32 +2067,14 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     if (dialect.resumeReturnsOnlyStartedItems) {
       resumeRowsFuture = _safeFetchItemsArray(
         paths.resumeItems,
-        {
-          'userId': connection.userId,
-          'ParentId': ?parentId,
-          'Limit': limit.toString(),
-          'Fields': _hubRowFields,
-          'MediaTypes': 'Video',
-          'Recursive': 'true',
-          'EnableTotalRecordCount': 'false',
-          ...jellyfinImageQueryParameters,
-        },
+        _resumeItemsQuery(limit: limit, parentId: parentId),
         retry: retry,
         diagnostics: diagnostics,
       );
       nextUpRowsFuture = includeNextUp
           ? _safeFetchItemsArray(
               '/Shows/NextUp',
-              {
-                'userId': connection.userId,
-                'ParentId': ?parentId,
-                'Limit': limit.toString(),
-                'Fields': _hubRowFields,
-                'EnableResumable': 'false',
-                'NextUpDateCutoff': _nextUpDateCutoff(),
-                'EnableTotalRecordCount': 'false',
-                ...jellyfinImageQueryParameters,
-              },
+              _nextUpQuery(limit: limit, parentId: parentId),
               retry: retry,
               diagnostics: diagnostics,
             )
@@ -1837,6 +2106,13 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     ].where((h) => h.items.isNotEmpty).toList();
   }
 
+  /// Maps rows fetched with `ParentId` = [libraryId] and stamps that library
+  /// on them. A MediaBrowser item DTO never names its library (see
+  /// [JellyfinMappers.mediaItem]), so without the stamp home cannot order
+  /// these rows by the user's library order or tell which library they hide.
+  MediaItem? Function(Map<String, dynamic>) _libraryRowMapper(String libraryId, String libraryName) =>
+      (json) => _mapItem(json)?.copyWith(libraryId: libraryId, libraryTitle: libraryName);
+
   /// Music-library hub set, mirroring the Jellyfin web client's music
   /// "Suggestions" tab. `/Users/{userId}/Items/Latest` natively groups a
   /// music library's new items into albums; the row carries the
@@ -1850,21 +2126,16 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     required bool includePlaybackHubs,
     HubFetchDiagnostics? diagnostics,
   }) async {
+    final mapItem = _libraryRowMapper(libraryId, libraryName);
     final latestFuture = _safeFetchItemsArray(
-      '/Users/${_segment(connection.userId)}/Items/Latest',
-      {
-        'Limit': limit.toString(),
-        'ParentId': libraryId,
-        'Fields': _musicAlbumRowFields,
-        'EnableUserData': 'false',
-        ...jellyfinImageQueryParameters,
-      },
+      _latestItemsPath,
+      _latestAlbumsQuery(limit: limit, parentId: libraryId),
       retry: _libraryHubRetry,
       diagnostics: diagnostics,
     );
 
     MediaHub latestAlbumsHub(List<Map<String, dynamic>> items) => JellyfinMappers.syntheticHub(
-      mapItem: _mapItem,
+      mapItem: mapItem,
       identifier: 'library.$libraryId.latestalbums',
       title: t.discover.latestAlbumsIn(library: libraryName),
       type: 'album',
@@ -1877,29 +2148,17 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     if (!includePlaybackHubs) {
       return [latestAlbumsHub(await latestFuture)].where((hub) => hub.items.isNotEmpty).toList();
     }
-    final playedParams = <String, String>{
-      'userId': connection.userId,
-      'ParentId': libraryId,
-      'IncludeItemTypes': 'Audio',
-      'Recursive': 'true',
-      'Filters': 'IsPlayed',
-      'SortOrder': 'Descending',
-      'Limit': limit.toString(),
-      'Fields': _musicTrackRowFields,
-      'EnableTotalRecordCount': 'false',
-      ...jellyfinImageQueryParameters,
-    };
     final results = await Future.wait([
       latestFuture,
       _safeFetchItemsArray(
         '/Items',
-        {...playedParams, 'SortBy': 'DatePlayed'},
+        _playedTracksQuery(sortBy: 'DatePlayed', limit: limit, parentId: libraryId),
         retry: _libraryHubRetry,
         diagnostics: diagnostics,
       ),
       _safeFetchItemsArray(
         '/Items',
-        {...playedParams, 'SortBy': 'PlayCount'},
+        _playedTracksQuery(sortBy: 'PlayCount', limit: limit, parentId: libraryId),
         retry: _libraryHubRetry,
         diagnostics: diagnostics,
       ),
@@ -1908,7 +2167,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     return [
       latestAlbumsHub(results.first),
       JellyfinMappers.syntheticHub(
-        mapItem: _mapItem,
+        mapItem: mapItem,
         identifier: 'library.$libraryId.recentlyplayed',
         title: t.discover.recentlyPlayedIn(library: libraryName),
         type: 'track',
@@ -1918,7 +2177,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
         serverName: serverName,
       ),
       JellyfinMappers.syntheticHub(
-        mapItem: _mapItem,
+        mapItem: mapItem,
         identifier: 'library.$libraryId.mostplayed',
         title: t.discover.mostPlayedIn(library: libraryName),
         type: 'track',
@@ -1982,6 +2241,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
             'SortBy': 'DateCreated,SortName,ProductionYear',
             'SortOrder': 'Descending,Descending,Descending',
             'Fields': _hubRowFields,
+            ..._excludeVirtualItemsQuery,
             ...jellyfinImageQueryParameters,
           },
           offset: offset,
@@ -1992,14 +2252,8 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
         // Latest groups music into albums but does not expose StartIndex.
         if (offset > 0) return LibraryPage<MediaItem>(items: const [], totalCount: offset, offset: offset);
         return _safeFetchMediaPage(
-          '/Users/${_segment(connection.userId)}/Items/Latest',
-          {
-            'Limit': effectiveLimit,
-            'Fields': _musicAlbumRowFields,
-            'EnableUserData': 'false',
-            'ParentId': ?parentId,
-            ...jellyfinImageQueryParameters,
-          },
+          _latestItemsPath,
+          _latestAlbumsQuery(limit: pageSize, parentId: parentId),
           offset: offset,
           requestedSize: pageSize,
           singlePage: true,
@@ -2016,16 +2270,13 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
         }
         return _safeFetchMediaPage(
           paths.resumeItems,
-          {
-            'userId': connection.userId,
-            'StartIndex': offset.toString(),
-            'Limit': effectiveLimit,
-            'Fields': _hubRowFields,
-            'Recursive': 'true',
-            'EnableTotalRecordCount': 'true',
-            if (parentId != null) 'ParentId': parentId else 'MediaTypes': 'Video',
-            ...jellyfinImageQueryParameters,
-          },
+          _resumeItemsQuery(
+            limit: pageSize,
+            parentId: parentId,
+            start: offset,
+            totalCount: true,
+            videoOnly: parentId == null,
+          ),
           offset: offset,
           requestedSize: pageSize,
           abort: abort,
@@ -2034,17 +2285,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
         if (dialect.supportsGlobalNextUp) {
           return _safeFetchMediaPage(
             '/Shows/NextUp',
-            {
-              'userId': connection.userId,
-              'StartIndex': offset.toString(),
-              'Limit': effectiveLimit,
-              'Fields': _hubRowFields,
-              'ParentId': ?parentId,
-              'EnableResumable': 'false',
-              'NextUpDateCutoff': _nextUpDateCutoff(),
-              'EnableTotalRecordCount': 'true',
-              ...jellyfinImageQueryParameters,
-            },
+            _nextUpQuery(limit: pageSize, parentId: parentId, start: offset, totalCount: true),
             offset: offset,
             requestedSize: pageSize,
             abort: abort,
@@ -2062,20 +2303,13 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       case 'mostplayed':
         return _safeFetchMediaPage(
           '/Items',
-          {
-            'userId': connection.userId,
-            'ParentId': ?parentId,
-            'IncludeItemTypes': 'Audio',
-            'Recursive': 'true',
-            'Filters': 'IsPlayed',
-            'SortBy': tail == 'mostplayed' ? 'PlayCount' : 'DatePlayed',
-            'SortOrder': 'Descending',
-            'StartIndex': offset.toString(),
-            'Limit': effectiveLimit,
-            'Fields': _musicTrackRowFields,
-            'EnableTotalRecordCount': 'true',
-            ...jellyfinImageQueryParameters,
-          },
+          _playedTracksQuery(
+            sortBy: tail == 'mostplayed' ? 'PlayCount' : 'DatePlayed',
+            limit: pageSize,
+            parentId: parentId,
+            start: offset,
+            totalCount: true,
+          ),
           offset: offset,
           requestedSize: pageSize,
           abort: abort,
@@ -2259,14 +2493,79 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   /// removed row to the shelf forever (#2003). The response is split by
   /// [_splitEmbyResumeRows] instead: previews slice the halves and the see-all
   /// surfaces page them in memory.
-  Map<String, dynamic> _embyResumeWindowQuery({String? parentId}) => {
+  Map<String, String> _embyResumeWindowQuery({String? parentId}) =>
+      _resumeItemsQuery(limit: _embyResumeWindowLimit, parentId: parentId);
+
+  String get _latestItemsPath => '/Users/${_segment(connection.userId)}/Items/Latest';
+
+  /// Resume-route query behind the Continue Watching shelf, hub preview and
+  /// see-all page (and, via [_embyResumeWindowQuery], the Emby window).
+  /// [start]/[totalCount] are the see-all paging extras; [videoOnly] adds the
+  /// `MediaTypes` filter.
+  Map<String, String> _resumeItemsQuery({
+    int? limit,
+    String? parentId,
+    int? start,
+    bool totalCount = false,
+    bool videoOnly = true,
+  }) => {
     'userId': connection.userId,
     'ParentId': ?parentId,
-    'Limit': _embyResumeWindowLimit.toString(),
+    'StartIndex': ?start?.toString(),
+    'Limit': ?limit?.toString(),
     'Fields': _hubRowFields,
-    'MediaTypes': 'Video',
+    if (videoOnly) 'MediaTypes': 'Video',
     'Recursive': 'true',
-    'EnableTotalRecordCount': 'false',
+    'EnableTotalRecordCount': totalCount ? 'true' : 'false',
+    ...jellyfinImageQueryParameters,
+  };
+
+  /// `/Shows/NextUp` query behind the Next Up shelf, hub preview and see-all
+  /// page: resumable episodes are excluded (they belong to the resume shelf)
+  /// and the server-side scan is bounded by [_nextUpDateCutoff].
+  Map<String, String> _nextUpQuery({int? limit, String? parentId, int? start, bool totalCount = false}) => {
+    'userId': connection.userId,
+    'ParentId': ?parentId,
+    'StartIndex': ?start?.toString(),
+    'Limit': ?limit?.toString(),
+    'Fields': _hubRowFields,
+    'EnableResumable': 'false',
+    'NextUpDateCutoff': _nextUpDateCutoff(),
+    if (sendNextUpRewatching) 'EnableRewatching': 'true',
+    'EnableTotalRecordCount': totalCount ? 'true' : 'false',
+    ...jellyfinImageQueryParameters,
+  };
+
+  /// `/Users/{id}/Items/Latest` query behind the Latest Albums row and its
+  /// see-all page — see [_musicAlbumRowFields] for the slim field set.
+  Map<String, String> _latestAlbumsQuery({required int limit, String? parentId}) => {
+    'Limit': limit.toString(),
+    'ParentId': ?parentId,
+    'Fields': _musicAlbumRowFields,
+    'EnableUserData': 'false',
+    ...jellyfinImageQueryParameters,
+  };
+
+  /// `/Items` query behind the Recently Played / Most Played rows and their
+  /// see-all pages: played tracks only, descending by [sortBy].
+  Map<String, String> _playedTracksQuery({
+    required String sortBy,
+    required int limit,
+    String? parentId,
+    int? start,
+    bool totalCount = false,
+  }) => {
+    'userId': connection.userId,
+    'ParentId': ?parentId,
+    'IncludeItemTypes': 'Audio',
+    'Recursive': 'true',
+    'Filters': 'IsPlayed',
+    'SortBy': sortBy,
+    'SortOrder': 'Descending',
+    'StartIndex': ?start?.toString(),
+    'Limit': limit.toString(),
+    'Fields': _musicTrackRowFields,
+    'EnableTotalRecordCount': totalCount ? 'true' : 'false',
     ...jellyfinImageQueryParameters,
   };
 

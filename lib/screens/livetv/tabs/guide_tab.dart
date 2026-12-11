@@ -30,6 +30,7 @@ import '../../../utils/formatters.dart';
 import '../../../utils/live_tv_grouping.dart';
 import '../../../utils/live_tv_matching.dart';
 import '../../../utils/platform_detector.dart';
+import '../../../utils/tone_mapped_logo_image.dart';
 import '../../../widgets/app_icon.dart';
 import '../../../widgets/app_menu.dart';
 import '../../../widgets/clickable_cursor.dart';
@@ -124,6 +125,13 @@ class GuideTabState extends State<GuideTab>
   List<LiveTvProgram> _programs = [];
   Map<String, List<LiveTvProgram>> _programsByChannelScope = const {};
   Set<String> _scheduledRecordingKeys = const {};
+
+  /// Recording keys the user just scheduled/unscheduled from this guide.
+  /// Local actions stay authoritative until the next full grid load returns
+  /// fresh subscription attributes: the grab refresh below races the server
+  /// materializing (or tearing down) grab operations, and the rendered
+  /// programs keep their stale `subscriptionID` attributes until refetched.
+  Map<String, bool> _recordingOverrides = const {};
   bool _isLoading = true;
 
   /// Whether a load has completed at least once for this tab. Until the
@@ -144,7 +152,7 @@ class GuideTabState extends State<GuideTab>
   final ScrollController _gridVerticalController = ScrollController();
   bool _syncingScroll = false;
 
-  final _programSelectController = DpadSelectLongPressController();
+  final _selectLongPressController = DpadSelectLongPressController();
   final _dayPickerKey = GlobalKey();
 
   // Stale-window catch-up state (#1297). The grid window is only auto
@@ -174,6 +182,11 @@ class GuideTabState extends State<GuideTab>
   @override
   List<LiveTvChannel> get liveTvChannels => widget.channels;
 
+  // Jump requested while programs were still loading (guide search from
+  // another tab lands on a freshly built guide) — replayed by _loadPrograms.
+  LiveTvChannel? _pendingJumpChannel;
+  LiveTvProgram? _pendingJumpProgram;
+
   /// Focus into the guide content (called from tab bar navigation or initial load).
   void focusContent() {
     if (!InputModeTracker.isKeyboardMode(context)) return;
@@ -195,6 +208,87 @@ class GuideTabState extends State<GuideTab>
         _timeNavIndex = 1;
       }
     });
+  }
+
+  /// Jump the guide to [channel] (from guide search): scroll to its row and
+  /// land d-pad focus on the channel cell in keyboard mode.
+  void jumpToChannel(LiveTvChannel channel) {
+    if (_isLoading) {
+      _pendingJumpChannel = channel;
+      _pendingJumpProgram = null;
+      return;
+    }
+    final index = _channelIndexFor(channel);
+    if (index == null) return;
+
+    // Focus state renders through _focusSnapshot listeners; _updateFocus
+    // publishes it (a bare setState would leave the cells unchanged).
+    _updateFocus(() {
+      _focusZone = _GuideZone.grid;
+      _gridChannelIndex = index;
+      _gridColumn = 0;
+      _focusedProgram = null;
+    });
+    if (InputModeTracker.isKeyboardMode(context)) _guideFocusNode.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollToChannel(index);
+    });
+  }
+
+  /// Jump the guide to [program] on [channel] (from guide search), shifting
+  /// the time window first when the airing isn't visible in the current one.
+  Future<void> jumpToProgram(LiveTvChannel channel, LiveTvProgram program) async {
+    if (_isLoading) {
+      _pendingJumpChannel = channel;
+      _pendingJumpProgram = program;
+      return;
+    }
+    final index = _channelIndexFor(channel);
+    if (index == null) return;
+
+    final begin = program.startTime;
+    final end = program.endTime ?? begin;
+    final intersectsWindow = begin != null && end != null && begin.isBefore(_gridEnd) && end.isAfter(_gridStart);
+    if (begin != null && !intersectsWindow) {
+      // Same window mechanics as the day/time-slot picker: anchor a fresh
+      // 6-hour window one slot before the program and reload.
+      var start = DateTime(begin.year, begin.month, begin.day, begin.hour, begin.minute >= 30 ? 30 : 0);
+      start = start.subtract(const Duration(minutes: 30));
+      setState(() {
+        _gridStart = start;
+        _gridEnd = start.add(const Duration(hours: 6));
+        _nowWasInWindow = _nowInWindow(DateTime.now());
+      });
+      await _loadPrograms();
+      if (!mounted) return;
+    }
+
+    // Re-resolve against the loaded list — the search sheet's program objects
+    // come from its own fetch and never match _programs by identity.
+    final target = _getProgramsForChannel(
+      widget.channels[index],
+    ).where((p) => p.beginsAt == program.beginsAt).firstOrNull;
+
+    _updateFocus(() {
+      _focusZone = _GuideZone.grid;
+      _gridChannelIndex = index;
+      _gridColumn = target != null ? 1 : 0;
+      _focusedProgram = target;
+    });
+    if (InputModeTracker.isKeyboardMode(context)) _guideFocusNode.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollToChannel(index);
+      if (target != null) _scrollToProgramTime(target);
+    });
+  }
+
+  int? _channelIndexFor(LiveTvChannel channel) {
+    final scopeKey = liveTvChannelScopeKey(channel);
+    for (var i = 0; i < widget.channels.length; i++) {
+      if (liveTvChannelScopeKey(widget.channels[i]) == scopeKey) return i;
+    }
+    return null;
   }
 
   @override
@@ -254,7 +348,7 @@ class GuideTabState extends State<GuideTab>
   @override
   void dispose() {
     _programLoadGeneration++;
-    _programSelectController.dispose();
+    _selectLongPressController.dispose();
     _guideFocusNode.dispose();
     _gridVerticalController.dispose();
     _gridHorizontalController.removeListener(_syncGridToHeader);
@@ -268,7 +362,7 @@ class GuideTabState extends State<GuideTab>
 
   void _handleGuideFocusChange(bool hasFocus) {
     if (_hasFocus == hasFocus) return;
-    if (!hasFocus) _resetProgramSelectLongPressState();
+    if (!hasFocus) _resetSelectLongPressState();
     _hasFocus = hasFocus;
     _publishFocusSnapshot();
   }
@@ -289,7 +383,7 @@ class GuideTabState extends State<GuideTab>
     );
   }
 
-  void _resetProgramSelectLongPressState() => _programSelectController.reset();
+  void _resetSelectLongPressState() => _selectLongPressController.reset();
 
   void _syncGridToHeader() {
     if (_syncingScroll) return;
@@ -399,11 +493,16 @@ class GuideTabState extends State<GuideTab>
       if (!_isCurrentProgramLoad(loadGeneration)) return;
       final shouldFocus = _pendingFocus;
       final programsByChannelScope = _indexProgramsByChannel(allPrograms, widget.channels);
+      final pendingJumpChannel = _pendingJumpChannel;
+      final pendingJumpProgram = _pendingJumpProgram;
+      _pendingJumpChannel = null;
+      _pendingJumpProgram = null;
 
       setState(() {
         _programs = allPrograms;
         _programsByChannelScope = programsByChannelScope;
         _scheduledRecordingKeys = scheduledRecordingKeys;
+        _recordingOverrides = const {};
         _isLoading = false;
         _hasLoadedOnce = true;
         // Focus tracking compares by identity, so a reload orphans the
@@ -416,6 +515,18 @@ class GuideTabState extends State<GuideTab>
         }
       });
       _publishFocusSnapshot();
+
+      if (pendingJumpChannel != null) {
+        // A stashed search jump wins over the default live-line anchoring and
+        // over any focus request queued during the load.
+        _pendingFocus = false;
+        if (pendingJumpProgram != null) {
+          unawaited(jumpToProgram(pendingJumpChannel, pendingJumpProgram));
+        } else {
+          jumpToChannel(pendingJumpChannel);
+        }
+        return;
+      }
 
       _scrollToNow(loadGeneration: loadGeneration);
 
@@ -497,6 +608,15 @@ class GuideTabState extends State<GuideTab>
 
   bool _isRecordingScheduled(LiveTvProgram program) {
     final keys = _recordingKeysForProgram(program);
+    for (final key in keys) {
+      final override = _recordingOverrides[key];
+      if (override != null) return override;
+    }
+    // The grid response tags subscribed airings itself (subscriptionID /
+    // grandparentSubscriptionID) — the signal the official client renders
+    // its record badges from. Grab matching below stays as the secondary
+    // signal for airings the server did not tag.
+    if (program.recordingRuleKey != null) return true;
     return keys.any(_scheduledRecordingKeys.contains);
   }
 
@@ -504,13 +624,7 @@ class GuideTabState extends State<GuideTab>
     final keys = _recordingKeysForProgram(program);
     if (keys.isNotEmpty) {
       setState(() {
-        final next = {..._scheduledRecordingKeys};
-        if (isScheduled) {
-          next.addAll(keys);
-        } else {
-          next.removeAll(keys);
-        }
-        _scheduledRecordingKeys = next;
+        _recordingOverrides = {..._recordingOverrides, for (final key in keys) key: isScheduled};
       });
     }
     unawaited(_refreshScheduledRecordingKeys());
@@ -665,7 +779,7 @@ class GuideTabState extends State<GuideTab>
 
     final ownerChannelIndex = _gridChannelIndex;
     final targetIdentity = guideAiringIdentity(target.channel, target.program);
-    return _programSelectController.handleKeyEvent(
+    return _selectLongPressController.handleKeyEvent(
       event,
       isOwnerActive: () {
         if (!mounted || _focusZone != _GuideZone.grid || _gridColumn != 1 || _gridChannelIndex != ownerChannelIndex) {
@@ -678,10 +792,46 @@ class GuideTabState extends State<GuideTab>
       },
       onShortPress: () => _activateProgram(target.channel, target.program),
       onLongPress: () {
-        _programSelectController.reset();
+        _selectLongPressController.reset();
         _showProgramDetails(target.channel, target.program);
       },
     );
+  }
+
+  LiveTvChannel? _focusedChannelTarget() {
+    if (_focusZone != _GuideZone.grid || _gridColumn != 0) return null;
+    if (_gridChannelIndex < 0 || _gridChannelIndex >= widget.channels.length) return null;
+    return widget.channels[_gridChannelIndex];
+  }
+
+  /// TV SELECT on a channel cell: a short press tunes and a hold toggles the
+  /// favorite, the same split as a tap and a long press on the cell.
+  KeyEventResult _handleFocusedChannelSelectKey(KeyEvent event) {
+    final onToggleFavorite = widget.onToggleFavorite;
+    final channel = _focusedChannelTarget();
+    if (onToggleFavorite == null || channel == null) return KeyEventResult.ignored;
+
+    final ownerChannelIndex = _gridChannelIndex;
+    return _selectLongPressController.handleKeyEvent(
+      event,
+      isOwnerActive: () => mounted && _focusedChannelTarget() != null && _gridChannelIndex == ownerChannelIndex,
+      onShortPress: () => tuneChannel(channel),
+      onLongPress: () {
+        _selectLongPressController.reset();
+        onToggleFavorite(channel);
+      },
+    );
+  }
+
+  /// The context-menu key (gamepad X, keyboard Menu) toggles the focused
+  /// channel's favorite. Down only, so a held key cannot flip it back and forth.
+  KeyEventResult _handleFocusedChannelContextMenuKey(KeyEvent event) {
+    if (!event.logicalKey.isContextMenuKey) return KeyEventResult.ignored;
+    final onToggleFavorite = widget.onToggleFavorite;
+    final channel = _focusedChannelTarget();
+    if (onToggleFavorite == null || channel == null) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) onToggleFavorite(channel);
+    return KeyEventResult.handled;
   }
 
   KeyEventResult _handleFocusedProgramContextMenuKey(KeyEvent event) {
@@ -689,7 +839,7 @@ class GuideTabState extends State<GuideTab>
     final target = _focusedProgramTarget();
     if (target == null) return KeyEventResult.ignored;
 
-    _resetProgramSelectLongPressState();
+    _resetSelectLongPressState();
     _showProgramDetails(target.channel, target.program);
     return KeyEventResult.handled;
   }
@@ -699,7 +849,7 @@ class GuideTabState extends State<GuideTab>
 
     if (SelectKeyUpSuppressor.consumeIfSuppressed(event)) {
       if (event is KeyUpEvent && key.isSelectKey) {
-        _resetProgramSelectLongPressState();
+        _resetSelectLongPressState();
       }
       return KeyEventResult.handled;
     }
@@ -724,10 +874,14 @@ class GuideTabState extends State<GuideTab>
     if (PlatformDetector.isTV()) {
       final selectResult = _handleFocusedProgramSelectKey(event);
       if (selectResult != KeyEventResult.ignored) return selectResult;
+      final channelSelectResult = _handleFocusedChannelSelectKey(event);
+      if (channelSelectResult != KeyEventResult.ignored) return channelSelectResult;
     }
 
     final contextMenuResult = _handleFocusedProgramContextMenuKey(event);
     if (contextMenuResult != KeyEventResult.ignored) return contextMenuResult;
+    final channelContextMenuResult = _handleFocusedChannelContextMenuKey(event);
+    if (channelContextMenuResult != KeyEventResult.ignored) return channelContextMenuResult;
 
     if (!event.isActionable) return KeyEventResult.ignored;
 
@@ -794,9 +948,20 @@ class GuideTabState extends State<GuideTab>
       } else if (key.isUpKey || (position != -1 && position < order.length - 1)) {
         _updateFocus(() {
           _gridChannelIndex = order[key.isUpKey ? position - 1 : position + 1];
-          if (_gridColumn == 1) _focusedProgram = _findCurrentProgram(_gridChannelIndex);
+          if (_gridColumn == 1) {
+            // Keep the focused time rather than jumping back to what airs now,
+            // which may be scrolled out of view (or outside a picked window).
+            final anchor = _focusedProgram;
+            _focusedProgram = anchor == null
+                ? _findCurrentProgram(_gridChannelIndex)
+                : _programNearTime(_gridChannelIndex, _programAnchorEpoch(anchor));
+            // A row with nothing in this window has no program cell; land on
+            // its channel cell instead of nowhere.
+            if (_focusedProgram == null) _gridColumn = 0;
+          }
         });
         _scrollToChannel(_gridChannelIndex);
+        if (_gridColumn == 1) _scrollToProgramTime(_focusedProgram);
       }
       return KeyEventResult.handled;
     }
@@ -866,6 +1031,33 @@ class GuideTabState extends State<GuideTab>
       if ((p.endsAt ?? 0) > now) return p;
     }
     return programs.firstOrNull;
+  }
+
+  /// Epoch second a vertical move should stay at: the focused program's start,
+  /// or the window start when it began before the window.
+  int _programAnchorEpoch(LiveTvProgram program) {
+    final gridStartEpoch = _gridStart.millisecondsSinceEpoch ~/ 1000;
+    final begin = program.beginsAt ?? gridStartEpoch;
+    return begin < gridStartEpoch ? gridStartEpoch : begin;
+  }
+
+  /// The program on [channelIndex] airing at [epoch], else the one closest to
+  /// it, or null when the channel has nothing in this window.
+  LiveTvProgram? _programNearTime(int channelIndex, int epoch) {
+    if (channelIndex < 0 || channelIndex >= widget.channels.length) return null;
+    LiveTvProgram? nearest;
+    var nearestDistance = 0;
+    for (final program in _getProgramsForChannel(widget.channels[channelIndex])) {
+      final begin = program.beginsAt ?? 0;
+      final end = program.endsAt ?? begin;
+      if (begin <= epoch && end > epoch) return program;
+      final distance = begin > epoch ? begin - epoch : epoch - end;
+      if (nearest == null || distance < nearestDistance) {
+        nearest = program;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
   }
 
   /// Navigate to the next or previous program on the same channel.
@@ -1106,7 +1298,8 @@ class GuideTabState extends State<GuideTab>
     final target = DateTime(day.year, day.month, day.day);
 
     if (target == today) return t.liveTv.today;
-    if (target == today.add(const Duration(days: 1))) return t.liveTv.tomorrow;
+    // Calendar arithmetic: across a DST change a day is 23 or 25 hours.
+    if (target == DateTime(today.year, today.month, today.day + 1)) return t.liveTv.tomorrow;
 
     return DateFormat('EEEE', LocaleSettings.currentLocale.intlLocaleName).format(target);
   }
@@ -1139,7 +1332,7 @@ class GuideTabState extends State<GuideTab>
 
     final days = <DateTime>[];
     for (var i = 0; i < 8; i++) {
-      days.add(today.add(Duration(days: i)));
+      days.add(DateTime(today.year, today.month, today.day + i));
     }
 
     final value = await showAppMenu<Object>(
@@ -1573,6 +1766,10 @@ class GuideTabState extends State<GuideTab>
                           _RecordingDot(color: Colors.red, tooltip: t.liveTv.recordingScheduled),
                           const SizedBox(width: 5),
                         ],
+                        if (program.premiere == true) ...[
+                          StatusPill(label: t.liveTv.premiereBadge, color: titleColor, dense: true),
+                          const SizedBox(width: 5),
+                        ],
                         Expanded(
                           child: Text(
                             program.grandparentTitle ?? program.title,
@@ -1763,6 +1960,12 @@ class _ChannelCellState extends State<_ChannelCell> {
                                 width: widget.channelColumnWidth - 16,
                                 height: widget.rowHeight - 16,
                                 fit: BoxFit.contain,
+                                logoToneTarget: logoToneTargetFor(
+                                  surface: widget.isFocused ? theme.colorScheme.primary : tk.surface,
+                                  foreground: widget.isFocused
+                                      ? theme.colorScheme.onPrimary
+                                      : theme.colorScheme.onSurface,
+                                ),
                               )
                             : widget.fallbackBuilder(),
                       ),

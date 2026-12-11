@@ -162,6 +162,25 @@ void main() {
       expect(CodecUtils.formatAudioCodec('dts-hd'), 'DTS-HD');
     });
 
+    test('ffmpeg DTS profile names the variant mpv reports as plain dts (#2603)', () {
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS-HD MA'), 'DTS-HD MA');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS-HD HRA'), 'DTS-HD HRA');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS-ES'), 'DTS-ES');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS 96/24'), 'DTS 96/24');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS Express'), 'DTS Express');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS-HD MA + DTS:X'), 'DTS:X');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS-HD MA + DTS:X IMAX'), 'DTS:X');
+      // The core profile and an unknown one fall back to the codec name.
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'DTS'), 'DTS');
+      expect(CodecUtils.formatAudioCodec('dts', profile: 'Something New'), 'DTS');
+    });
+
+    test('non-DTS profiles leave the codec name alone', () {
+      expect(CodecUtils.formatAudioCodec('aac', profile: 'LC'), 'AAC');
+      expect(CodecUtils.formatAudioCodec('aac', profile: 'HE-AAC'), 'AAC');
+      expect(CodecUtils.formatAudioCodec('truehd', profile: null), 'TrueHD');
+    });
+
     test('RFC 6381 codec IDs from ExoPlayer map to friendly names', () {
       // AAC-LC as reported for MP4/HLS direct play (#1899).
       expect(CodecUtils.formatAudioCodec('mp4a.40.2'), 'AAC');
@@ -199,6 +218,25 @@ void main() {
     test('unknown codec uppercases original input', () {
       expect(CodecUtils.formatAudioCodec('alac'), 'ALAC');
       expect(CodecUtils.formatAudioCodec('weird'), 'WEIRD');
+    });
+
+    test('audio MIME types from ExoPlayer Format.sampleMimeType map to friendly names (#2063)', () {
+      expect(CodecUtils.formatAudioCodec('audio/mp4a-latm'), 'AAC');
+      expect(CodecUtils.formatAudioCodec('audio/mpeg'), 'MP3');
+      expect(CodecUtils.formatAudioCodec('audio/ac3'), 'AC3');
+      expect(CodecUtils.formatAudioCodec('audio/eac3'), 'E-AC3');
+      expect(CodecUtils.formatAudioCodec('audio/eac3-joc'), 'E-AC3');
+      expect(CodecUtils.formatAudioCodec('audio/true-hd'), 'TrueHD');
+      expect(CodecUtils.formatAudioCodec('audio/vnd.dts'), 'DTS');
+      expect(CodecUtils.formatAudioCodec('audio/vnd.dts.hd'), 'DTS-HD');
+      expect(CodecUtils.formatAudioCodec('audio/vnd.dts.hd;profile=lbr'), 'DTS-HD');
+      expect(CodecUtils.formatAudioCodec('audio/vnd.dts.uhd;audio=p2'), 'DTS:X');
+      expect(CodecUtils.formatAudioCodec('audio/flac'), 'FLAC');
+      expect(CodecUtils.formatAudioCodec('audio/opus'), 'Opus');
+      expect(CodecUtils.formatAudioCodec('audio/vorbis'), 'Vorbis');
+      expect(CodecUtils.formatAudioCodec('audio/ac4'), 'AC4');
+      expect(CodecUtils.formatAudioCodec('audio/raw'), 'PCM');
+      expect(CodecUtils.formatAudioCodec('audio/alac'), 'ALAC');
     });
   });
 

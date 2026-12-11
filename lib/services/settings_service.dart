@@ -1,7 +1,9 @@
 import 'dart:convert';
 import '../media/ids.dart';
 import '../media/playback_rate.dart';
+import '../media/video_zoom.dart';
 import '../media/media_version_preference.dart';
+import '../media/media_source_info.dart' show PlaybackExtras;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
@@ -14,21 +16,55 @@ import '../i18n/strings.g.dart';
 import '../models/mpv_config_models.dart';
 import '../models/player_setting_scope.dart';
 import '../models/external_player_models.dart';
+import '../utils/language_codes.dart';
 import 'base_shared_preferences_service.dart';
 import 'sensitive_prefs.dart';
 import 'device_performance.dart';
 import 'shortcut_action.dart';
 export 'base_shared_preferences_service.dart'
-    show Pref, BoolPref, IntPref, DoublePref, StringPref, NullableStringPref, StringListPref, EnumPref, JsonPref;
+    show
+        Pref,
+        BoolPref,
+        IntPref,
+        DoublePref,
+        StringPref,
+        NullableStringPref,
+        StringListPref,
+        EnumPref,
+        NullableEnumPref,
+        JsonPref;
+import '../models/audio_channel_limit.dart';
 import '../models/audio_quality_preset.dart';
 import '../models/transcode_quality_preset.dart';
 import '../navigation/navigation_tabs.dart';
 import '../utils/platform_detector.dart';
 import 'trackers/tracker_constants.dart';
 import '../profiles/profile.dart';
-import '../watch_together/services/watch_together_relay_endpoint.dart';
+import '../theme/mono_theme.dart' show MonoPalette;
+import '../watch_together/services/watch_party_relays.dart';
 
-enum ThemeMode { system, light, dark, oled }
+/// The app theme. Value names are the persisted ids. [system] follows the
+/// platform between [light] and [dark]; every other value is one fixed palette,
+/// [custom] the one stored in [SettingsService.customThemePalette].
+enum ThemeMode {
+  system,
+  light,
+  dark,
+  oled,
+  ember,
+  glacier,
+  forest,
+  plum,
+  paper,
+  custom;
+
+  /// The presets and Custom are Supporter perks; the built-ins are free in
+  /// every build.
+  bool get isSupporterPerk => switch (this) {
+    system || light || dark || oled => false,
+    ember || glacier || forest || plum || paper || custom => true,
+  };
+}
 
 /// Library density is now an int 1–5 (1 = most compact, 5 = most comfortable).
 /// Default is 3.
@@ -39,6 +75,29 @@ class LibraryDensity {
 
   /// Returns a 0.0–1.0 factor for interpolation (0 = most compact, 1 = most comfortable).
   static double factor(int density) => (density.clamp(min, max) - min) / (max - min);
+}
+
+/// Gap between cards in media grids (#2083, #1597). Touch, pointer and car
+/// default to [tight], the pre-setting look; TV defaults to [normal] because
+/// gapless cards read as one slab from across the room.
+enum GridSpacing { tight, normal, spacious }
+
+extension GridSpacingMetrics on GridSpacing {
+  /// Inter-card gutter fed to the grid delegate's cross/main axis spacing.
+  double get gridGap => switch (this) {
+    GridSpacing.tight => 0,
+    GridSpacing.normal => 6,
+    GridSpacing.spacious => 12,
+  };
+
+  /// Vertical gap between the poster and the title inside a standard grid
+  /// card. Only grid cells (Expanded poster) apply this; fixed-height hub-row
+  /// cards keep the legacy 2px because their text band cannot absorb more.
+  double get posterTitleGap => switch (this) {
+    GridSpacing.tight => 2,
+    GridSpacing.normal => 4,
+    GridSpacing.spacious => 6,
+  };
 }
 
 enum ViewMode { grid, list }
@@ -52,28 +111,43 @@ enum EpisodeAction { play, details }
 /// How Specials (season 0) are placed in the episode watch order — the
 /// sequence auto-advance, offline next/prev, and "download next N" walk.
 enum SpecialsOrdering {
-  /// Follow the backend's own ordering: Plex builds its server-side show
-  /// queue from `/allLeaves` (aired order, Specials interleaved); Jellyfin's
-  /// `/Shows/{id}/Episodes` order is preserved as returned (Specials placed
-  /// only by explicit `AirsBefore*` metadata, per the server-wide
-  /// `DisplaySpecialsWithinSeasons` setting). Client-side selections with no
-  /// server order (offline queue, downloads, offline OnDeck) fall back to
-  /// Specials-last.
+  /// Follow the backend's own ordering: Plex builds the show queue the way
+  /// Plex Web does (a continuous queue: regular seasons in season/episode
+  /// order, then Specials); Jellyfin's `/Shows/{id}/Episodes` order is
+  /// preserved as returned (Specials placed only by explicit `AirsBefore*`
+  /// metadata, per the server-wide `DisplaySpecialsWithinSeasons` setting).
+  /// Client-side selections with no server order (offline queue, downloads,
+  /// offline OnDeck) fall back to Specials-last.
   respectServer,
 
   /// Interleave Specials between regular episodes by air date on every
-  /// surface (#1416), the way Plex's own play queue orders a show.
+  /// surface (#1416). Plex builds the show queue from `/allLeaves`, which
+  /// PMS orders purely by air date.
   airDate,
 
   /// Specials strictly after the regular seasons on every surface (#1952).
+  /// On Plex this is the same continuous queue as [respectServer].
   specialsLast,
+}
+
+/// What the player does when playback enters an intro or credits marker.
+/// One pref per marker kind (#2138).
+enum SkipMarkerMode {
+  /// Play through: no skip button, no countdown. The marker is invisible.
+  off,
+
+  /// Show the skip button; the viewer decides.
+  button,
+
+  /// Show the button and skip on its own after [SettingsService.autoSkipDelay].
+  auto,
 }
 
 enum SubAssOverride { no, yes, scale, force, strip }
 
 /// Resolution ASS/image subtitles are rasterized at.
 ///
-/// iOS/tvOS (avfoundation VO) uses the [screen] vs [video] basis (video is much
+/// iOS/tvOS/macOS (avfoundation VO) use the [screen] vs [video] basis (video is much
 /// cheaper on 4K displays; subs can't carry more detail than the video they're
 /// typeset against). Android (libass overlay) instead downscales by a fixed
 /// fraction of the surface — [screen] is full, and [threeQuarter]/[half]/[third]/
@@ -91,7 +165,7 @@ enum HdrToneMapping { compositor, player }
 
 extension SubtitleRenderScale on SubtitleRenderResolution {
   /// Android libass overlay render scale (fraction of the surface resolution).
-  /// Only Android reads this; the iOS-only [video] basis maps to full scale here.
+  /// Only Android reads this; the Apple-only [video] basis maps to full scale here.
   double get androidRenderScale => switch (this) {
     SubtitleRenderResolution.screen => 1.0,
     SubtitleRenderResolution.video => 1.0,
@@ -113,6 +187,24 @@ extension DvConversionModePreferenceNativeValue on DvConversionModePreference {
   };
 }
 
+/// Who converts HDR for a display without HDR output, on the Android mpv
+/// backend.
+///
+/// [device] leaves the video on the platform's video plane, as ExoPlayer,
+/// Kodi and VLC do: free on weak GPUs, colours up to the device. [player]
+/// tone-maps in mpv's GL renderer, which 4K outruns on low-end TV GPUs.
+/// [auto] picks [device] from Android 9, whose compositor converts an HDR
+/// layer itself, and [player] below it.
+enum HdrSdrConversion { auto, device, player }
+
+extension HdrSdrConversionNativeValue on HdrSdrConversion {
+  String get nativeValue => switch (this) {
+    HdrSdrConversion.auto => 'auto',
+    HdrSdrConversion.device => 'device',
+    HdrSdrConversion.player => 'player',
+  };
+}
+
 enum PlaybackBufferTier { auto, large, extraLarge }
 
 extension PlaybackBufferTierNativeValue on PlaybackBufferTier {
@@ -123,29 +215,44 @@ extension PlaybackBufferTierNativeValue on PlaybackBufferTier {
   };
 }
 
+/// What mpv does with interlaced video. mpv-only by design: ExoPlayer has no
+/// filter chain.
+///
+/// [video] is mpv's `deinterlace=auto` (#2149): content flagged interlaced
+/// is deinterlaced, one frame per field. [film] is the fork's
+/// `deinterlace=ivtc` (#2710): like [video], except that interlaced 29.97 or
+/// 30 fps video is treated as telecined film and rebuilt into its original
+/// 23.976 or 24 fps frames. That makes video shot at field rate (sports,
+/// concerts) stutter, so it is opt-in and Live TV keeps [video].
+enum DeinterlaceMode { off, video, film }
+
+extension DeinterlaceModeMpvValue on DeinterlaceMode {
+  /// The mpv `deinterlace` option value.
+  String get mpvValue => switch (this) {
+    DeinterlaceMode.off => 'no',
+    DeinterlaceMode.video => 'auto',
+    DeinterlaceMode.film => 'ivtc',
+  };
+}
+
 const String _bufferSizeMigratedKey = 'buffer_size_migrated_to_auto';
+const String _legacyBufferSizeKey = 'buffer_size';
+const String _legacyDemuxerModeKey = 'demuxer_mode';
 const String _legacyUseSeasonPosterKey = 'use_season_poster';
 const String _legacyMpvConfigEntriesKey = 'mpv_config_entries';
-
-/// One-time auto-reset migration for buffer size.
-class _BufferSizePref extends IntPref {
-  const _BufferSizePref() : super('buffer_size');
-
-  @override
-  int readFrom(BaseSharedPreferencesService svc) {
-    // SharedPreferences updates in-memory cache synchronously, so the
-    // unawaited disk-flush futures are safe here (idempotent if re-run).
-    if (svc.readNullableBool(_bufferSizeMigratedKey) != true) {
-      svc.prefs.remove(key);
-      svc.prefs.setBool(_bufferSizeMigratedKey, true);
-    }
-    return super.readFrom(svc);
-  }
-}
+const String _legacyUseExoPlayerKey = 'use_exoplayer';
+const String _legacyCustomRelayUrlKey = 'custom_relay_url';
+const String _legacyAutoSkipIntroKey = 'auto_skip_intro';
+const String _legacyAutoSkipCreditsKey = 'auto_skip_credits';
+const String _legacyAudioDownmixKey = 'audio_downmix';
+const String _legacyDeinterlaceKey = 'deinterlace';
+const String _playerScopeGlobalsResetKey = 'player_scope_globals_reset';
 
 /// Migrates from the legacy enum-string format and clamps to 1..5.
 class _LibraryDensityPref extends Pref<int> {
   const _LibraryDensityPref() : super('library_density');
+  @override
+  int get resolvedDefault => LibraryDensity.defaultValue;
 
   @override
   int readFrom(BaseSharedPreferencesService svc) {
@@ -166,7 +273,7 @@ class _LibraryDensityPref extends Pref<int> {
       'comfortable' => 4,
       _ => LibraryDensity.defaultValue,
     };
-    svc.prefs.setInt(key, result);
+    if (strVal != null) svc.prefs.setInt(key, result);
     return result;
   }
 
@@ -185,10 +292,17 @@ class AutomotiveUiScale {
 /// user adjustment on every platform.
 class _AutomotiveUiScalePref extends Pref<double> {
   const _AutomotiveUiScalePref() : super('automotive_ui_scale');
+  @override
+  double get resolvedDefault => PlatformDetector.isAutomotive() ? AutomotiveUiScale.defaultValue : 1.0;
+  @override
+  double fromJson(Object? value) {
+    if (value is! num || !value.isFinite) throw const FormatException('Expected a finite number');
+    return value.toDouble();
+  }
 
   @override
   double readFrom(BaseSharedPreferencesService svc) {
-    final fallback = PlatformDetector.isAutomotive() ? AutomotiveUiScale.defaultValue : 1.0;
+    final fallback = resolvedDefault;
     // Tolerant read, not `prefs.getDouble`: this is read while building the root
     // app, so a mistyped stored value would turn every launch into the error
     // widget instead of dropping the key (#1732).
@@ -206,7 +320,15 @@ class _EpisodePosterModePref extends EnumPref<EpisodePosterMode> {
     : super('episode_poster_mode', values: EpisodePosterMode.values, defaultValue: EpisodePosterMode.episodeThumbnail);
 
   @override
+  Future<void> removeFrom(BaseSharedPreferencesService svc, {void Function()? checkCurrent}) async {
+    checkCurrent?.call();
+    await svc.prefs.remove(_legacyUseSeasonPosterKey);
+    await super.removeFrom(svc, checkCurrent: checkCurrent);
+  }
+
+  @override
   EpisodePosterMode readFrom(BaseSharedPreferencesService svc) {
+    if (svc.prefs.containsKey(key)) return super.readFrom(svc);
     final legacyValue = svc.readNullableBool(_legacyUseSeasonPosterKey);
     if (legacyValue != null) {
       final migrated = legacyValue ? EpisodePosterMode.seasonPoster : EpisodePosterMode.seriesPoster;
@@ -218,15 +340,109 @@ class _EpisodePosterModePref extends EnumPref<EpisodePosterMode> {
   }
 }
 
+/// Where one player-sheet property persists (see [PlayerSettingScope]).
+///
+/// [globals] hold the Everywhere value. A keyed scope consults them only as
+/// the fallback for a library or title the user never tuned, so entering one
+/// from Everywhere or Don't save resets them: kept, the Everywhere value would
+/// apply to every such library or title (#2722). Don't save keeps them, as it
+/// applies them as the value of every playback.
+class PlayerSettingScopePref extends EnumPref<PlayerSettingScope> {
+  final List<Pref<Object?>> globals;
+
+  const PlayerSettingScopePref(
+    super.key,
+    this.globals, {
+    PlayerSettingScope super.defaultValue = PlayerSettingScope.global,
+  }) : super(values: PlayerSettingScope.values);
+
+  @override
+  Future<void> writeTo(BaseSharedPreferencesService svc, PlayerSettingScope value) async {
+    final entersKeyedScope = value.keysEntries && !readFrom(svc).keysEntries;
+    await super.writeTo(svc, value);
+    if (entersKeyedScope) await resetGlobals(svc);
+  }
+
+  Future<void> resetGlobals(BaseSharedPreferencesService svc) async {
+    for (final pref in globals) {
+      await svc.reset(pref);
+    }
+  }
+}
+
+/// An [EnumPref] that replaced a boolean preference stored under [legacyKey].
+///
+/// The boolean is migrated on first read, and [SettingsService.legacyBoolPrefs]
+/// lets the portable settings codec and reset carry an unread one across too.
+class LegacyBoolEnumPref<T extends Enum> extends EnumPref<T> {
+  final String legacyKey;
+  final T legacyTrue;
+  final T legacyFalse;
+
+  const LegacyBoolEnumPref(
+    super.key, {
+    required this.legacyKey,
+    required super.values,
+    required T super.defaultValue,
+    required this.legacyTrue,
+    required this.legacyFalse,
+  });
+
+  T fromLegacy(bool value) => value ? legacyTrue : legacyFalse;
+
+  @override
+  Future<void> removeFrom(BaseSharedPreferencesService svc, {void Function()? checkCurrent}) async {
+    checkCurrent?.call();
+    await svc.prefs.remove(legacyKey);
+    await super.removeFrom(svc, checkCurrent: checkCurrent);
+  }
+
+  @override
+  T readFrom(BaseSharedPreferencesService svc) {
+    // A committed value is authoritative, including one restored before this
+    // preference's first read. A leftover boolean must never replace it.
+    if (svc.prefs.containsKey(key)) {
+      if (svc.prefs.containsKey(legacyKey)) svc.prefs.remove(legacyKey);
+      return super.readFrom(svc);
+    }
+    final legacyValue = svc.readNullableBool(legacyKey);
+    if (legacyValue != null) {
+      final migrated = fromLegacy(legacyValue);
+      svc.prefs.setString(key, migrated.name);
+      svc.prefs.remove(legacyKey);
+      return migrated;
+    }
+    return super.readFrom(svc);
+  }
+}
+
+/// Migrates from the legacy `auto_skip_*` booleans: on → [SkipMarkerMode.auto],
+/// off → [SkipMarkerMode.button], which is what each used to mean.
+class _SkipMarkerModePref extends LegacyBoolEnumPref<SkipMarkerMode> {
+  const _SkipMarkerModePref(super.key, {required super.legacyKey})
+    : super(
+        values: SkipMarkerMode.values,
+        defaultValue: SkipMarkerMode.button,
+        legacyTrue: SkipMarkerMode.auto,
+        legacyFalse: SkipMarkerMode.button,
+      );
+}
+
 /// Stored as the locale enum name; null/empty falls back to the device locale.
 class _AppLocalePref extends Pref<AppLocale> {
   const _AppLocalePref() : super('app_locale');
+  @override
+  AppLocale get resolvedDefault => resolvePreferredAppLocale(PlatformDispatcher.instance.locales);
+  @override
+  AppLocale fromJson(Object? value) => AppLocale.values.firstWhere((v) => v.name == value);
+  @override
+  List<Object?> get jsonChoices => AppLocale.values.map((v) => v.name).toList(growable: false);
 
   @override
   AppLocale readFrom(BaseSharedPreferencesService svc) {
     final code = svc.readNullableString(key);
     if (code == null || code.isEmpty) {
-      return resolvePreferredAppLocale(PlatformDispatcher.instance.locales);
+      return resolvedDefault;
     }
     return AppLocale.values.asNameMap()[code] ?? AppLocale.en;
   }
@@ -238,11 +454,13 @@ class _AppLocalePref extends Pref<AppLocale> {
 /// Uses a macOS-disabled default and is forced off when [PlatformDetector] disables PiP.
 class _AutoPipPref extends Pref<bool> {
   const _AutoPipPref() : super('auto_pip');
+  @override
+  bool get resolvedDefault => PlatformDetector.supportsPictureInPicture() && !Platform.isMacOS;
 
   @override
   bool readFrom(BaseSharedPreferencesService svc) {
     if (!PlatformDetector.supportsPictureInPicture()) return false;
-    return svc.readNullableBool(key) ?? !Platform.isMacOS;
+    return svc.readNullableBool(key) ?? resolvedDefault;
   }
 
   @override
@@ -251,6 +469,8 @@ class _AutoPipPref extends Pref<bool> {
 
 class _UseExternalPlayerPref extends Pref<bool> {
   const _UseExternalPlayerPref() : super('use_external_player');
+  @override
+  bool get resolvedDefault => false;
 
   @override
   bool readFrom(BaseSharedPreferencesService svc) {
@@ -262,21 +482,30 @@ class _UseExternalPlayerPref extends Pref<bool> {
   Future<void> writeTo(BaseSharedPreferencesService svc, bool value) => svc.writeBool(key, value);
 }
 
-/// Experimental native Dolby playback. Keep opt-in on Apple TV until the
-/// EAC3+JOC sample-buffer renderer (#1300) is verified on real receivers.
+/// Native Dolby playback: bitstreaming on Android TV and desktop, Apple's
+/// system Dolby decoder on Apple platforms. Defaults on for the living-room
+/// form factor; iPhone, iPad, and Mac opt in until that sink is verified on
+/// headphone and speaker routes the way it is on Apple TV receivers.
 class _AudioPassthroughPref extends Pref<bool> {
   const _AudioPassthroughPref() : super('audio_passthrough');
+  @override
+  bool get resolvedDefault => PlatformDetector.isAppleTV() || (Platform.isAndroid && PlatformDetector.isTV());
 
   @override
   bool readFrom(BaseSharedPreferencesService svc) {
     final stored = svc.readNullableBool(key);
     if (stored != null) return stored;
-    // Android TV on ExoPlayer defaults to bitstreaming AC3/EAC3/DTS to the TV/AVR
-    // (Media3 picks bitstream vs PCM via AudioCapabilities), preserving surround.
-    // Scoped to ExoPlayer — the mpv backend force-sets audio-spdif with no decode
-    // fallback. (#1458)
-    // TODO: Default Apple TV to on once the #1300 Atmos sink is hardware-verified.
-    return Platform.isAndroid && PlatformDetector.isTV() && svc.read(SettingsService.useExoPlayer);
+    // TV form factors default to handing Dolby to the TV/AVR, preserving
+    // surround. Android TV bitstreams Dolby/DTS; both Android backends decide
+    // from the same source — the sink's advertised capabilities: Media3 via
+    // AudioCapabilities, mpv via the route-probed audio-spdif list
+    // (supportedMpvSpdifCodecs), which names only codecs the live route
+    // accepts rather than forcing the whole set. That probe is the only
+    // safety net on the mpv path: ao_audiotrack fails the open outright when a
+    // route lied about a format, with no decode fallback behind it (#1458,
+    // #1703). Apple TV routes E-AC-3 (incl. Atmos) through the native
+    // sample-buffer renderer, hardware-verified on real receivers (#1300).
+    return resolvedDefault;
   }
 
   @override
@@ -290,11 +519,11 @@ String? _trimEmptyAsNull(String? v) {
 
 String? _normalizeRelayBaseUrl(String? value) {
   if (value == null || value.trim().isEmpty) return null;
-  final endpoint = WatchTogetherRelayEndpoint.tryParseCustom(value);
-  if (endpoint == null) {
-    throw FormatException('Invalid Watch Together relay base URL');
+  final base = canonicalRelayBaseUrl(value);
+  if (base == null) {
+    throw FormatException('Invalid Open Watch Party relay base URL');
   }
-  return endpoint.canonicalBaseUrl;
+  return base;
 }
 
 String _legacyMpvEntriesToText(List<dynamic> entries) {
@@ -314,6 +543,13 @@ String _legacyMpvEntriesToText(List<dynamic> entries) {
 
 class _MpvConfigTextPref extends StringPref {
   const _MpvConfigTextPref() : super('mpv_config_text');
+
+  @override
+  Future<void> removeFrom(BaseSharedPreferencesService svc, {void Function()? checkCurrent}) async {
+    checkCurrent?.call();
+    await svc.prefs.remove(_legacyMpvConfigEntriesKey);
+    await super.removeFrom(svc, checkCurrent: checkCurrent);
+  }
 
   @override
   String readFrom(BaseSharedPreferencesService svc) {
@@ -363,9 +599,40 @@ Map<String, HotKey?> _decodeKeyboardHotkeys(dynamic raw) {
   return <String, HotKey?>{..._defaultKeyboardHotkeys(), ...result};
 }
 
+/// Shared fan-out for a group of preferences. The first observer installs one
+/// listener on each preference; additional builders subscribe only to this
+/// notifier. Upstream listeners are removed when the last observer leaves, so
+/// short-lived non-const preference lists retain the old mount/unmount behavior.
+class _PreferenceGroupListenable extends ChangeNotifier {
+  final List<Listenable> _children;
+  late final VoidCallback _relay = notifyListeners;
+
+  _PreferenceGroupListenable(this._children);
+
+  @override
+  void addListener(VoidCallback listener) {
+    final shouldAttach = !hasListeners;
+    super.addListener(listener);
+    if (!shouldAttach) return;
+    for (final child in _children) {
+      child.addListener(_relay);
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    final wasAttached = hasListeners;
+    super.removeListener(listener);
+    if (!wasAttached || hasListeners) return;
+    for (final child in _children) {
+      child.removeListener(_relay);
+    }
+  }
+}
+
 class SettingsService extends BaseSharedPreferencesService {
-  static const String defaultIntroPattern = r'(?:^|\b)(?:intro(?:duction)?|opening)(?:\b|$)|^op(?:\s?\d+)?$';
-  static const String defaultCreditsPattern = r'(?:^|\b)(?:outro|closing|credits?|ending)(?:\b|$)|^ed(?:\s?\d+)?$';
+  static const String defaultIntroPattern = PlaybackExtras.defaultIntroPattern;
+  static const String defaultCreditsPattern = PlaybackExtras.defaultCreditsPattern;
 
   static const enableDebugLogging = BoolPref('enable_debug_logging', onWrite: setLoggerLevel);
   static const crashReporting = BoolPref('crash_reporting', defaultValue: true);
@@ -382,8 +649,6 @@ class SettingsService extends BaseSharedPreferencesService {
     values: HdrToneMapping.values,
     defaultValue: HdrToneMapping.compositor,
   );
-  static const preferredVideoCodec = StringPref('preferred_video_codec', defaultValue: 'auto');
-  static const preferredAudioCodec = StringPref('preferred_audio_codec', defaultValue: 'auto');
   static const viewMode = EnumPref<ViewMode>('view_mode', values: ViewMode.values, defaultValue: ViewMode.grid);
   static const seekTimeSmall = IntPref('seek_time_small', defaultValue: 10);
   static const seekTimeLarge = IntPref('seek_time_large', defaultValue: 30);
@@ -419,12 +684,21 @@ class SettingsService extends BaseSharedPreferencesService {
   static const subtitleBold = BoolPref('subtitle_bold');
   static const subtitleItalic = BoolPref('subtitle_italic');
 
+  /// Allow MPV text subtitles to use space outside the video rectangle.
+  /// Authored ASS placement remains controlled by its existing styling rules.
+  static const subtitleUseMargins = BoolPref('subtitle_use_margins', defaultValue: true);
+
   /// Render text subtitles (SRT/VTT/mov_text) anchored to the physical screen
   /// instead of the video rect, so they land in the letterbox bars of
-  /// widescreen video (#1730). ExoPlayer backend only; mpv already places
-  /// plaintext subtitles in the margins by default (sub-use-margins=yes).
+  /// widescreen video (#1730). ExoPlayer backend only; MPV uses
+  /// [subtitleUseMargins] instead.
   static const subtitleAnchorToScreen = BoolPref('subtitle_anchor_to_screen');
   static const cleanedOldImageCache = BoolPref('cleaned_old_image_cache');
+
+  /// Last confirmed Supporter entitlement on this device. Runtime state owned
+  /// by `SupporterService`: never exported, never reset, and only cleared on a
+  /// confirmed revocation so an unreachable store cannot lock perks.
+  static const supporterEntitlementCached = BoolPref('supporter_entitlement_cached');
   static const rememberTrackSelections = BoolPref('remember_track_selections', defaultValue: true);
 
   /// Episode advance follows the server's per-episode audio/subtitle
@@ -432,8 +706,19 @@ class SettingsService extends BaseSharedPreferencesService {
   static const followServerTrackSelections = BoolPref('follow_server_track_selections');
   static const showChapterMarkersOnTimeline = BoolPref('show_chapter_markers_on_timeline', defaultValue: true);
   static const clickVideoTogglesPlayback = BoolPref('click_video_toggles_playback');
-  static const autoSkipIntro = BoolPref('auto_skip_intro');
-  static const autoSkipCredits = BoolPref('auto_skip_credits');
+  static const skipIntroMode = _SkipMarkerModePref('skip_intro_mode', legacyKey: _legacyAutoSkipIntroKey);
+  static const skipCreditsMode = _SkipMarkerModePref('skip_credits_mode', legacyKey: _legacyAutoSkipCreditsKey);
+
+  /// Previous format-v1 boolean representations of enum preferences, keyed by
+  /// the old key. Shared by the typed migration, reset, and the portable
+  /// settings codec.
+  static const Map<String, LegacyBoolEnumPref<Enum>> legacyBoolPrefs = {
+    _legacyAutoSkipIntroKey: skipIntroMode,
+    _legacyAutoSkipCreditsKey: skipCreditsMode,
+    _legacyAudioDownmixKey: audioChannelLimit,
+    _legacyDeinterlaceKey: deinterlaceMode,
+  };
+
   static const forceSkipMarkerFallback = BoolPref('force_skip_marker_fallback');
   static const autoSkipDelay = IntPref('auto_skip_delay', defaultValue: 5);
   static const introPattern = StringPref('intro_pattern', defaultValue: defaultIntroPattern);
@@ -457,17 +742,53 @@ class SettingsService extends BaseSharedPreferencesService {
   static const enableDiscordRPC = BoolPref('enable_discord_rpc');
   static const enableTraktWatchedSync = BoolPref('enable_trakt_watched_sync', defaultValue: true);
   static const matchContentFrameRate = BoolPref('match_content_frame_rate');
-  static const tunneledPlayback = BoolPref('tunneled_playback', defaultValue: true);
+  static const matchContentResolution = BoolPref('match_content_resolution');
+  static const tunneledPlayback = BoolPref('tunneled_playback', defaultValue: false);
   static const dvConversionMode = EnumPref<DvConversionModePreference>(
     'dv_conversion_mode',
     values: DvConversionModePreference.values,
     defaultValue: DvConversionModePreference.auto,
+  );
+
+  /// Play Dolby Vision files as the HDR10/HLG base layer they carry, so a TV
+  /// that mishandles Dolby Vision never receives it (#2543). Android mpv and
+  /// Apple TV only; Profile 5 has no base layer and stays Dolby Vision on
+  /// Android.
+  static const disableDolbyVision = BoolPref('disable_dolby_vision');
+  static const hdrSdrConversion = EnumPref<HdrSdrConversion>(
+    'hdr_sdr_conversion',
+    values: HdrSdrConversion.values,
+    defaultValue: HdrSdrConversion.auto,
   );
   static const defaultQualityPreset = EnumPref<TranscodeQualityPreset>(
     'default_quality_preset',
     values: TranscodeQualityPreset.values,
     defaultValue: TranscodeQualityPreset.original,
   );
+
+  /// Startup quality cap applied instead of [defaultQualityPreset] when the
+  /// device is on a cellular-only connection. Null = follow
+  /// [defaultQualityPreset].
+  static const cellularQualityPreset = NullableEnumPref<TranscodeQualityPreset>(
+    'cellular_quality_preset',
+    values: TranscodeQualityPreset.values,
+  );
+
+  /// Serve a source that already fits under the selected quality preset by
+  /// direct playing the file instead of transcoding it (#2152). Off restores
+  /// the pre-#2152 behavior — any non-original preset always transcodes — for
+  /// users who deliberately request a server encode to sidestep a decoder
+  /// limitation (#2193). Plex-only by design: MediaBrowser servers make the
+  /// equivalent direct-play-vs-transcode call server-side.
+  static const directPlayCoveredQuality = BoolPref('direct_play_covered_quality', defaultValue: true);
+
+  /// Ids of the [RankedVideoCodec]s the user refused: the server transcodes
+  /// them instead of sending them, and never picks them as a transcode output
+  /// (#2443). Desktop-only because desktop has no hardware-decode probe; kept
+  /// device-local (not exported) because the point is one weak machine
+  /// refusing a codec the user's other devices decode fine. Stores the
+  /// unchecked codecs so a codec added to the list later starts accepted.
+  static const refusedVideoCodecs = StringListPref('refused_video_codecs');
   static const musicQualityPreset = EnumPref<AudioQualityPreset>(
     'music_quality_preset',
     values: AudioQualityPreset.values,
@@ -478,7 +799,51 @@ class SettingsService extends BaseSharedPreferencesService {
   /// [volume] so desktop music listening levels don't drag video loudness
   /// around.
   static const musicVolume = DoublePref('music_volume', defaultValue: 100.0);
+
+  /// Restore the last music session parked-paused on launch (#2148).
+  static const resumeMusicOnLaunch = BoolPref('resume_music_on_launch', defaultValue: true);
   static const autoPlayNextEpisode = BoolPref('auto_play_next_episode', defaultValue: true);
+
+  /// Shuffled video queues start every episode at 0:00 instead of resuming
+  /// from the server-side view offset (#2303). Off preserves resume behavior.
+  static const shuffleStartsFromBeginning = BoolPref('shuffle_starts_from_beginning');
+
+  /// Seconds the Play Next prompt counts down before auto-advancing (#1827).
+  /// 0 skips the prompt entirely and starts the next episode immediately.
+  /// Only consulted while [autoPlayNextEpisode] is on.
+  static final playNextCountdown = IntPref('play_next_countdown', defaultValue: 5, transform: (v) => v.clamp(0, 30));
+
+  /// Touch gestures on the player surface (#1810). Each defaults on; the
+  /// edge swipes gate [MobileEdgeAdjustmentTracker] tracking and the zoom
+  /// pref gates the pinch recognizer in the player screen.
+  static const gestureBrightnessSwipe = BoolPref('gesture_brightness_swipe', defaultValue: true);
+  static const gestureVolumeSwipe = BoolPref('gesture_volume_swipe', defaultValue: true);
+  static const gesturePinchToZoom = BoolPref('gesture_pinch_to_zoom', defaultValue: true);
+
+  /// Remember the brightness level set by the swipe gesture (#2178). When on,
+  /// playback starts at [rememberedBrightnessLevel] instead of the system
+  /// level; the player exit still restores the pre-playback brightness.
+  static const rememberBrightnessLevel = BoolPref('remember_brightness_level');
+
+  /// Last brightness the swipe gesture settled on while
+  /// [rememberBrightnessLevel] was enabled. Negative means "never set";
+  /// device-local runtime state, so reset-only in the registry.
+  static const rememberedBrightnessLevel = DoublePref('remembered_brightness_level', defaultValue: -1.0);
+
+  /// Replaced the `deinterlace` toggle: on → [DeinterlaceMode.video].
+  static const deinterlaceMode = LegacyBoolEnumPref<DeinterlaceMode>(
+    'deinterlace_mode',
+    legacyKey: _legacyDeinterlaceKey,
+    values: DeinterlaceMode.values,
+    defaultValue: DeinterlaceMode.off,
+    legacyTrue: DeinterlaceMode.video,
+    legacyFalse: DeinterlaceMode.off,
+  );
+
+  /// Remembered state of the player's always-on-top toggle (#931). The window
+  /// flag itself is only held while a player is open; this pref re-applies it
+  /// on the next playback (including autoplay episode transitions).
+  static const playerAlwaysOnTop = BoolPref('player_always_on_top');
 
   /// Where Specials (season 0) land in the episode watch order (#1416/#1952).
   /// Consumed by [sortEpisodesByWatchOrder] (Jellyfin online queue, offline
@@ -489,7 +854,16 @@ class SettingsService extends BaseSharedPreferencesService {
     values: SpecialsOrdering.values,
     defaultValue: SpecialsOrdering.respectServer,
   );
-  static const useExoPlayer = BoolPref('use_exoplayer', defaultValue: true);
+
+  /// mpv is the Android backend; ExoPlayer stays selectable as the escape
+  /// hatch while it still ships.
+  ///
+  /// Deliberately a different key from the `use_exoplayer` it replaces. That
+  /// key only ever holds an explicit pick made while ExoPlayer was the
+  /// default, and honoring those picks would leave the devices that most
+  /// need the new backend on the old one. Dropping it ([onInit]) puts every
+  /// install on mpv; choosing ExoPlayer again writes this key and sticks.
+  static const useExoPlayer = BoolPref('android_use_exoplayer');
   static const startupSection = EnumPref<NavigationTabId>(
     'startup_section',
     values: NavigationTabId.values,
@@ -506,6 +880,10 @@ class SettingsService extends BaseSharedPreferencesService {
   /// stays collapsed across launches instead of springing back open (#1896).
   static const librariesSectionExpanded = BoolPref('libraries_section_expanded', defaultValue: true);
   static const showUnwatchedCount = BoolPref('show_unwatched_count', defaultValue: true);
+
+  /// The corner checkmark on watched posters/thumbnails (#1998). Progress bars
+  /// and unwatched counts are unaffected.
+  static const showWatchedIndicators = BoolPref('show_watched_indicators', defaultValue: true);
   static const showEpisodeNumberOnCards = BoolPref('show_episode_number_on_cards', defaultValue: true);
   static const showSeasonPostersOnTabs = BoolPref('show_season_posters_on_tabs');
   static const hideSpoilers = BoolPref('hide_spoilers');
@@ -522,21 +900,46 @@ class SettingsService extends BaseSharedPreferencesService {
   static const ambientLighting = BoolPref('ambient_lighting');
   static const audioPassthrough = _AudioPassthroughPref();
   static const audioNormalization = BoolPref('audio_normalization');
-  static const audioDownmix = BoolPref('audio_downmix');
+
+  /// Replaced the `audio_downmix` stereo toggle: on → [AudioChannelLimit.stereo].
+  static const audioChannelLimit = LegacyBoolEnumPref<AudioChannelLimit>(
+    'audio_channel_limit',
+    legacyKey: _legacyAudioDownmixKey,
+    values: AudioChannelLimit.values,
+    defaultValue: AudioChannelLimit.original,
+    legacyTrue: AudioChannelLimit.stereo,
+    legacyFalse: AudioChannelLimit.original,
+  );
   static const audioDownmixNormalize = BoolPref('audio_downmix_normalize', defaultValue: true);
+
+  /// mpv `audio-device` name last picked in the player's Audio Output menu;
+  /// `auto` leaves the choice to mpv. Applied to each new mpv core only while
+  /// that core lists the device (see `applyPreferredAudioDevice`). Names are
+  /// per machine, so reset-only in the registry.
+  static const audioOutputDevice = StringPref('audio_output_device', defaultValue: 'auto');
   static const liveTvDefaultFavorites = BoolPref('live_tv_default_favorites');
   static const matchRefreshRate = BoolPref('match_refresh_rate');
   static const matchDynamicRange = BoolPref('match_dynamic_range');
   static const appLocale = _AppLocalePref();
   static const autoPip = _AutoPipPref();
   static const customDownloadPath = NullableStringPref('custom_download_path');
-  static final customRelayUrl = NullableStringPref('custom_relay_url', transform: _normalizeRelayBaseUrl);
+
+  /// A self-hosted Open Watch Party relay's base URL; null for the public
+  /// relays.
+  static final watchPartyRelayUrl = NullableStringPref('watch_party_relay_url', transform: _normalizeRelayBaseUrl);
 
   static NullableStringPref recentRoomsForProfile(String profileId) {
     if (profileId.trim().isEmpty) {
       throw ArgumentError.value(profileId, 'profileId', 'Must not be empty');
     }
     return NullableStringPref(profileScopedPrefsKey(profileId, 'watch_together_recent_rooms'));
+  }
+
+  static NullableStringPref recentMetadataTagsForProfile(String profileId) {
+    if (profileId.trim().isEmpty) {
+      throw ArgumentError.value(profileId, 'profileId', 'Must not be empty');
+    }
+    return NullableStringPref(profileScopedPrefsKey(profileId, 'metadata_recent_tags'));
   }
 
   static final companionRemoteLastHostAddress = NullableStringPref(
@@ -546,7 +949,9 @@ class SettingsService extends BaseSharedPreferencesService {
 
   static final maxVolume = IntPref('max_volume', defaultValue: 100, transform: (v) => v.clamp(100, 300));
   static final downmixCenterBoost = IntPref('downmix_center_boost', transform: (v) => v.clamp(0, 12));
-  static final subtitlePosition = IntPref('subtitle_position', defaultValue: 100, transform: (v) => v.clamp(0, 100));
+  // mpv's sub-pos range: values above 100 move subtitles further down than
+  // their default bottom margin (#2331). ExoPlayer still caps at 100.
+  static final subtitlePosition = IntPref('subtitle_position', defaultValue: 100, transform: (v) => v.clamp(0, 150));
   static final defaultPlaybackSpeed = DoublePref(
     'default_playback_speed',
     defaultValue: 1.0,
@@ -554,32 +959,27 @@ class SettingsService extends BaseSharedPreferencesService {
   );
   static final defaultBoxFitMode = IntPref('default_box_fit_mode', transform: (v) => v.clamp(0, 2));
 
+  /// Custom zoom layered on the fit mode; 1.0 is no zoom.
+  static final defaultVideoZoom = DoublePref(
+    'default_video_zoom',
+    defaultValue: 1.0,
+    transform: (v) => v.clamp(minimumVideoZoom, maximumVideoZoom),
+  );
+
   // Where a change made in the player's settings sheet persists (see
   // [PlayerSettingScope]). Defaults preserve the pre-existing behavior:
-  // every change updates the global default.
-  static const playbackSpeedScope = EnumPref<PlayerSettingScope>(
-    'playback_speed_scope',
-    values: PlayerSettingScope.values,
-    defaultValue: PlayerSettingScope.global,
-  );
-  static const shaderPresetScope = EnumPref<PlayerSettingScope>(
-    'shader_preset_scope',
-    values: PlayerSettingScope.values,
-    defaultValue: PlayerSettingScope.global,
-  );
-  static const boxFitScope = EnumPref<PlayerSettingScope>(
-    'box_fit_scope',
-    values: PlayerSettingScope.values,
-    defaultValue: PlayerSettingScope.global,
-  );
+  // every change updates the global default, except zoom, which was
+  // session-only before it could be scoped.
+  static final playbackSpeedScope = PlayerSettingScopePref('playback_speed_scope', [defaultPlaybackSpeed]);
+  static final shaderPresetScope = PlayerSettingScopePref('shader_preset_scope', [globalShaderPreset]);
+  static final boxFitScope = PlayerSettingScopePref('box_fit_scope', [defaultBoxFitMode]);
+  static final videoZoomScope = PlayerSettingScopePref('video_zoom_scope', [
+    defaultVideoZoom,
+  ], defaultValue: PlayerSettingScope.off);
 
   /// One scope for both sync offsets: they are tuned together and a user who
   /// wants per-title subtitle offsets wants per-title audio offsets too.
-  static const syncOffsetScope = EnumPref<PlayerSettingScope>(
-    'sync_offset_scope',
-    values: PlayerSettingScope.values,
-    defaultValue: PlayerSettingScope.global,
-  );
+  static final syncOffsetScope = PlayerSettingScopePref('sync_offset_scope', [audioSyncOffset, subtitleSyncOffset]);
   static final displaySwitchDelay = IntPref('display_switch_delay', transform: (v) => v.clamp(0, 10));
 
   static ThemeMode _tvAwareThemeModeDefault() => PlatformDetector.isTV() ? ThemeMode.oled : ThemeMode.system;
@@ -587,6 +987,16 @@ class SettingsService extends BaseSharedPreferencesService {
     'theme_mode',
     values: ThemeMode.values,
     defaultValueProvider: _tvAwareThemeModeDefault,
+  );
+
+  /// The Custom theme's colours, or null until the theme editor first saves
+  /// one. A partial or corrupt stored value also reads as null (Custom then
+  /// paints the [themeMode] default) instead of a palette with made-up colours.
+  static final customThemePalette = JsonPref<MonoPalette?>(
+    'custom_theme_palette',
+    defaultValue: null,
+    encode: (palette) => json.encode(palette?.toJson()),
+    decode: (raw) => raw == null ? null : MonoPalette.fromJson(raw),
   );
   static const videoPlayerNavigationEnabled = BoolPref(
     'video_player_navigation_enabled',
@@ -599,13 +1009,18 @@ class SettingsService extends BaseSharedPreferencesService {
   static const startInFullscreen = BoolPref('start_in_fullscreen');
   static const exitFullscreenOnPlayerClose = BoolPref('exit_fullscreen_on_player_close');
 
-  static const bufferSize = _BufferSizePref();
   static const playbackBufferTier = EnumPref<PlaybackBufferTier>(
     'playback_buffer_tier',
     values: PlaybackBufferTier.values,
     defaultValue: PlaybackBufferTier.auto,
   );
   static const libraryDensity = _LibraryDensityPref();
+  static GridSpacing _tvAwareGridSpacingDefault() => PlatformDetector.isTV() ? GridSpacing.normal : GridSpacing.tight;
+  static const gridSpacing = EnumPref<GridSpacing>(
+    'grid_spacing',
+    values: GridSpacing.values,
+    defaultValueProvider: _tvAwareGridSpacingDefault,
+  );
   static const automotiveUiScale = _AutomotiveUiScalePref();
   static const tvCornerSpotlightBackdrop = BoolPref('tv_corner_spotlight_backdrop');
   static const episodePosterMode = _EpisodePosterModePref();
@@ -702,6 +1117,20 @@ class SettingsService extends BaseSharedPreferencesService {
   static StringListPref trackerFilterIdsPref(TrackerService s) =>
       StringListPref('tracker_library_filter_ids_${s.name}');
 
+  /// Identity-keyed preference groups. Const list literals are canonicalized,
+  /// so every builder at a call site shares one fan-out for the process
+  /// lifetime. Dynamic lists receive weak entries: they get the same behavior
+  /// as `Listenable.merge` without accumulating in a process-lifetime map.
+  final Expando<_PreferenceGroupListenable> _preferenceGroupListenables = Expando<_PreferenceGroupListenable>(
+    'settings preference groups',
+  );
+
+  Listenable listenableOfAll(List<Pref<Object?>> prefs) {
+    return _preferenceGroupListenables[prefs] ??= _PreferenceGroupListenable(
+      prefs.map(listenableOf).toList(growable: false),
+    );
+  }
+
   SettingsService._();
 
   static SettingsService? _cachedInstance;
@@ -737,15 +1166,34 @@ class SettingsService extends BaseSharedPreferencesService {
 
     const legacyRecentRoomsKey = 'watch_together_recent_rooms';
     await prefs.remove(legacyRecentRoomsKey);
+    // One-way move to the mpv default: the pre-`android_use_exoplayer` pick is
+    // dropped rather than carried over, and nothing reads the old key.
+    await prefs.remove(_legacyUseExoPlayerKey);
+    await _resetGlobalsOfKeyedPlayerScopes();
 
-    final storedRelay = readNullableString(customRelayUrl.key);
+    // The custom relay of Plezy's former Watch Together protocol: no Open
+    // Watch Party relay answers there.
+    await prefs.remove(_legacyCustomRelayUrlKey);
+    final storedRelay = readNullableString(watchPartyRelayUrl.key);
     if (storedRelay == null) return;
-    final endpoint = WatchTogetherRelayEndpoint.tryParseCustom(storedRelay);
-    if (endpoint == null) {
-      await prefs.remove(customRelayUrl.key);
-    } else if (endpoint.canonicalBaseUrl != storedRelay) {
-      await prefs.setString(customRelayUrl.key, endpoint.canonicalBaseUrl);
+    final base = canonicalRelayBaseUrl(storedRelay);
+    if (base == null) {
+      await prefs.remove(watchPartyRelayUrl.key);
+    } else if (base != storedRelay) {
+      await prefs.setString(watchPartyRelayUrl.key, base);
     }
+  }
+
+  /// One-time repair for #2722: a scope switched to per-library or per-title
+  /// before [PlayerSettingScopePref] reset its globals still falls back to the
+  /// stale Everywhere value. The sentinel keeps later fallback writes (items
+  /// without a library or title identity) from being wiped on every launch.
+  Future<void> _resetGlobalsOfKeyedPlayerScopes() async {
+    if (prefs.containsKey(_playerScopeGlobalsResetKey)) return;
+    for (final scope in [playbackSpeedScope, shaderPresetScope, boxFitScope, syncOffsetScope]) {
+      if (read(scope).keysEntries) await scope.resetGlobals(this);
+    }
+    await prefs.setBool(_playerScopeGlobalsResetKey, true);
   }
 
   /// Raises [UnreadableSensitivePreferenceException] if any stored credential
@@ -778,15 +1226,72 @@ class SettingsService extends BaseSharedPreferencesService {
     return mode == TrackerLibraryFilterMode.blacklist ? !inList : inList;
   }
 
-  Future<void> removeCustomExternalPlayer(String id) async {
-    final players = read(customExternalPlayers).where((p) => p.id != id).toList();
-    await write(customExternalPlayers, players);
-    if (read(selectedExternalPlayer).id == id) {
-      await write(selectedExternalPlayer, KnownPlayers.systemDefault);
+  static bool validCustomPlayerFields(String name, String value) => name.trim().isNotEmpty && value.trim().isNotEmpty;
+
+  static void validateCustomExternalPlayers(List<ExternalPlayer> players) {
+    final ids = <String>{};
+    for (final player in players) {
+      if (!player.isCustom ||
+          player.id.trim().isEmpty ||
+          KnownPlayers.findById(player.id) != null ||
+          !ids.add(player.id) ||
+          player.customType == null ||
+          !validCustomPlayerFields(player.name, player.customValue ?? '')) {
+        throw const FormatException('Invalid custom player definition');
+      }
     }
   }
 
+  Future<void> replaceCustomExternalPlayers(
+    List<ExternalPlayer> players, {
+    void Function()? checkCurrent,
+    bool resetOverride = false,
+  }) async {
+    validateCustomExternalPlayers(players);
+    checkCurrent?.call();
+    final selected = read(selectedExternalPlayer);
+    if (resetOverride) {
+      await reset(customExternalPlayers, checkCurrent: checkCurrent);
+    } else {
+      await write(customExternalPlayers, players, checkCurrent: checkCurrent);
+    }
+    checkCurrent?.call();
+    if (selected.isCustom) {
+      final replacement = players.where((p) => p.id == selected.id).firstOrNull;
+      await write(
+        selectedExternalPlayer,
+        replacement ?? selectedExternalPlayer.resolvedDefault,
+        checkCurrent: checkCurrent,
+      );
+    }
+  }
+
+  Future<void> selectExternalPlayer(
+    ExternalPlayer player, {
+    void Function()? checkCurrent,
+    bool resetOverride = false,
+  }) async {
+    if (player.isCustom && !read(customExternalPlayers).any((p) => p.id == player.id)) {
+      throw const FormatException('Unknown custom player');
+    }
+    checkCurrent?.call();
+    if (resetOverride) {
+      await reset(selectedExternalPlayer, checkCurrent: checkCurrent);
+    } else {
+      await write(selectedExternalPlayer, player, checkCurrent: checkCurrent);
+    }
+  }
+
+  Future<void> removeCustomExternalPlayer(String id) =>
+      replaceCustomExternalPlayers(read(customExternalPlayers).where((p) => p.id != id).toList());
+
   /// Parse raw config text into a `Map<String, String>` (skip blanks and # comments).
+  ///
+  /// Like mpv's own config-file parser, one pair of matching quotes around the
+  /// whole value is stripped (`sub-font = 'Netflix Sans'`). These values are
+  /// applied through the property API, which takes strings verbatim, so an
+  /// unstripped quote silently selects a nonexistent font family or fails a
+  /// numeric parse (#2025).
   static Map<String, String> parseMpvConfigText(String text) {
     final result = <String, String>{};
     for (final line in text.split('\n')) {
@@ -795,7 +1300,10 @@ class SettingsService extends BaseSharedPreferencesService {
       final eqIndex = trimmed.indexOf('=');
       if (eqIndex <= 0) continue;
       final k = trimmed.substring(0, eqIndex).trim();
-      final v = trimmed.substring(eqIndex + 1).trim();
+      var v = trimmed.substring(eqIndex + 1).trim();
+      if (v.length >= 2 && (v[0] == "'" || v[0] == '"') && v[v.length - 1] == v[0]) {
+        v = v.substring(1, v.length - 1);
+      }
       if (k.isNotEmpty) result[k] = v;
     }
     return result;
@@ -803,6 +1311,7 @@ class SettingsService extends BaseSharedPreferencesService {
 
   /// Save a new preset (overwrites existing with same name).
   Future<void> saveMpvPreset(String name, String text) async {
+    if (name.trim().isEmpty) throw const FormatException('A preset name is required');
     final presets = read(mpvPresets).where((p) => p.name != name).toList();
     presets.add(MpvPreset(name: name, text: text, createdAt: DateTime.now()));
     await write(mpvPresets, presets);
@@ -811,6 +1320,21 @@ class SettingsService extends BaseSharedPreferencesService {
   Future<void> deleteMpvPreset(String name) async {
     final presets = read(mpvPresets).where((p) => p.name != name).toList();
     await write(mpvPresets, presets);
+  }
+
+  Future<void> replaceMpvPresets(List<({String name, String text})> values, {void Function()? checkCurrent}) async {
+    final names = <String>{};
+    for (final value in values) {
+      if (value.name.trim().isEmpty || !names.add(value.name)) throw const FormatException('Invalid preset name');
+    }
+    final previous = {for (final preset in read(mpvPresets)) preset.name: preset};
+    final now = DateTime.now();
+    final presets = [
+      for (final value in values)
+        MpvPreset(name: value.name, text: value.text, createdAt: previous[value.name]?.createdAt ?? now),
+    ];
+    checkCurrent?.call();
+    await write(mpvPresets, presets, checkCurrent: checkCurrent);
   }
 
   static const _modifierMap = <String, HotKeyModifier>{
@@ -966,8 +1490,6 @@ class SettingsService extends BaseSharedPreferencesService {
     enableHardwareDecoding,
     enableHDR,
     hdrToneMapping,
-    preferredVideoCodec,
-    preferredAudioCodec,
     viewMode,
     seekTimeSmall,
     seekTimeLarge,
@@ -996,10 +1518,23 @@ class SettingsService extends BaseSharedPreferencesService {
     // Scrobble toggle, one per tracker service.
     for (final s in TrackerService.values) scrobblePref(s),
     matchContentFrameRate,
+    matchContentResolution,
     tunneledPlayback,
     dvConversionMode,
+    disableDolbyVision,
+    hdrSdrConversion,
     musicVolume,
+    resumeMusicOnLaunch,
     autoPlayNextEpisode,
+    playNextCountdown,
+    shuffleStartsFromBeginning,
+    gestureBrightnessSwipe,
+    gestureVolumeSwipe,
+    gesturePinchToZoom,
+    rememberBrightnessLevel,
+    directPlayCoveredQuality,
+    deinterlaceMode,
+    playerAlwaysOnTop,
     specialsOrdering,
     useExoPlayer,
     startupSection,
@@ -1007,6 +1542,7 @@ class SettingsService extends BaseSharedPreferencesService {
     alwaysKeepSidebarOpen,
     librariesSectionExpanded,
     showUnwatchedCount,
+    showWatchedIndicators,
     showEpisodeNumberOnCards,
     showSeasonPostersOnTabs,
     hideSpoilers,
@@ -1019,26 +1555,30 @@ class SettingsService extends BaseSharedPreferencesService {
     ambientLighting,
     audioPassthrough,
     audioNormalization,
-    audioDownmix,
+    audioChannelLimit,
     audioDownmixNormalize,
     appLocale,
     autoPip,
     maxVolume,
     downmixCenterBoost,
     subtitlePosition,
+    subtitleUseMargins,
     subtitleAnchorToScreen,
     defaultPlaybackSpeed,
     defaultBoxFitMode,
+    defaultVideoZoom,
     playbackSpeedScope,
     shaderPresetScope,
     boxFitScope,
+    videoZoomScope,
     syncOffsetScope,
     scopedPlayerPrefValues,
     themeMode,
+    customThemePalette,
     videoPlayerNavigationEnabled,
-    bufferSize,
     playbackBufferTier,
     libraryDensity,
+    gridSpacing,
     automotiveUiScale,
     tvCornerSpotlightBackdrop,
     episodePosterMode,
@@ -1066,14 +1606,15 @@ class SettingsService extends BaseSharedPreferencesService {
     subtitleItalic,
     showChapterMarkersOnTimeline,
     clickVideoTogglesPlayback,
-    autoSkipIntro,
-    autoSkipCredits,
+    skipIntroMode,
+    skipCreditsMode,
     forceSkipMarkerFallback,
     autoSkipDelay,
     introPattern,
     creditsPattern,
     autoRemoveWatchedDownloads,
     defaultQualityPreset,
+    cellularQualityPreset,
     musicQualityPreset,
     liveTvDefaultFavorites,
     matchRefreshRate,
@@ -1097,8 +1638,11 @@ class SettingsService extends BaseSharedPreferencesService {
     customShaderPresets,
     selectedExternalPlayer,
     customExternalPlayers,
-    customRelayUrl,
+    watchPartyRelayUrl,
     companionRemoteLastHostAddress,
+    rememberedBrightnessLevel,
+    refusedVideoCodecs,
+    audioOutputDevice,
   ];
 
   /// Settings that "Reset All Settings" actually resets.
@@ -1107,12 +1651,104 @@ class SettingsService extends BaseSharedPreferencesService {
   /// Settings carried by settings export/import files.
   static List<Pref<Object?>> get portablePrefs => [..._resetAndPortablePrefs, ..._portableOnlyPrefs];
 
+  /// Public local settings inventory. Export/reset policy remains independent.
+  /// Compound resources are exposed through their owning domain APIs instead.
+  static final List<Pref<Object?>> editableAppPrefs = List.unmodifiable([
+    for (final pref in [..._resetAndPortablePrefs, ..._portableOnlyPrefs])
+      if (pref != backgroundDownloadWarningAcknowledged &&
+          pref != scopedPlayerPrefValues &&
+          pref != keyboardHotkeys &&
+          pref != globalShaderPreset)
+        pref,
+    crashReporting,
+    mpvConfigText,
+    watchPartyRelayUrl,
+    rememberedBrightnessLevel,
+  ]);
+
+  /// Numeric constraints used by both the settings tiles and typed callers.
+  static (num, num)? numericBounds(Pref<Object?> pref) => switch (pref.key) {
+    'seek_time_small' || 'seek_time_large' => (1, 120),
+    'rewind_on_resume' || 'display_switch_delay' => (0, 10),
+    'sleep_timer_duration' => (5, 240),
+    'play_next_countdown' => (0, 30),
+    'auto_skip_delay' => (1, 30),
+    'subtitle_font_size' => (10, 80),
+    'subtitle_border_size' => (0, 5),
+    'subtitle_position' => (0, 150),
+    'subtitle_background_opacity' || 'music_volume' => (0, 100),
+    'volume' => (0, 300),
+    'max_volume' => (100, 300),
+    'downmix_center_boost' => (0, 12),
+    'default_playback_speed' => (minimumPlaybackRate, maximumPlaybackRate),
+    'default_box_fit_mode' => (0, 2),
+    'default_video_zoom' => (minimumVideoZoom, maximumVideoZoom),
+    'library_density' => (LibraryDensity.min, LibraryDensity.max),
+    'automotive_ui_scale' => (AutomotiveUiScale.min, AutomotiveUiScale.max),
+    'remembered_brightness_level' => (-1, 1),
+    _ => null,
+  };
+
+  static bool isValidSkipPattern(String value) {
+    if (value.trim().isEmpty) return false;
+    try {
+      RegExp(value, caseSensitive: false);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static void validateEditableValue(Pref<Object?> pref, Object? value) {
+    final bounds = numericBounds(pref);
+    if (value is num && (!value.isFinite || (bounds != null && (value < bounds.$1 || value > bounds.$2)))) {
+      throw const FormatException('Value is outside the supported range');
+    }
+    if ((pref == introPattern || pref == creditsPattern) && !isValidSkipPattern(value as String)) {
+      throw const FormatException('Expected a nonempty valid regular expression');
+    }
+    if (pref == subtitleSearchLanguage && value != null && LanguageCodes.getIso6391Code(value as String) == null) {
+      throw const FormatException('Expected an ISO 639 language code');
+    }
+    if (pref == rememberedBrightnessLevel && value is num && value < 0 && value != -1) {
+      throw const FormatException('Brightness must be -1 (unset) or in 0..1');
+    }
+    if (pref == subtitleTextColor || pref == subtitleBorderColor || pref == subtitleBackgroundColor) {
+      if (value is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {
+        throw const FormatException('Expected a six-digit hex color');
+      }
+    }
+    if (pref == startupSection && !startupSectionTabs.contains(value)) {
+      throw const FormatException('Unsupported startup section');
+    }
+    if (pref is StringListPref) {
+      final values = value as List<String>;
+      if (values.any((v) => v.trim().isEmpty) || values.toSet().length != values.length) {
+        throw const FormatException('Expected unique nonempty identifiers');
+      }
+    }
+  }
+
   Future<void> resetAllSettings() async {
+    // Materialize an unread legacy choice before retiring its old key, just as
+    // if it had already been read — but only where the new preference survives
+    // the reset (the portable-only marker modes); the rest are reset anyway.
+    final resettable = _resettablePrefs.toSet();
+    for (final entry in legacyBoolPrefs.entries) {
+      final pref = entry.value;
+      if (!resettable.contains(pref) && !prefs.containsKey(pref.key)) {
+        final legacyValue = readNullableBool(entry.key);
+        if (legacyValue != null) await pref.writeTo(this, pref.fromLegacy(legacyValue));
+      }
+      await prefs.remove(entry.key);
+    }
     await Future.wait([
       ..._resettablePrefs.map((p) => prefs.remove(p.key)),
       // Legacy migration sentinels — removed alongside the keys they guarded.
       prefs.remove(_legacyUseSeasonPosterKey),
       prefs.remove(_legacyMpvConfigEntriesKey),
+      prefs.remove(_legacyBufferSizeKey),
+      prefs.remove(_legacyDemuxerModeKey),
       prefs.remove(_bufferSizeMigratedKey),
     ]);
     refreshListenables();

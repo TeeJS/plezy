@@ -35,6 +35,8 @@ Future<void> _expireCachedRows(AppDatabase db) async {
 /// `MediaItem.raw['MediaSources']` / `raw['Chapters']` from outside the
 /// client, so any regression here would silently re-leak that abstraction.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late AppDatabase db;
 
   setUp(() {
@@ -56,6 +58,77 @@ void main() {
       connection: _conn(),
       handler: (_) async => http.Response(body, 200, headers: {'content-type': 'application/json'}),
     );
+  }
+
+  for (final emby in [false, true]) {
+    test('${emby ? 'Emby' : 'Jellyfin'} cache prediction resolves saved sources without PlaybackInfo', () async {
+      var requests = 0;
+      final raw = {
+        'Id': 'preview-item',
+        'Type': 'Movie',
+        'Name': 'Alternate versions',
+        'MediaSources': [
+          {
+            'Id': 'a',
+            'Container': 'mkv',
+            'MediaStreams': [
+              {'Type': 'Video', 'Index': 0, 'Codec': 'h264', 'Height': 1080, 'Width': 1920},
+              {'Type': 'Audio', 'Index': 1, 'Language': 'eng', 'IsDefault': true},
+            ],
+          },
+          {
+            'Id': 'b',
+            'Container': 'mkv',
+            'MediaStreams': [
+              {'Type': 'Video', 'Index': 0, 'Codec': 'hevc', 'Height': 2160, 'Width': 3840},
+              {'Type': 'Audio', 'Index': 1, 'Language': 'jpn', 'IsDefault': true},
+            ],
+          },
+        ],
+      };
+      final connection = emby ? testEmbyConnection() : _conn();
+      await db
+          .into(db.connections)
+          .insert(
+            ConnectionsCompanion.insert(
+              id: connection.id,
+              kind: connection.kind.id,
+              displayName: connection.displayName,
+              configJson: jsonEncode(connection.toConfigJson()),
+              createdAt: connection.createdAt.millisecondsSinceEpoch,
+            ),
+          );
+      final client = testJellyfinClient(
+        connection: connection,
+        handler: (request) async {
+          requests++;
+          expect(request.url.path, isNot(contains('PlaybackInfo')));
+          return http.Response(jsonEncode(raw), 200, headers: {'content-type': 'application/json'});
+        },
+      );
+      addTearDown(client.close);
+      await client.fetchItem('preview-item');
+      final requestCount = requests;
+      final saved = await client.fetchCachedMediaSourceInfo(
+        'preview-item',
+        mediaSourceId: 'b',
+        preferredVersionSignature: '1080:h264:mkv',
+      );
+      expect(saved!.audioTracks.single.languageCode, 'jpn');
+      expect(saved.mediaIndex, 1);
+      final sibling = await client.fetchCachedMediaSourceInfo(
+        'preview-item',
+        mediaSourceId: 'other-episode',
+        preferredVersionSignature: '4k:hevc:mkv',
+      );
+      expect(sibling!.audioTracks.single.languageCode, 'jpn');
+      final playback = await client.fetchPlaybackBundle('preview-item', sourceId: 'b');
+      expect(saved.mediaSourceId, playback!.selectedSourceId);
+      expect(saved.mediaIndex, playback.selectedSourceIndex);
+      final missing = await client.fetchCachedMediaSourceInfo('preview-item', mediaIndex: 99, mediaSourceId: 'removed');
+      expect(missing!.audioTracks.single.languageCode, 'eng');
+      expect(requests, requestCount);
+    });
   }
 
   group('JellyfinClient.fetchPlaybackBundle', () {
@@ -351,6 +424,32 @@ void main() {
       final extras = await client.fetchPlaybackExtras('item-fresh');
       expect(extras.chapters, hasLength(2));
       expect(itemGets(), 1, reason: "the controls' extras load must be served by the row playback start just used");
+    });
+
+    test('fetchPlaybackExtras with forceRefresh re-fetches instead of riding the fresh row', () async {
+      var chapterCount = 2;
+      final (client, itemGets) = countingClient(
+        () => jsonEncode({
+          'Id': 'item-fresh',
+          'Type': 'Movie',
+          'MediaSources': [
+            {'Id': 'src-fresh', 'Container': 'mkv'},
+          ],
+          'Chapters': [
+            for (var i = 0; i < chapterCount; i++) {'Name': 'Chapter $i', 'StartPositionTicks': i * 6000000000},
+          ],
+        }),
+      );
+      addTearDown(client.close);
+
+      expect(await client.fetchItem('item-fresh'), isNotNull);
+      expect(itemGets(), 1);
+      chapterCount = 3;
+
+      final extras = await client.fetchPlaybackExtras('item-fresh', forceRefresh: true);
+
+      expect(itemGets(), 2, reason: 'forceRefresh must re-probe the server, not ride the row it already has');
+      expect(extras.chapters, hasLength(3), reason: 'the forced refresh must report the re-fetched payload');
     });
   });
 }

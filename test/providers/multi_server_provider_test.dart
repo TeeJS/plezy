@@ -1,8 +1,20 @@
+import 'dart:convert';
+
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:plezy/connection/connection.dart';
+import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
 import 'package:plezy/services/multi_server_manager.dart';
+import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/services/plex_auth_service.dart';
+import 'package:plezy/services/plex_client.dart';
+import 'package:plezy/utils/active_client_scope.dart';
+
+import '../test_helpers/backend_client_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,7 +23,7 @@ void main() {
   late DataAggregationService aggregation;
 
   setUp(() {
-    manager = MultiServerManager();
+    manager = MultiServerManager(connectivityChanges: () => const Stream.empty());
     aggregation = DataAggregationService(manager);
   });
 
@@ -106,13 +118,6 @@ void main() {
 
       expect(calls, 1);
       expect(p.onlineServersListenerCount, 1);
-      p.dispose();
-    });
-
-    test('checkServerHealth with no clients completes without error', () async {
-      final p = MultiServerProvider(manager, aggregation);
-      // Empty clients map → no work, but the call must complete.
-      await p.checkServerHealth();
       p.dispose();
     });
 
@@ -255,6 +260,237 @@ void main() {
         expect(onlineCalls.last, {'srv-1', 'srv-2'});
 
         p.dispose();
+      });
+    });
+
+    group('Live TV re-probe failures', () {
+      http.Response? failure;
+      Future<void> Function()? duringProbe;
+      late PlexClient client;
+
+      setUp(() {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        PlexApiCache.initialize(db);
+        failure = null;
+        duringProbe = null;
+      });
+
+      /// Switch [client] in place to profile B, as
+      /// `MultiServerManager.refreshTokensForProfile` does for an online client.
+      Future<void> switchClientToProfileB() async {
+        final applied = await client.applyProfileUpdate(
+          newToken: 'token-b',
+          newProfileScopeId: buildPlexProfileScopeId(serverId: ServerId('srv-1'), profileId: 'profile-b'),
+        );
+        expect(applied, isTrue);
+      }
+
+      PlexClient dvrClient() => client = testPlexClient(
+        serverId: ServerId('srv-1'),
+        handler: (request) async {
+          if (request.url.path == '/') {
+            return http.Response(
+              jsonEncode({
+                'MediaContainer': {'machineIdentifier': 'srv-1'},
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.url.path != '/livetv/dvrs') return http.Response('{}', 404);
+          final hook = duringProbe;
+          duringProbe = null;
+          await hook?.call();
+          return failure ??
+              http.Response(
+                jsonEncode({
+                  'MediaContainer': {
+                    'Dvr': [
+                      {'key': 'dvr-1', 'uuid': 'dvr-1'},
+                    ],
+                  },
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+        },
+      );
+
+      Future<MultiServerProvider> providerWithFoundDvr() async {
+        manager.debugRegisterClientForTesting(dvrClient());
+        final p = MultiServerProvider(manager, aggregation);
+        addTearDown(p.dispose);
+        await p.checkLiveTvAvailability();
+        expect(p.liveTvServers.map((s) => s.dvrKey), ['dvr-1']);
+        return p;
+      }
+
+      test('a transient failure keeps the DVR the last check found', () async {
+        final p = await providerWithFoundDvr();
+        failure = http.Response('', 503);
+        await p.checkLiveTvAvailability();
+        expect(p.hasLiveTv, isTrue);
+        expect(p.liveTvServers.map((s) => s.dvrKey), ['dvr-1']);
+      });
+
+      test('an authorization failure drops the DVR', () async {
+        final p = await providerWithFoundDvr();
+        failure = http.Response('', 403);
+        await p.checkLiveTvAvailability();
+        expect(p.hasLiveTv, isFalse);
+        expect(p.liveTvServers, isEmpty);
+      });
+
+      test('a transient failure on a replaced client drops the DVR', () async {
+        final p = await providerWithFoundDvr();
+        failure = http.Response('', 503);
+        manager.debugRegisterClientForTesting(dvrClient());
+        await p.checkLiveTvAvailability();
+        expect(p.hasLiveTv, isFalse);
+        expect(p.liveTvServers, isEmpty);
+      });
+
+      test('a transient failure after an in-place profile switch drops the DVR', () async {
+        final p = await providerWithFoundDvr();
+        await switchClientToProfileB();
+        failure = http.Response('', 503);
+        await p.checkLiveTvAvailability();
+        expect(p.hasLiveTv, isFalse);
+        expect(p.liveTvServers, isEmpty);
+      });
+
+      test('a probe answered across an in-place profile switch is discarded', () async {
+        final p = await providerWithFoundDvr();
+        duringProbe = switchClientToProfileB;
+        await p.checkLiveTvAvailability();
+        expect(p.hasLiveTv, isFalse);
+        expect(p.liveTvServers, isEmpty);
+
+        // Profile B's own failed probe cannot resurrect profile A's DVR.
+        failure = http.Response('', 503);
+        await p.checkLiveTvAvailability();
+        expect(p.liveTvServers, isEmpty);
+      });
+    });
+
+    group('Live TV after an in-place profile switch', () {
+      final dvrProbeTokens = <String?>[];
+      late http.Response noAccessResponse;
+
+      setUp(() {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        PlexApiCache.initialize(db);
+        dvrProbeTokens.clear();
+        noAccessResponse = http.Response(
+          jsonEncode({
+            'MediaContainer': {'size': 0},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      /// One server whose `/livetv/dvrs` answer depends on the user: only
+      /// `token-dvr` has Live TV access.
+      Future<http.Response> handler(http.Request request) async {
+        final token = request.headers['X-Plex-Token'];
+        http.Response json(Object body) =>
+            http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json'});
+        switch (request.url.path) {
+          case '/':
+            return json({
+              'MediaContainer': {'machineIdentifier': 'srv-1'},
+            });
+          case '/media/providers':
+            return json({
+              'MediaContainer': {'MediaProvider': <Object>[]},
+            });
+          case '/livetv/dvrs':
+            dvrProbeTokens.add(token);
+            if (token != 'token-dvr') return noAccessResponse;
+            return json({
+              'MediaContainer': {
+                'Dvr': [
+                  {'key': 'dvr-1', 'uuid': 'dvr-1'},
+                ],
+              },
+            });
+        }
+        return http.Response('{}', 404);
+      }
+
+      Future<MultiServerProvider> providerOnlineAs(String token) async {
+        manager.debugRegisterClientForTesting(
+          testPlexClient(
+            serverId: ServerId('srv-1'),
+            token: token,
+            profileScopeId: buildPlexProfileScopeId(serverId: ServerId('srv-1'), profileId: 'profile-a'),
+            handler: handler,
+          ),
+          online: false,
+        );
+        final p = MultiServerProvider(manager, aggregation);
+        addTearDown(p.dispose);
+        p.setVisibleServerIds({'srv-1'});
+        manager.updateServerStatus(ServerId('srv-1'), true);
+        await pumpEventQueue();
+        return p;
+      }
+
+      /// What `ActiveProfileBinder` does for a Plex Home switch: rotate the
+      /// online client's token in place, then publish the same visible set.
+      Future<void> switchTo(MultiServerProvider p, String token) async {
+        final account = PlexAccountConnection(
+          id: 'account',
+          accountToken: 'account-token',
+          clientIdentifier: 'test-client',
+          accountLabel: 'Account',
+          servers: [
+            PlexServer(
+              name: 'srv-1',
+              clientIdentifier: 'srv-1',
+              accessToken: token,
+              connections: const [],
+              owned: true,
+            ),
+          ],
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        );
+        expect(await manager.refreshTokensForProfile(account, profileId: 'profile-b'), {'srv-1'});
+        p.setVisibleServerIds({'srv-1'});
+        await pumpEventQueue();
+      }
+
+      test('switching to a user without Live TV access hides it', () async {
+        final p = await providerOnlineAs('token-dvr');
+        expect(p.hasLiveTv, isTrue);
+
+        await switchTo(p, 'token-no-dvr');
+        expect(p.hasLiveTv, isFalse);
+        expect(p.liveTvServers, isEmpty);
+      });
+
+      test('switching to a user with Live TV access shows it', () async {
+        final p = await providerOnlineAs('token-no-dvr');
+        expect(p.hasLiveTv, isFalse);
+
+        await switchTo(p, 'token-dvr');
+        expect(p.hasLiveTv, isTrue);
+        expect(p.liveTvServers.map((s) => s.dvrKey), ['dvr-1']);
+      });
+
+      test('a refused user is not re-probed on unrelated status changes', () async {
+        noAccessResponse = http.Response('', 403);
+        final p = await providerOnlineAs('token-dvr');
+        await switchTo(p, 'token-no-dvr');
+        expect(p.hasLiveTv, isFalse);
+        final probes = dvrProbeTokens.length;
+
+        manager.updateServerStatus(ServerId('srv-2'), false);
+        await pumpEventQueue();
+        expect(dvrProbeTokens, hasLength(probes));
       });
     });
 

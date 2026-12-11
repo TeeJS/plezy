@@ -7,6 +7,7 @@ import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../../focus/dpad_navigator.dart';
 import '../../focus/focusable_text_field.dart';
+import '../../focus/input_mode_tracker.dart';
 import '../../focus/key_event_utils.dart';
 import '../../i18n/strings.g.dart';
 import '../../mixins/controller_disposer_mixin.dart';
@@ -16,7 +17,7 @@ import '../../utils/app_logger.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/platform_detector.dart';
 import '../../utils/snackbar_helper.dart';
-import '../../mixins/settings_effect_mixin.dart';
+import '../../mixins/listenable_bindings_mixin.dart';
 import '../../services/settings_service.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/focused_scroll_scaffold.dart';
@@ -24,6 +25,7 @@ import '../../widgets/focusable_popup_menu_button.dart';
 import '../../widgets/focusable_list_tile.dart';
 import '../../widgets/settings_builder.dart';
 import '../../widgets/settings_section.dart';
+import 'mpv_config_line_editor.dart';
 
 class MpvConfigScreen extends StatefulWidget {
   const MpvConfigScreen({super.key});
@@ -32,7 +34,7 @@ class MpvConfigScreen extends StatefulWidget {
   State<MpvConfigScreen> createState() => _MpvConfigScreenState();
 }
 
-class _MpvConfigScreenState extends State<MpvConfigScreen> with SettingsEffectMixin, ControllerDisposerMixin {
+class _MpvConfigScreenState extends State<MpvConfigScreen> with ListenableBindingsMixin, ControllerDisposerMixin {
   SettingsService get _settingsService => SettingsService.instance;
 
   late final TextEditingController _textController = createTextEditingController(
@@ -235,7 +237,12 @@ class _MpvConfigScreenState extends State<MpvConfigScreen> with SettingsEffectMi
             if (didPop || _isLeaving) return;
             if (BackKeyCoordinator.consumeIfHandled()) return;
             BackKeyUpSuppressor.suppressBackUntilKeyUp();
-            if (_textFieldFocusNode.hasFocus && _savePresetFocusNode.canRequestFocus) {
+            // D-pad back leaves the text field for Save first; a pointer back
+            // (the app-bar arrow) has no focus to move and saves on the way out.
+            // Live mode: a tap's pointer-down has not rebuilt the provider yet.
+            if (_textFieldFocusNode.hasFocus &&
+                _savePresetFocusNode.canRequestFocus &&
+                InputModeTracker.currentMode == InputMode.keyboard) {
               _savePresetFocusNode.requestFocus();
             } else {
               unawaited(_flushAndPop());
@@ -274,7 +281,21 @@ class _MpvConfigScreenState extends State<MpvConfigScreen> with SettingsEffectMi
     );
   }
 
+  static const _editorStyle = TextStyle(fontFamily: 'monospace', fontSize: 13);
+
+  void _handleLineEditorChanged(String text) {
+    _textController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _queueTextSave(text);
+  }
+
   Widget _buildConfigEditor() {
+    // TV keyboards cannot host a multiline field (#2232): one row per line.
+    if (PlatformDetector.isTV()) {
+      return MpvConfigLineEditor(text: _textController.text, onChanged: _handleLineEditorChanged, style: _editorStyle);
+    }
     return Focus(
       canRequestFocus: false,
       onKeyEvent: (_, event) {
@@ -325,7 +346,6 @@ class _MpvConfigScreenState extends State<MpvConfigScreen> with SettingsEffectMi
         controller: _textController,
         focusNode: _textFieldFocusNode,
         keyboardType: TextInputType.multiline,
-        tvTextInputPresentation: TvTextInputPresentation.flutterOverlay,
         maxLines: null,
         minLines: 12,
         decoration: InputDecoration(
@@ -333,7 +353,7 @@ class _MpvConfigScreenState extends State<MpvConfigScreen> with SettingsEffectMi
           border: const OutlineInputBorder(),
           contentPadding: const EdgeInsets.all(12),
         ),
-        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+        style: _editorStyle,
         onChanged: _queueTextSave,
       ),
     );

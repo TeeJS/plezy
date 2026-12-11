@@ -2,13 +2,12 @@ part of '../../video_player_screen.dart';
 
 extension _VideoPlayerPipMethods on VideoPlayerScreenState {
   void _attachPipStateListener() {
-    final pipState = PipService().isPipActive;
-    pipState.removeListener(_onPipStateChanged);
-    pipState.addListener(_onPipStateChanged);
+    _releasePipStateListener ??= bindListenable(PipService().isPipActive, _onPipStateChanged);
   }
 
   void _detachPipStateListener() {
-    PipService().isPipActive.removeListener(_onPipStateChanged);
+    _releasePipStateListener?.call();
+    _releasePipStateListener = null;
   }
 
   void _clearAutoPipEnteringCallback() {
@@ -37,10 +36,12 @@ extension _VideoPlayerPipMethods on VideoPlayerScreenState {
     if (needsVideoFilter && _videoFilterManager == null && settings != null) {
       _videoFilterManager = VideoFilterManager(
         player: currentPlayer,
-        // iOS and tvOS zoom the native video layer; mpv's video-zoom would
-        // force vo_avfoundation's Core Image path and kill HDR/DV passthrough.
-        nativeVideoZoom: Platform.isIOS,
+        // iOS/tvOS and macOS zoom the native video layer; mpv's video-zoom
+        // would force vo_avfoundation's Core Image path and kill HDR/DV
+        // passthrough.
+        nativeVideoZoom: Platform.isIOS || Platform.isMacOS,
         initialBoxFitMode: ScopedPlayerPrefs.resolve(ScopedPlayerPrefs.boxFitMode, _currentMetadata),
+        initialZoomScale: ScopedPlayerPrefs.resolve(ScopedPlayerPrefs.videoZoom, _currentMetadata),
         initialPlayerSize: initialPlayerSize,
         // Reads _currentMetadata at invocation time so a cycle after an
         // in-place episode swap keys against the item actually on screen.
@@ -54,12 +55,32 @@ extension _VideoPlayerPipMethods on VideoPlayerScreenState {
     _attachPipStateListener();
   }
 
+  /// Arm auto-PiP for the playback [currentPlayer] just opened: the callback
+  /// for the API 26-30 path and the initial native state. A player that
+  /// opened already playing reports no later `playing` change for
+  /// [_onPlayingStateChanged] to arm it from.
+  void _armAutoPip(Player currentPlayer) {
+    if (!_autoPipEnabled) return;
+
+    void autoPipEnteringCallback() {
+      if (!mounted || player != currentPlayer) return;
+      _setAndroidAutoPipTransitionInFlight(true, reason: 'native_auto_pip_entering');
+      _preparePipFiltersForEntry();
+    }
+
+    _autoPipEnteringCallback = autoPipEnteringCallback;
+    PipService.onAutoPipEntering = autoPipEnteringCallback;
+    if (currentPlayer.state.playing) {
+      unawaited(_updateAutoPipState(isPlaying: true));
+    }
+  }
+
   Future<void> _togglePIPMode() async {
     if (!_pipInitialized) return;
 
     final supported = await PipService.isSupported();
     if (!supported) {
-      _onPipRequestFailed('PiP not supported on this device');
+      _onPipRequestFailed(t.videoControls.pipErrors.notSupported);
       return;
     }
 
@@ -160,7 +181,7 @@ extension _VideoPlayerPipMethods on VideoPlayerScreenState {
     filterManager.exitPipMode();
     if (restoreAmbient) {
       filterManager.clearPipAmbientLightingFlag();
-      unawaited(_restoreAmbientLighting());
+      unawaited(_visualEffects.restoreAmbientLighting());
     }
     _pipFiltersPrepared = false;
   }

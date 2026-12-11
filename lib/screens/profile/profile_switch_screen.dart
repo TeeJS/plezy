@@ -23,8 +23,10 @@ import '../../widgets/backend_badge.dart';
 import '../../widgets/focusable_popup_menu_button.dart';
 import '../../widgets/focused_scroll_scaffold.dart';
 import '../../widgets/profile_switching_overlay.dart';
+import '../../widgets/deep_link_dialog.dart';
 import '../libraries/state_messages.dart';
 import 'add_local_profile_screen.dart';
+import 'pin_entry_dialog.dart';
 import 'profile_teardown.dart';
 import 'profile_detail_screen.dart';
 
@@ -208,39 +210,47 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
           // (e.g. a delete confirmation left open when the switch settles).
           final actionsEnabled = !widget.requireSelection && !_switching;
           final onManage = actionsEnabled ? () => _manageProfile(profile) : null;
+          final onShowLink = actionsEnabled ? () => _showProfileLink(profile) : null;
           final onDelete = profile.isLocal && actionsEnabled ? () => _deleteProfile(profile) : null;
           final onSignOut = profile.isPlexHome && profile.parentConnectionId != null && actionsEnabled
               ? () => _signOutPlexAccount(profile)
               : null;
-          final hasMenu = onManage != null || onDelete != null || onSignOut != null;
+          final hasMenu = onManage != null || onShowLink != null || onDelete != null || onSignOut != null;
+          final connections = _chipsFor(profile, activeProvider);
 
           return Padding(
             key: ValueKey(profile.id),
             padding: EdgeInsets.fromLTRB(16, index == 0 ? 4 : tokensRef.groupGap, 16, 0),
-            child: FocusableWrapper(
-              autofocus: isFirstSelectable,
-              focusNode: profileFocusNode,
-              disableScale: true,
-              borderRadii: tileRadii,
-              enableLongPress: hasMenu,
-              onLongPress: hasMenu ? () => _openProfileMenu(profile) : null,
-              onNavigateRight: hasMenu ? () => menuFocusNode.requestFocus() : null,
-              onSelect: _switching || (isActive && !widget.requireSelection) ? null : () => _switchTo(profile),
-              child: Card(
-                shape: RoundedRectangleBorder(borderRadius: tileRadii),
-                clipBehavior: Clip.antiAlias,
+            // The focus fill must paint above the opaque Card surface, so the
+            // wrapper sits inside the Card (clipped by its shape) rather than
+            // around it.
+            child: Card(
+              shape: RoundedRectangleBorder(borderRadius: tileRadii),
+              clipBehavior: Clip.antiAlias,
+              child: FocusableWrapper(
+                autofocus: isFirstSelectable,
+                focusNode: profileFocusNode,
+                disableScale: true,
+                useBackgroundFocus: true,
+                borderRadii: tileRadii,
+                enableLongPress: hasMenu,
+                onLongPress: hasMenu ? () => _openProfileMenu(profile) : null,
+                onNavigateRight: hasMenu ? () => menuFocusNode.requestFocus() : null,
+                onSelect: _switching || (isActive && !widget.requireSelection) ? null : () => _switchTo(profile),
                 child: _ProfileTile(
                   borderRadius: tileRadii,
                   profile: profile,
                   avatarUrl: activeProvider.avatarUrlFor(profile.id),
                   isActive: isActive && !widget.requireSelection,
-                  chips: _chipsFor(profile, activeProvider),
+                  chips: connections.chips,
+                  hasConnections: connections.hasConnections,
                   onTap: () => _switchTo(profile),
                   onLongPress: hasMenu ? () => _openProfileMenu(profile) : null,
                   // Manage available for any profile — adding/removing
                   // borrowed connections is supported on plex_home too. Delete
                   // stays local-only (Plex Home users are owned by Plex).
                   onManage: onManage,
+                  onShowLink: onShowLink,
                   onDelete: onDelete,
                   onSignOut: onSignOut,
                   menuFocusNode: menuFocusNode,
@@ -261,9 +271,35 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
     );
   }
 
+  /// Gate Manage/Delete on a non-active, PIN-protected local profile behind
+  /// its PIN: without this the picker menu bypasses the lock entirely
+  /// ([ProfileDetailScreen] exposes rename, PIN removal, and connection
+  /// edits). The active profile already proved its PIN at switch time, and
+  /// Plex Home profiles keep their server-side PIN flow. Loops on wrong
+  /// entries with the same shake-on-error pattern as activation — see
+  /// [showPinEntryDialog].
+  Future<bool> _verifyPinForProfileAction(Profile profile) async {
+    if (!profile.isLocal || !profile.isPinProtected) return true;
+    if (profile.id == context.read<ActiveProfileProvider>().activeId) return true;
+    String? errorMessage;
+    while (true) {
+      if (!mounted) return false;
+      final pin = await showPinEntryDialog(context, profile.displayName, errorMessage: errorMessage);
+      if (!mounted || pin == null) return false;
+      if (verifyProfilePin(profile, pin)) return true;
+      errorMessage = t.profiles.incorrectPinTryAgain;
+    }
+  }
+
   Future<void> _manageProfile(Profile profile) async {
+    if (!await _verifyPinForProfileAction(profile)) return;
+    if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileDetailScreen(profile: profile)));
   }
+
+  /// Not behind [_verifyPinForProfileAction]: opening the link still asks
+  /// for a protected profile's PIN.
+  Future<void> _showProfileLink(Profile profile) => showProfileLinkDialog(context, profile);
 
   /// Drop the parent Plex account [profile] hangs off — same effect as
   /// "Forget account" elsewhere in Plex apps. The shared teardown flow
@@ -277,6 +313,8 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
   }
 
   Future<void> _deleteProfile(Profile profile) async {
+    if (!await _verifyPinForProfileAction(profile)) return;
+    if (!mounted) return;
     await confirmAndDeleteProfile(
       context,
       profile: profile,
@@ -285,17 +323,29 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
     );
   }
 
-  List<_ChipData> _chipsFor(Profile profile, ActiveProfileProvider activeProvider) {
+  /// The chips under [profile]'s name. `hasConnections` is false only when the
+  /// profile reaches no connection at all; `chips` can be empty without it
+  /// when the only chip would repeat the tile's own name.
+  ({List<_ChipData> chips, bool hasConnections}) _chipsFor(Profile profile, ActiveProfileProvider activeProvider) {
     final chips = <_ChipData>[];
+    var hasConnections = false;
+    // With a single Plex account on the device, naming it under every tile
+    // tells no two profiles apart and reads as if each were that account's
+    // owner (#2590).
+    final namesAccount = activeProvider.connectionsById.values.whereType<PlexAccountConnection>().length > 1;
     // Plex Home profiles implicitly own their parent Plex connection (no
     // join-table row), so prepend it before any borrowed connections. The
     // profile *is* the Home user there, so its own name identifies the user
-    // half of the label.
+    // half of the label — and without the account half the chip would only
+    // repeat the tile's title.
     if (profile.isPlexHome) {
       final parentId = profile.parentConnectionId;
       if (parentId != null) {
         final conn = activeProvider.connectionsById[parentId];
-        if (conn != null) chips.add(_chipFor(conn, user: profile.displayName));
+        if (conn != null) {
+          hasConnections = true;
+          if (namesAccount) chips.add(_chipFor(conn, user: profile.displayName, namesAccount: true));
+        }
       }
     }
     final pcs = visibleProfileConnections(
@@ -304,9 +354,13 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
     );
     for (final pc in pcs) {
       final conn = activeProvider.connectionsById[pc.connectionId];
-      if (conn != null) chips.add(_chipFor(conn, user: _plexHomeUserName(activeProvider, conn, pc.userIdentifier)));
+      if (conn == null) continue;
+      hasConnections = true;
+      chips.add(
+        _chipFor(conn, user: _plexHomeUserName(activeProvider, conn, pc.userIdentifier), namesAccount: namesAccount),
+      );
     }
-    return chips;
+    return (chips: chips, hasConnections: hasConnections);
   }
 
   /// A Plex account connection labels itself with the account owner's name,
@@ -316,12 +370,14 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
   ///
   /// Both halves of that relation go through a single translated string so a
   /// locale can order them itself; several put the account first (`ja`, `ko`,
-  /// `tr`, `zh`). [user] is null only when the Home cache cannot resolve the
+  /// `tr`, `zh`). [namesAccount] false drops the account half and leaves the
+  /// user. [user] is null only when the Home cache cannot resolve the
   /// connection's uuid yet, which falls back to naming the account alone.
-  _ChipData _chipFor(Connection conn, {required String? user}) {
+  _ChipData _chipFor(Connection conn, {required String? user, required bool namesAccount}) {
     return _ChipData(
       backend: conn.backend,
       label: switch (conn) {
+        PlexAccountConnection() when user != null && !namesAccount => user,
         PlexAccountConnection(:final accountLabel) when user != null => t.profiles.plexAccountUserChip(
           user: user,
           account: accountLabel,
@@ -379,9 +435,14 @@ class _ProfileTile extends StatelessWidget {
   final bool isActive;
   final BorderRadius borderRadius;
   final List<_ChipData> chips;
+
+  /// False only when the profile reaches no connection at all, which the tile
+  /// reports as an error. Otherwise empty [chips] leave the name on its own.
+  final bool hasConnections;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onManage;
+  final VoidCallback? onShowLink;
   final VoidCallback? onDelete;
   final VoidCallback? onSignOut;
   final FocusNode menuFocusNode;
@@ -394,9 +455,11 @@ class _ProfileTile extends StatelessWidget {
     required this.isActive,
     required this.borderRadius,
     required this.chips,
+    required this.hasConnections,
     required this.onTap,
     this.onLongPress,
     this.onManage,
+    this.onShowLink,
     this.onDelete,
     this.onSignOut,
     required this.menuFocusNode,
@@ -407,7 +470,7 @@ class _ProfileTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasMenu = onManage != null || onDelete != null || onSignOut != null;
+    final hasMenu = onManage != null || onShowLink != null || onDelete != null || onSignOut != null;
     return InkWell(
       canRequestFocus: false,
       onTap: isActive ? null : onTap,
@@ -431,22 +494,21 @@ class _ProfileTile extends StatelessWidget {
                       ),
                       if (isActive) ...[
                         const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            t.profiles.active,
-                            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onPrimaryContainer),
-                          ),
+                        // Plain inline indicator instead of a boxed badge: a
+                        // filled pill fights the tile's own focus fill.
+                        AppIcon(Symbols.check_circle_rounded, fill: 1, size: 16, color: tokens(context).textMuted),
+                        const SizedBox(width: 4),
+                        Text(
+                          t.profiles.active,
+                          style: theme.textTheme.labelMedium?.copyWith(color: tokens(context).textMuted),
                         ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  _ConnectionChips(chips: chips),
+                  if (chips.isNotEmpty || !hasConnections) ...[
+                    const SizedBox(height: 4),
+                    _ConnectionChips(chips: chips),
+                  ],
                 ],
               ),
             ),
@@ -458,6 +520,7 @@ class _ProfileTile extends StatelessWidget {
                 onSelected: _handleAction,
                 actions: [
                   if (onManage != null) _TileAction.manage,
+                  if (onShowLink != null) _TileAction.showLink,
                   if (onDelete != null) _TileAction.delete,
                   if (onSignOut != null) _TileAction.signOut,
                 ],
@@ -475,6 +538,9 @@ class _ProfileTile extends StatelessWidget {
       switch (action) {
         case _TileAction.manage:
           onManage?.call();
+          break;
+        case _TileAction.showLink:
+          onShowLink?.call();
           break;
         case _TileAction.delete:
           onDelete?.call();
@@ -521,13 +587,14 @@ extension _TileActionLabel on _TileAction {
   String get label {
     return switch (this) {
       _TileAction.manage => t.profiles.manage,
+      _TileAction.showLink => t.deepLinks.showProfileLink,
       _TileAction.delete => t.profiles.delete,
       _TileAction.signOut => t.profiles.signOut,
     };
   }
 }
 
-enum _TileAction { manage, delete, signOut }
+enum _TileAction { manage, showLink, delete, signOut }
 
 class _ConnectionChips extends StatelessWidget {
   final List<_ChipData> chips;
@@ -540,30 +607,30 @@ class _ConnectionChips extends StatelessWidget {
     if (chips.isEmpty) {
       return Text(t.profiles.noConnections, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error));
     }
+    // Plain muted metadata instead of boxed chips: any filled pill fights the
+    // tile's own focus fill (and the opaque theme surfaces read as dark holes
+    // on it), so the connections render like the app's other meta rows.
     return Wrap(
-      spacing: 6,
+      spacing: 12,
       runSpacing: 4,
       children: [
         for (final c in chips)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              mainAxisSize: .min,
-              children: [
-                BackendBadge(backend: c.backend, size: 12),
-                const SizedBox(width: 4),
-                // Account labels are often an email address, and a chip in a
-                // Wrap gets unbounded main-axis space — without this the row
-                // overflows the tile instead of ellipsizing.
-                Flexible(
-                  child: Text(c.label, style: theme.textTheme.labelSmall, overflow: .ellipsis),
+          Row(
+            mainAxisSize: .min,
+            children: [
+              BackendBadge(backend: c.backend, size: 12),
+              const SizedBox(width: 5),
+              // Account labels are often an email address, and an entry in a
+              // Wrap gets unbounded main-axis space — without this the row
+              // overflows the tile instead of ellipsizing.
+              Flexible(
+                child: Text(
+                  c.label,
+                  style: theme.textTheme.labelSmall?.copyWith(color: tokens(context).textMuted),
+                  overflow: .ellipsis,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
       ],
     );

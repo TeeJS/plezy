@@ -6,13 +6,17 @@ import '../media/media_item.dart';
 import '../media/media_item_merge.dart';
 import '../media/media_kind.dart';
 import '../media/media_library.dart';
+import '../media/media_person.dart';
 import '../media/media_server_client.dart';
+import '../media/search_hit.dart';
+import '../media/title_copies.dart';
 import '../exceptions/media_server_exceptions.dart';
 import '../utils/app_logger.dart';
 import '../utils/external_ids.dart';
 import '../utils/global_key_utils.dart';
 import '../utils/search_relevance.dart';
 import '../utils/media_server_http_client.dart';
+import '../utils/media_server_timeouts.dart';
 import 'local_playback_history.dart';
 import 'multi_server_manager.dart';
 
@@ -29,13 +33,23 @@ typedef ObservedRow = ({MediaItem item, String? clientScope});
 /// *before* dedup or limiting. Continue Watching dedup can drop one server's
 /// copy in favour of another's, and a dropped copy would otherwise leave that
 /// key unreconciled even though its server did return it (#1829).
+/// [copies] is [ContinueWatchingRows.copies] for [items].
 typedef OnDeckAggregationResult = ({
   List<MediaItem> items,
+  Map<String, List<MediaItem>> copies,
   List<ObservedRow> observedItems,
   Set<String> succeededServerIds,
   Set<String> cancelledServerIds,
   Set<String> failedServerIds,
 });
+
+/// Continue Watching rows after cross-library and cross-server dedup.
+/// [copies] maps the global key of every row that absorbed duplicates — the
+/// same title in a 4K and an HD library, or on two servers — to all copies in
+/// its group, the row included, ordered best-first by [compareLibraryCopies].
+/// A row without duplicates has no entry.
+typedef ContinueWatchingRows = ({List<MediaItem> items, Map<String, List<MediaItem>> copies});
+
 typedef HubAggregationResult = ({
   List<MediaHub> hubs,
   List<ObservedRow> observedItems,
@@ -50,22 +64,39 @@ typedef LibraryAggregationResult = ({
   Set<String> failedServerIds,
 });
 
-/// `items` is the ranked list trimmed to the caller's limit; `candidates` is
-/// the full post-hidden-filter, pre-rank pool behind it, so a caller can
-/// re-rank a subset (e.g. one media kind) without a kind ranked out of
-/// `items` disappearing from its own filter.
+/// `hits` is the ranked list of titles and people trimmed to the caller's
+/// limit; `candidates` (titles) and `people` are the full post-hidden-filter,
+/// pre-rank pools behind it, so a caller can re-rank a subset (one media kind,
+/// or only people) without a kind ranked out of `hits` disappearing from its
+/// own filter.
 typedef SearchAggregationResult = ({
-  List<MediaItem> items,
+  List<SearchHit> hits,
   List<MediaItem> candidates,
+  List<MediaPerson> people,
   Set<String> succeededServerIds,
   Set<String> cancelledServerIds,
   Set<String> failedServerIds,
+});
+
+/// One reverse-lookup wave over the active profile's expected servers. `items`
+/// are the id-verified copies, deduped and ordered best-first; a server in
+/// `failedServerIds` or `cancelledServerIds` contributed nothing and says
+/// nothing about what it holds. `unqueriedServerIds` names expected servers
+/// that are offline, have no client, or cannot execute this query. None of
+/// these outcomes is evidence of absence.
+typedef LibraryLookupResult = ({
+  List<MediaItem> items,
+  Set<String> succeededServerIds,
+  Set<String> cancelledServerIds,
+  Set<String> failedServerIds,
+  Set<String> unqueriedServerIds,
 });
 typedef _FanOutResult<T> = ({
   List<T> items,
   Set<String> succeededServerIds,
   Set<String> cancelledServerIds,
   Set<String> failedServerIds,
+  Set<String> unqueriedServerIds,
 });
 
 /// Whether [error] is a client-side abort (client teardown mid-request)
@@ -120,11 +151,14 @@ class DataAggregationService {
 
   DataAggregationService(this._serverManager);
 
-  /// Online clients, optionally restricted to [serverIds] — delta refreshes
-  /// fan out to newly-online servers only.
+  /// Online clients visible to the active profile, or the online clients in
+  /// [serverIds]. A supplied set is already profile-scoped: delta refreshes
+  /// fan out to newly-online visible servers, and catalog lookups to the
+  /// profile's expected servers, which can come online a status emission
+  /// before the visibility filter promotes them.
   Map<String, MediaServerClient> _clientsFor(Set<String>? serverIds) {
+    if (serverIds == null) return _serverManager.visibleOnlineClients;
     final clients = _serverManager.onlineClients;
-    if (serverIds == null) return clients;
     return {
       for (final entry in clients.entries)
         if (serverIds.contains(entry.key)) entry.key: entry.value,
@@ -136,13 +170,13 @@ class DataAggregationService {
   /// [failureMessage] and contributing nothing — so one bad server cannot sink
   /// the pass; that server is simply absent from `succeededServerIds` and lands
   /// in `failedServerIds`. A client-side abort is *not* a failure: it lands in
-  /// `cancelledServerIds` and is logged at debug level, so callers can tell a
-  /// disrupted pass from a settled one and torn-down requests do not spam the
-  /// error log.
+  /// `cancelledServerIds` and is logged at debug level. A null return means
+  /// the backend could not execute this query and lands in `unqueriedServerIds`,
+  /// not in the successful empty answers.
   Future<_FanOutResult<T>> _fanOut<T>(
     Map<String, MediaServerClient> clients, {
     required String Function(String serverId) failureMessage,
-    required Future<List<T>> Function(String serverId, MediaServerClient client) fetch,
+    required Future<List<T>?> Function(String serverId, MediaServerClient client) fetch,
   }) async {
     final cancelledServerIds = <String>{};
     final failedServerIds = <String>{};
@@ -162,13 +196,47 @@ class DataAggregationService {
     });
     final results = await Future.wait(futures);
     return (
-      items: [for (final result in results) ...result.items],
+      items: [for (final result in results) ...?result.items],
       succeededServerIds: {
         for (final result in results)
-          if (result.serverId != null) result.serverId!,
+          if (result.serverId != null && result.items != null) result.serverId!,
       },
       cancelledServerIds: cancelledServerIds,
       failedServerIds: failedServerIds,
+      unqueriedServerIds: {
+        for (final result in results)
+          if (result.serverId != null && result.items == null) result.serverId!,
+      },
+    );
+  }
+
+  /// Runs one server's leg of a fan-out under [deadline]. The legs' results
+  /// are shown together, so without a bound one server that accepted the
+  /// connection and then stopped answering would hold back every other
+  /// server's results for its whole HTTP budget.
+  ///
+  /// [run] gets its own [AbortController], aborted with [parent] and on
+  /// expiry. Expiry fails the leg as a timeout — a failure, not a
+  /// cancellation, so [_fanOut] lists the server in `failedServerIds` — and
+  /// drops whatever arrives later. A backend call that takes no abort keeps
+  /// its request running to the HTTP layer's own budget.
+  static Future<R> _withinServerDeadline<R>(
+    Duration deadline, {
+    required String operation,
+    AbortController? parent,
+    required Future<R> Function(AbortController abort) run,
+  }) {
+    final leg = AbortController();
+    if (parent != null) unawaited(parent.trigger.then((_) => leg.abort()));
+    return run(leg).timeout(
+      deadline,
+      onTimeout: () {
+        leg.abort();
+        throw MediaServerHttpException(
+          type: MediaServerHttpErrorType.connectionTimeout,
+          message: '$operation exceeded its ${deadline.inSeconds}s budget',
+        );
+      },
     );
   }
 
@@ -199,7 +267,11 @@ class DataAggregationService {
     final fetched = await _fanOut<MediaLibrary>(
       clients,
       failureMessage: (serverId) => 'Failed neutral library fetch from $serverId',
-      fetch: (_, client) => client.fetchLibraries(),
+      fetch: (serverId, client) => _withinServerDeadline(
+        MediaServerTimeouts.libraryListServerDeadline,
+        operation: 'Library fetch on $serverId',
+        run: (_) => client.fetchLibraries(),
+      ),
     );
     return (
       libraries: fetched.items,
@@ -222,6 +294,7 @@ class DataAggregationService {
     if (clients.isEmpty) {
       return (
         items: const <MediaItem>[],
+        copies: const <String, List<MediaItem>>{},
         observedItems: const <ObservedRow>[],
         succeededServerIds: const <String>{},
         cancelledServerIds: const <String>{},
@@ -233,8 +306,11 @@ class DataAggregationService {
     final fetched = await _fanOut<MediaItem>(
       clients,
       failureMessage: (serverId) => 'Failed on-deck fetch from $serverId',
-      fetch: (_, client) async {
-        final rows = await client.fetchContinueWatching(count: limit);
+      fetch: (serverId, client) async {
+        final rows = await client.fetchContinueWatching(
+          count: limit,
+          excludedLibraryIds: _hiddenLibraryIdsOn(serverId, hiddenLibraryKeys),
+        );
         // Capture the scope here: after the fan-out flattens and dedup runs,
         // there is no way back to the client that produced a row.
         final scope = client.cacheServerId;
@@ -243,22 +319,20 @@ class DataAggregationService {
       },
     );
     // Filter out items from hidden libraries
-    var filteredOnDeck = _withoutHiddenLibraries(fetched.items, hiddenLibraryKeys);
+    final filteredOnDeck = _withoutHiddenLibraries(fetched.items, hiddenLibraryKeys);
 
     // Sort by most recently viewed, falling back to addedAt for unwatched items.
     // Same key as JellyfinClient's continue-watching merge (MediaItem.recencySortKey)
     // so per-server and cross-server ordering can't drift apart.
     filteredOnDeck.sort((a, b) => b.recencySortKey.compareTo(a.recencySortKey));
 
-    filteredOnDeck = await _deduplicateContinueWatching(filteredOnDeck);
+    final rows = _limitContinueWatching(await _deduplicateContinueWatching(filteredOnDeck), limit);
 
-    // Apply limit if specified
-    final items = limit != null && limit < filteredOnDeck.length ? filteredOnDeck.sublist(0, limit) : filteredOnDeck;
-
-    appLogger.i('Fetched ${items.length} on deck items from all servers');
+    appLogger.i('Fetched ${rows.items.length} on deck items from all servers');
 
     return (
-      items: items,
+      items: rows.items,
+      copies: rows.copies,
       // Pre-dedup, pre-limit: a copy dropped by dedup or trimmed by the limit
       // was still authoritatively returned by its server.
       observedItems: observedRows,
@@ -268,17 +342,43 @@ class DataAggregationService {
     );
   }
 
-  /// Merge an [existing] Continue Watching list with [fresh] rows from
-  /// newly-online servers: same recency ordering and cross-server identity
-  /// dedup as [getOnDeckFromAllServers], applied to the union.
-  Future<List<MediaItem>> mergeContinueWatching(List<MediaItem> existing, List<MediaItem> fresh, {int? limit}) async {
-    final combined = [...existing, ...fresh]..sort((a, b) => b.recencySortKey.compareTo(a.recencySortKey));
-    final deduped = await _deduplicateContinueWatching(combined);
-    return limit != null && limit < deduped.length ? deduped.sublist(0, limit) : deduped;
+  /// Merge an [existing] Continue Watching list, with the [existingCopies]
+  /// its rows absorbed, and [fresh] rows from newly-online servers, with the
+  /// [freshCopies] their own dedup absorbed: same recency ordering and
+  /// cross-server identity dedup as [getOnDeckFromAllServers], applied to the
+  /// union. Absorbed copies rejoin the pool so a regrouped row still offers
+  /// them, and a fresh row replaces any existing one with its global key.
+  Future<ContinueWatchingRows> mergeContinueWatching(
+    List<MediaItem> existing,
+    List<MediaItem> fresh, {
+    required Map<String, List<MediaItem>> existingCopies,
+    required Map<String, List<MediaItem>> freshCopies,
+    int? limit,
+  }) async {
+    final byKey = <String, MediaItem>{};
+    void pool(List<MediaItem> rows, Map<String, List<MediaItem>> copies) {
+      for (final row in rows) {
+        for (final copy in copies[row.globalKey] ?? [row]) {
+          byKey[copy.globalKey] = copy.globalKey == row.globalKey ? row : copy;
+        }
+      }
+    }
+
+    pool(existing, existingCopies);
+    pool(fresh, freshCopies);
+    final combined = byKey.values.toList()..sort((a, b) => b.recencySortKey.compareTo(a.recencySortKey));
+    return _limitContinueWatching(await _deduplicateContinueWatching(combined), limit);
   }
 
-  Future<List<MediaItem>> _deduplicateContinueWatching(List<MediaItem> items) async {
-    if (items.length < 2) return items;
+  ContinueWatchingRows _limitContinueWatching(ContinueWatchingRows rows, int? limit) {
+    if (limit == null || limit >= rows.items.length) return rows;
+    final items = rows.items.sublist(0, limit);
+    return (items: items, copies: {for (final item in items) item.globalKey: ?rows.copies[item.globalKey]});
+  }
+
+  Future<ContinueWatchingRows> _deduplicateContinueWatching(List<MediaItem> items) async {
+    const noCopies = <String, List<MediaItem>>{};
+    if (items.length < 2) return (items: items, copies: noCopies);
 
     final bucketCounts = <String, int>{};
     for (final item in items) {
@@ -291,7 +391,7 @@ class DataAggregationService {
       for (final entry in bucketCounts.entries)
         if (entry.value > 1) entry.key,
     };
-    if (duplicateBuckets.isEmpty) return items;
+    if (duplicateBuckets.isEmpty) return (items: items, copies: noCopies);
 
     final externalIdLoads = <String, Future<ExternalIds>>{};
     final identityKeysByIndex = <int, Set<String>>{};
@@ -312,7 +412,8 @@ class DataAggregationService {
     // then shows the member the user most recently played on this device —
     // servers sync watch state across guid-linked siblings, so their
     // lastViewedAt ties and can't tell the 4K copy from the 1080p one
-    // (#1492). Without local history the anchor (recency order) stands.
+    // (#1492). Without local history the anchor (recency order) stands. The
+    // other members stay reachable through the slot's copies.
     final keyToGroup = <String, int>{};
     final groups = <List<MediaItem>>[];
     final groupSlots = <int, int>{};
@@ -350,15 +451,17 @@ class DataAggregationService {
       result.add(item);
     }
 
-    if (groupSlots.isEmpty) return result;
+    if (groupSlots.isEmpty) return (items: result, copies: noCopies);
     final lastPlayed = await LocalPlaybackHistory.snapshot();
+    final copies = <String, List<MediaItem>>{};
     for (final slot in groupSlots.entries) {
       final members = groups[slot.value];
-      if (members.length > 1) {
-        result[slot.key] = _preferLocallyLastPlayed(members, lastPlayed);
-      }
+      if (members.length < 2) continue;
+      final shown = _preferLocallyLastPlayed(members, lastPlayed);
+      result[slot.key] = shown;
+      copies[shown.globalKey] = [...members]..sort(compareLibraryCopies);
     }
-    return result;
+    return (items: result, copies: copies);
   }
 
   /// The duplicate-group member most recently played on this device (by item
@@ -555,7 +658,13 @@ class DataAggregationService {
             legSucceededServerIds.add(serverId);
           }
           if (music != null) {
-            if (music.succeeded) legSucceededServerIds.add(serverId);
+            // The music append is optional: it must not vouch for the server
+            // when the global leg failed or was cancelled (Plex records that
+            // in diagnostics and returns [] instead of throwing), or a lone
+            // music row would replace every cached movie/TV home row.
+            if (music.succeeded && !globalDiagnostics.failed && !globalDiagnostics.cancelled) {
+              legSucceededServerIds.add(serverId);
+            }
             if (music.failed) legFailedServerIds.add(serverId);
             if (music.cancelled) legCancelledServerIds.add(serverId);
           }
@@ -703,123 +812,220 @@ class DataAggregationService {
     return filtered;
   }
 
-  /// Search across all online servers (Plex + Jellyfin). Per-server outcomes
-  /// distinguish authoritative empty results from failed or cancelled legs.
+  /// Search across all online servers (Plex + Jellyfin) for titles and
+  /// people. Per-server outcomes distinguish authoritative empty results from
+  /// failed or cancelled legs; they describe the title search only. The
+  /// people search on each server is best-effort, like Plex's supplemental
+  /// category legs: a failure there costs that server's people, never its
+  /// titles or its place in `succeededServerIds`.
   ///
   /// [hiddenLibraryKeys] excludes results the user has hidden, matching every
   /// other aggregated surface. Backends whose search rows carry no library id
   /// cannot be filtered here; they must scope the search server-side instead.
+  /// People always span libraries, so each backend drops hidden-only people
+  /// itself.
+  ///
+  /// Each server's titles and people run under their own
+  /// [MediaServerTimeouts.searchServerDeadline]: a server that stops
+  /// answering fails on its own instead of holding back everyone's results.
   Future<SearchAggregationResult> searchAcrossServers(
     String query, {
     int? limit,
     Set<String>? hiddenLibraryKeys,
     AbortController? abort,
   }) async {
-    if (query.trim().isEmpty) {
-      return (
-        items: const <MediaItem>[],
-        candidates: const <MediaItem>[],
-        succeededServerIds: const <String>{},
-        cancelledServerIds: const <String>{},
-        failedServerIds: const <String>{},
-      );
-    }
+    if (query.trim().isEmpty) return _emptySearchResult;
 
     abort?.throwIfAborted();
-    final clients = _serverManager.onlineClients;
-    if (clients.isEmpty) {
-      return (
-        items: const <MediaItem>[],
-        candidates: const <MediaItem>[],
-        succeededServerIds: const <String>{},
-        cancelledServerIds: const <String>{},
-        failedServerIds: const <String>{},
-      );
-    }
+    final clients = _serverManager.visibleOnlineClients;
+    if (clients.isEmpty) return _emptySearchResult;
 
     final resultLimit = limit ?? defaultMediaSearchLimit;
     final fetchLimit = resultLimit < defaultMediaSearchLimit ? defaultMediaSearchLimit : resultLimit;
 
-    final fetched = await _fanOut<MediaItem>(
+    final fetched = await _fanOut<SearchHit>(
       clients,
       failureMessage: (serverId) => 'Search failed on $serverId',
       fetch: (serverId, client) async {
         final stopwatch = Stopwatch()..start();
-        final items = await client.searchItems(
+        final excludedLibraryIds = _hiddenLibraryIdsOn(serverId, hiddenLibraryKeys);
+        // Started first so both legs overlap. It never throws, so a failing
+        // title leg can leave it behind without an unhandled error, and its own
+        // deadline means a stalled people search costs this server its people,
+        // never its titles.
+        final peopleFuture = _searchPeopleBestEffort(
+          serverId,
+          client,
           query,
-          limit: fetchLimit,
           abort: abort,
-          excludedLibraryIds: _hiddenLibraryIdsOn(serverId, hiddenLibraryKeys),
+          excludedLibraryIds: excludedLibraryIds,
         );
+        final items = await _withinServerDeadline(
+          MediaServerTimeouts.searchServerDeadline,
+          operation: 'Search on $serverId',
+          parent: abort,
+          run: (legAbort) =>
+              client.searchItems(query, limit: fetchLimit, abort: legAbort, excludedLibraryIds: excludedLibraryIds),
+        );
+        final people = await peopleFuture;
         appLogger.i(
           'Search completed on $serverId in ${stopwatch.elapsedMilliseconds}ms: '
-          '${items.length} results ${_searchKindCounts(items)}',
+          '${items.length} results ${_searchKindCounts(items)}, ${people.length} people',
         );
-        return items;
+        return [for (final item in items) MediaSearchHit(item), for (final person in people) PersonSearchHit(person)];
       },
     );
     abort?.throwIfAborted();
+
+    final titles = <MediaItem>[];
+    final people = <MediaPerson>[];
+    for (final hit in fetched.items) {
+      switch (hit) {
+        case MediaSearchHit(:final item):
+          titles.add(item);
+        case PersonSearchHit(:final person):
+          people.add(person);
+      }
+    }
     // Before ranking, so hidden results cannot spend the `resultLimit` budget
     // and silently shrink what the user sees.
-    final visible = _withoutHiddenLibraries(fetched.items, hiddenLibraryKeys);
-    final items = rankMediaSearchResults(visible, query, limit: resultLimit);
+    final visible = _withoutHiddenLibraries(titles, hiddenLibraryKeys);
+    // Titles first: equal scores keep input order, so a tie goes to the title.
+    final hits = rankSearchHits(
+      [for (final item in visible) MediaSearchHit(item), for (final person in people) PersonSearchHit(person)],
+      query,
+      limit: resultLimit,
+    );
 
     appLogger.i(
-      'Search aggregation completed: ${items.length} results '
+      'Search aggregation completed: ${hits.length} results '
       '(${fetched.succeededServerIds.length} succeeded, ${fetched.cancelledServerIds.length} cancelled, '
-      '${fetched.failedServerIds.length} failed) ${_searchKindCounts(items)}',
+      '${fetched.failedServerIds.length} failed) ${_searchKindCounts(visible)}, ${people.length} people',
     );
 
     return (
-      items: items,
+      hits: hits,
       candidates: visible,
+      people: people,
       succeededServerIds: fetched.succeededServerIds,
       cancelledServerIds: fetched.cancelledServerIds,
       failedServerIds: fetched.failedServerIds,
     );
   }
 
-  /// Reverse external-id lookup fanned out to every online server (see
-  /// [MediaServerClient.findByExternalIds]). One request wave per tap on an
-  /// Explore catalog item; per-server failures are logged and skipped.
+  static const SearchAggregationResult _emptySearchResult = (
+    hits: <SearchHit>[],
+    candidates: <MediaItem>[],
+    people: <MediaPerson>[],
+    succeededServerIds: <String>{},
+    cancelledServerIds: <String>{},
+    failedServerIds: <String>{},
+  );
+
+  /// One server's people for [query], or none when that request fails, is
+  /// cancelled, or misses [MediaServerTimeouts.searchServerDeadline]. Never
+  /// throws: the title leg alone decides the server's outcome, and a user
+  /// abort still surfaces through the caller's `throwIfAborted`.
+  Future<List<MediaPerson>> _searchPeopleBestEffort(
+    String serverId,
+    MediaServerClient client,
+    String query, {
+    AbortController? abort,
+    required Set<String> excludedLibraryIds,
+  }) async {
+    try {
+      return await _withinServerDeadline(
+        MediaServerTimeouts.searchServerDeadline,
+        operation: 'People search on $serverId',
+        parent: abort,
+        run: (legAbort) => client.searchPeople(query, abort: legAbort, excludedLibraryIds: excludedLibraryIds),
+      );
+    } catch (e, stackTrace) {
+      if (_isCancellation(e)) {
+        appLogger.d('People search cancelled on $serverId');
+      } else {
+        appLogger.w('People search failed on $serverId; keeping title results', error: e, stackTrace: stackTrace);
+      }
+      return const [];
+    }
+  }
+
+  /// Reverse external-id lookup within the explicit active-profile [serverIds]
+  /// snapshot (see [MediaServerClient.findByExternalIds]). Expected offline or
+  /// clientless servers must be included, not just visible or online servers.
   ///
   /// Every server contributes every copy it holds, not one apiece: the same
   /// movie routinely sits in a 4K library and an HD library on one server
   /// (#1754). Results are deduped by global key and ordered best-first with
   /// [compareLibraryCopies] so the chooser is stable across repeated passes.
   ///
-  /// Because per-server failures are dropped here, a caller holding earlier
-  /// results must merge rather than replace (see [mergeLibraryCopies]) — a
-  /// degraded wave is not evidence that a copy went away.
-  Future<List<MediaItem>> findByExternalIdsAcrossServers(
+  /// A failed or cancelled request supplies no negative membership evidence.
+  /// Expected servers without an online client and backends that cannot
+  /// execute the supplied query land in `unqueriedServerIds`. Registrations
+  /// outside [serverIds] are neither queried nor included in any accounting set.
+  /// Callers retain earlier verified copies independently of wave completeness.
+  Future<LibraryLookupResult> findByExternalIdsAcrossServers(
     ExternalIds ids, {
     required MediaKind kind,
+    required Set<String> serverIds,
     List<String> titles = const [],
     int? year,
     String? plexGuid,
     ExternalSeasonRef? season,
   }) async {
-    if (!ids.hasAny && plexGuid == null) return [];
-    final clients = _serverManager.onlineClients;
-    if (clients.isEmpty) return [];
+    final clients = _clientsFor(serverIds);
+    final unqueriedServerIds = serverIds.difference(clients.keys.toSet());
+    if (clients.isEmpty) {
+      return (
+        items: const <MediaItem>[],
+        succeededServerIds: const <String>{},
+        cancelledServerIds: const <String>{},
+        failedServerIds: const <String>{},
+        unqueriedServerIds: unqueriedServerIds,
+      );
+    }
 
-    final futures = clients.entries.map((entry) async {
-      try {
-        return await entry.value.findByExternalIds(
-          ids,
-          kind: kind,
-          titles: titles,
-          year: year,
-          plexGuid: plexGuid,
-          season: season,
-        );
-      } catch (e, st) {
-        appLogger.w('External-id lookup failed on ${entry.key}', error: e, stackTrace: st);
-        return const <MediaItem>[];
-      }
-    });
+    final fetched = await _fanOut<MediaItem>(
+      clients,
+      failureMessage: (serverId) => 'External-id lookup failed on $serverId',
+      fetch: (_, client) =>
+          client.findByExternalIds(ids, kind: kind, titles: titles, year: year, plexGuid: plexGuid, season: season),
+    );
+    unqueriedServerIds.addAll(fetched.unqueriedServerIds);
+    return (
+      items: mergeLibraryCopies(const [], fetched.items),
+      succeededServerIds: fetched.succeededServerIds,
+      cancelledServerIds: fetched.cancelledServerIds,
+      failedServerIds: fetched.failedServerIds,
+      unqueriedServerIds: unqueriedServerIds,
+    );
+  }
 
-    return mergeLibraryCopies(const [], (await Future.wait(futures)).expand((items) => items));
+  /// Every copy of [query] (a movie, or an episode by its show and numbers) on
+  /// the active profile's online servers, each with its versions. One
+  /// composed lookup per server ([TitleCopiesLookup.findTitleCopies]) under
+  /// one deadline; a server that fails, times out or is cancelled contributes
+  /// nothing and lands in its accounting set, so the others still answer.
+  Future<LibraryLookupResult> findTitleCopiesAcrossServers(TitleQuery query, {AbortController? abort}) async {
+    abort?.throwIfAborted();
+    final clients = _serverManager.visibleOnlineClients;
+    final fetched = await _fanOut<MediaItem>(
+      clients,
+      failureMessage: (serverId) => 'Title copy lookup failed on $serverId',
+      fetch: (serverId, client) => _withinServerDeadline(
+        MediaServerTimeouts.libraryLookup,
+        operation: 'Title copy lookup on $serverId',
+        parent: abort,
+        run: (legAbort) => client.findTitleCopies(query, abort: legAbort),
+      ),
+    );
+    return (
+      items: mergeLibraryCopies(const [], fetched.items),
+      succeededServerIds: fetched.succeededServerIds,
+      cancelledServerIds: fetched.cancelledServerIds,
+      failedServerIds: fetched.failedServerIds,
+      unqueriedServerIds: fetched.unqueriedServerIds,
+    );
   }
 
   /// Group libraries by server (internal aggregation helper).
