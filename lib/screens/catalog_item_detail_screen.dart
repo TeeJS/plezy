@@ -6,7 +6,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:intl/intl.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../focus/focusable_action_bar.dart';
 import '../focus/focusable_button.dart';
@@ -17,33 +16,43 @@ import '../focus/key_event_utils.dart';
 import '../focus/locked_hub_controller.dart';
 import '../i18n/app_locale_utils.dart';
 import '../i18n/strings.g.dart';
+import '../media/ids.dart';
 import '../media/media_hub.dart';
 import '../media/media_item.dart';
 import '../media/media_item_merge.dart';
 import '../media/media_rating.dart';
-import '../media/media_version.dart';
+import '../media/primary_trailer.dart';
 import '../models/catalog/catalog_cast_member.dart';
 import '../models/catalog/catalog_item.dart';
 import '../models/catalog/catalog_labels.dart';
 import '../models/catalog/catalog_metadata.dart';
 import '../providers/catalog_sources_provider.dart';
+import '../providers/multi_server_provider.dart';
+import '../providers/seerr_account_provider.dart';
 import '../services/catalog/catalog_library_matcher.dart';
 import '../services/catalog/catalog_source.dart';
+import '../services/catalog/community_ratings.dart';
 import '../services/catalog/seerr_catalog_source.dart';
+import '../services/data_aggregation_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/catalog_navigation_helper.dart';
 import '../utils/desktop_window_padding.dart';
+import '../utils/external_url.dart';
 import '../utils/formatters.dart';
 import '../utils/country_codes.dart';
 import '../utils/language_codes.dart';
+import '../utils/media_image_helper.dart';
 import '../utils/media_navigation_helper.dart';
 import '../utils/platform_detector.dart';
 import '../utils/rating_utils.dart';
 import '../utils/snackbar_helper.dart';
+import '../utils/trailer_urls.dart';
+import '../utils/video_player_navigation.dart';
 import '../widgets/app_bar_back_button.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/backend_badge.dart';
 import '../widgets/cast_member_strip.dart';
+import '../widgets/collapsible_text.dart';
 import '../widgets/focusable_list_tile.dart';
 import '../widgets/hub_section.dart';
 import '../widgets/optimized_media_image.dart';
@@ -74,6 +83,8 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   final _hubFocusMemory = HubFocusMemory();
   final ScrollController _scrollController = ScrollController();
   final _spoilerTagFocusNode = FocusNode(debugLabel: 'catalog_spoiler_tags');
+  final _overviewFocusNode = FocusNode(debugLabel: 'catalog_overview');
+  final _backgroundFocusNode = FocusNode(debugLabel: 'catalog_background');
   List<FocusNode> _linkFocusNodes = const [];
   List<FocusNode> _relationFocusNodes = const [];
   List<CatalogTag> _orderedTags = const [];
@@ -88,13 +99,33 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   final Map<String, FocusNode> _libraryMatchNodesByKey = {};
   List<FocusNode> _libraryMatchFocusNodes = const [];
   CatalogSource? _watchlistSource;
-  SeerrCatalogSource? _requestSource;
   bool _mutatingWatchlist = false;
 
   CatalogItem? _detailItem;
 
+  /// The connected trackers' scores, merged as they arrive; empty until then.
+  List<MediaRatingSource> _communityRatings = const [];
+  StreamSubscription<List<MediaRatingSource>>? _communityRatingsSubscription;
+
   /// Library items matching this catalog item; null while resolving.
   List<MediaItem>? _matches;
+
+  /// A library copy's own trailer. Plays in the player rather than handing
+  /// the provider's YouTube link to another app; tvOS has no other way to
+  /// play a trailer when the YouTube app is missing.
+  MediaItem? _libraryTrailer;
+  bool _lookingUpLibraryTrailer = false;
+  final Set<String> _trailerCheckedCopies = {};
+
+  /// tvOS only: the YouTube app is installed, so a YouTube trailer can be
+  /// handed to it. There is no browser to open the link in otherwise.
+  bool _youTubeAppInstalled = false;
+
+  /// Coverage belongs to the newest launched (detail-enriched) query, not the
+  /// union of historical successes. Verified copies are merged independently.
+  int _resolutionGeneration = 0;
+  bool _resolvingMatches = false;
+  final Set<String> _uncheckedServerIds = {};
 
   /// Cast/characters from the item's own source; null while loading (the
   /// section only renders once loaded non-empty).
@@ -115,15 +146,9 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     _syncDetailCollections(widget.item);
     unawaited(_resolveMatches(widget.item));
     unawaited(_loadDetail());
+    if (isTvosRunner) unawaited(_checkYouTubeApp());
     final sources = context.read<CatalogSourcesProvider>();
     _watchlistSource = sources.watchlistSourceFor(widget.item);
-    // Request needs a connected Seerr, the permission for this kind, and a
-    // tmdb id (Trakt items carry one natively; MAL items get theirs from the
-    // Fribb mapping at row time).
-    final seerr = sources.seerrSource;
-    if (seerr != null && widget.item.ids.tmdb != null && seerr.canRequest(widget.item.kind)) {
-      _requestSource = seerr;
-    }
     final source = _watchlistSource;
     if (source != null) {
       source.watchlistChanges.addListener(_onWatchlistChanged);
@@ -140,10 +165,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   void dispose() {
     _backButtonFocusNode.dispose();
     _spoilerTagFocusNode.dispose();
+    _overviewFocusNode.dispose();
+    _backgroundFocusNode.dispose();
     for (final node in _linkFocusNodes) {
       node.dispose();
     }
     _watchlistSource?.watchlistChanges.removeListener(_onWatchlistChanged);
+    unawaited(_communityRatingsSubscription?.cancel());
     for (final node in _libraryMatchNodesByKey.values) {
       node.dispose();
     }
@@ -160,17 +188,33 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   }
 
   Future<void> _resolveMatches(CatalogItem item) async {
-    List<MediaItem> matches;
+    final generation = ++_resolutionGeneration;
+    _resolvingMatches = true;
+    LibraryLookupResult result;
     try {
-      matches = await context.read<CatalogLibraryMatcher>().match(item);
+      result = await context.read<CatalogLibraryMatcher>().match(item);
     } catch (e) {
       appLogger.w('Catalog library match failed for ${item.identityKey}', error: e);
-      // A failed pass is no evidence about copies an earlier pass already
-      // found; only claim "not in your library" when nothing has resolved.
-      if (_matches == null) _mergeMatches(const []);
+      if (!mounted) return;
+      if (generation == _resolutionGeneration) {
+        _resolvingMatches = false;
+        _uncheckedServerIds
+          ..clear()
+          ..addAll(context.read<MultiServerProvider>().expectedServerIds);
+      }
+      _mergeMatches(const []);
       return;
     }
-    _mergeMatches(matches);
+    if (!mounted) return;
+    if (generation == _resolutionGeneration) {
+      _resolvingMatches = false;
+      _uncheckedServerIds
+        ..clear()
+        ..addAll(result.failedServerIds)
+        ..addAll(result.cancelledServerIds)
+        ..addAll(result.unqueriedServerIds);
+    }
+    _mergeMatches(result.items);
   }
 
   /// Fold a resolution pass into the visible copies.
@@ -204,6 +248,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
         ),
     ];
     setState(() => _matches = merged);
+    unawaited(_resolveLibraryTrailer());
     // A merge re-sorts, and SettingsGroup shapes its cards by list index, so
     // the tile holding the focused node can be rebuilt from scratch and drop
     // it. Reclaim it rather than dumping a dpad user on another copy.
@@ -212,6 +257,45 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
         if (!mounted || focused.hasPrimaryFocus || focused.context == null) return;
         focused.requestFocus();
       });
+    }
+  }
+
+  /// Walk the library copies for one with a trailer among its extras. Each
+  /// merge can add a copy from another server, so later passes pick up where
+  /// the last stopped instead of fetching the same extras again.
+  Future<void> _resolveLibraryTrailer() async {
+    if (_lookingUpLibraryTrailer) return;
+    _lookingUpLibraryTrailer = true;
+    try {
+      while (_libraryTrailer == null) {
+        final match = _matches?.firstWhereOrNull((copy) => !_trailerCheckedCopies.contains(copy.globalKey));
+        if (match == null || !mounted) return;
+        _trailerCheckedCopies.add(match.globalKey);
+        final manager = context.read<MultiServerProvider>().serverManager;
+        final serverId = serverIdOrNull(match.serverId);
+        final client = serverId != null && manager.isClientOnline(serverId) ? manager.getClient(serverId) : null;
+        if (client == null) continue;
+        try {
+          final trailer = primaryTrailer(match, await client.fetchExtras(match.id));
+          if (trailer != null && mounted) {
+            // The player resolves its client from the extra's own server.
+            setState(() => _libraryTrailer = trailer.copyWith(serverId: match.serverId, serverName: match.serverName));
+          }
+        } catch (e) {
+          appLogger.d('Catalog library trailer lookup failed for ${match.globalKey}', error: e);
+        }
+      }
+    } finally {
+      _lookingUpLibraryTrailer = false;
+    }
+  }
+
+  Future<void> _checkYouTubeApp() async {
+    try {
+      final installed = await tvosCanOpenUrl(Uri.parse('youtube://'));
+      if (mounted && installed != _youTubeAppInstalled) setState(() => _youTubeAppInstalled = installed);
+    } catch (e) {
+      appLogger.d('Catalog YouTube app check failed', error: e);
     }
   }
 
@@ -227,7 +311,8 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     ]..sort((a, b) => (b.rank ?? -1).compareTo(a.rank ?? -1));
     final streamingLinks = <CatalogLink>[];
     final otherLinks = <CatalogLink>[];
-    for (final link in item.links ?? const <CatalogLink>[]) {
+    // tvOS has no browser to open a provider's site in (#2877).
+    for (final link in isTvosRunner ? const <CatalogLink>[] : item.links ?? const <CatalogLink>[]) {
       if (link.label.trim().isEmpty || link.url.trim().isEmpty) continue;
       (link.isStreaming ? streamingLinks : otherLinks).add(link);
     }
@@ -244,39 +329,54 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   }
 
   /// One lazy detail load against the item's own source; failures keep the
-  /// opening item visible and leave provider-only sections hidden.
+  /// opening item visible and leave provider-only sections hidden. The
+  /// trackers' scores are asked for afterwards, with the detail's ids (a Plex
+  /// Discover row carries only its rating key).
   Future<void> _loadDetail() async {
     final source = _ownSource;
-    if (source == null) return;
-    try {
-      final detail = await source.fetchDetail(widget.item);
-      if (!mounted) return;
-      final relationEntries = [
-        for (final relation in detail.relations)
-          for (final item in relation.items) (type: relation.type, item: item),
-      ];
-      _syncDetailCollections(detail.item);
-      _replaceRelationFocusNodes(relationEntries.length);
-      setState(() {
-        _detailItem = detail.item;
-        _cast = detail.cast;
-        _related = detail.related;
-        _relationEntries = relationEntries;
-      });
-      // The row form of a Plex Discover item carries only its rating key;
-      // the detail body brings the external ids (#1715). Ask again with the
-      // full set whenever enrichment added id forms — not just when the bare
-      // lookup came back empty: the exact `plex://` guid finds only copies in
-      // libraries on the modern agent, while a legacy-agent sibling is
-      // reachable solely through the imdb/tmdb forms (#1754). The result
-      // merges, so a re-ask can only add copies.
-      final gainedIds = !widget.item.ids.allKeys.toSet().containsAll(detail.item.ids.allKeys);
-      if (gainedIds) {
-        unawaited(_resolveMatches(detail.item));
+    if (source != null) {
+      try {
+        final detail = await source.fetchDetail(widget.item);
+        if (!mounted) return;
+        final relationEntries = [
+          for (final relation in detail.relations)
+            for (final item in relation.items) (type: relation.type, item: item),
+        ];
+        _syncDetailCollections(detail.item);
+        _replaceRelationFocusNodes(relationEntries.length);
+        setState(() {
+          _detailItem = detail.item;
+          _cast = detail.cast;
+          _related = detail.related;
+          _relationEntries = relationEntries;
+        });
+        // The row form of a Plex Discover item carries only its rating key;
+        // the detail body brings the external ids (#1715). Ask again with the
+        // full set whenever enrichment added id forms — not just when the bare
+        // lookup came back empty: the exact `plex://` guid finds only copies in
+        // libraries on the modern agent, while a legacy-agent sibling is
+        // reachable solely through the imdb/tmdb forms (#1754). Likewise when
+        // it added title candidates (Trakt aliases and translations, #2098): a
+        // copy filed under a romaji or localized title is reachable only
+        // through that title. The result merges, so a re-ask can only add
+        // copies.
+        final gainedIds = !widget.item.ids.allKeys.toSet().containsAll(detail.item.ids.allKeys);
+        final gainedTitles = !CatalogLibraryMatcher.lookupTitles(
+          widget.item,
+        ).toSet().containsAll(CatalogLibraryMatcher.lookupTitles(detail.item));
+        if (gainedIds || gainedTitles) {
+          unawaited(_resolveMatches(detail.item));
+        }
+      } catch (e) {
+        appLogger.d('Catalog detail load failed for ${widget.item.identityKey}', error: e);
       }
-    } catch (e) {
-      appLogger.d('Catalog detail load failed for ${widget.item.identityKey}', error: e);
     }
+    if (!mounted) return;
+    _communityRatingsSubscription = context.read<CatalogSourcesProvider>().communityRatingsForCatalogItem(_item).listen(
+      (ratings) {
+        if (mounted) setState(() => _communityRatings = ratings);
+      },
+    );
   }
 
   void _replaceRelationFocusNodes(int count) {
@@ -288,9 +388,40 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     ];
   }
 
-  bool get _hasTrailer => _item.trailerUrl?.trim().isNotEmpty ?? false;
+  /// The provider trailer as something this device can open: the web link,
+  /// or on tvOS, which has no browser, a YouTube-app link once the app is
+  /// known to be installed (#2877).
+  Uri? get _externalTrailerUri {
+    final url = _item.trailerUrl?.trim();
+    if (url == null || url.isEmpty) return null;
+    if (isTvosRunner) return _youTubeAppInstalled ? youTubeAppUrl(url) : null;
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.hasScheme ? uri : null;
+  }
 
-  bool get _hasActions => _watchlistSource != null || _requestSource != null || _hasTrailer;
+  bool get _hasTrailer => _libraryTrailer != null || _externalTrailerUri != null;
+
+  /// The Seerr source when the signed-in user may request this kind. Read
+  /// live rather than captured in initState: the account provider adopts
+  /// permission changes in place (bind-time refresh, silent re-auth, a
+  /// denied request's `/auth/me` probe) without rebuilding the client, and a
+  /// disconnect swaps the source for null — a captured source would outlive
+  /// its disposed client. `build` subscribes to both so the action bar
+  /// tracks grants and revocations.
+  SeerrCatalogSource? get _requestSource {
+    final seerr = context.read<CatalogSourcesProvider>().seerrSource;
+    return seerr != null && seerr.canRequest(widget.item.kind) ? seerr : null;
+  }
+
+  /// Whether the Request action can actually render: the tmdb id may only
+  /// arrive with the detail fetch (see [_loadDetail]), so read the enriched
+  /// item. Trakt items carry one natively and MAL items get theirs from the
+  /// Fribb mapping at row time, but Plex Discover's hub/search/related
+  /// endpoints ignore includeGuids, so a Plex item's tmdb id only arrives
+  /// with the detail fetch (issue #1959).
+  bool get _canRequest => _requestSource != null && _item.ids.tmdb != null;
+
+  bool get _hasActions => _watchlistSource != null || _canRequest || _hasTrailer;
 
   bool get _hasLibraryMatches => _libraryMatchFocusNodes.isNotEmpty;
 
@@ -299,6 +430,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   bool get _hasSpoilerReveal => _hasSpoilerTags && !_showSpoilerTags;
 
   bool get _hasDetailActions => _hasSpoilerReveal || _linkFocusNodes.isNotEmpty;
+
+  bool get _hasOverview => _item.overview?.trim().isNotEmpty ?? false;
+
+  bool get _hasBackground => _item.background?.trim().isNotEmpty ?? false;
+
+  /// Prose sections rendered as dpad stops (overview, MAL background prose).
+  bool get _hasTextStops => _hasOverview || _hasBackground;
 
   bool get _hasCast => _cast?.isNotEmpty ?? false;
 
@@ -333,6 +471,18 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     final node = _linkFocusNodes[index];
     node.requestFocus();
     _revealFocusNode(node);
+  }
+
+  /// Prose stops are top-aligned: an expanded overview should read from its
+  /// first line, not start 30% down with its opening already scrolled past.
+  void _requestOverviewFocus() {
+    _overviewFocusNode.requestFocus();
+    _revealFocusNode(_overviewFocusNode, alignment: 0.1);
+  }
+
+  void _requestBackgroundFocus() {
+    _backgroundFocusNode.requestFocus();
+    _revealFocusNode(_backgroundFocusNode, alignment: 0.1);
   }
 
   void _requestFirstDetailActionFocus() {
@@ -416,6 +566,22 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   }
 
   void _focusSectionBelowActions() {
+    if (_hasOverview) {
+      _requestOverviewFocus();
+    } else {
+      _focusSectionBelowOverview();
+    }
+  }
+
+  void _focusSectionBelowOverview() {
+    if (_hasBackground) {
+      _requestBackgroundFocus();
+    } else {
+      _focusSectionBelowTextStops();
+    }
+  }
+
+  void _focusSectionBelowTextStops() {
     if (_hasDetailActions) {
       _requestFirstDetailActionFocus();
     } else {
@@ -423,11 +589,27 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     }
   }
 
+  void _focusSectionAboveBackground() {
+    if (_hasOverview) {
+      _requestOverviewFocus();
+    } else {
+      _requestActionBarFocus();
+    }
+  }
+
+  void _focusSectionAboveDetailActions() {
+    if (_hasBackground) {
+      _requestBackgroundFocus();
+    } else {
+      _focusSectionAboveBackground();
+    }
+  }
+
   void _focusSectionAboveLibraryMatches() {
     if (_hasDetailActions) {
       _requestLastDetailActionFocus();
     } else {
-      _requestActionBarFocus();
+      _focusSectionAboveDetailActions();
     }
   }
 
@@ -437,7 +619,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     } else if (_hasDetailActions) {
       _requestLastDetailActionFocus();
     } else {
-      _requestActionBarFocus();
+      _focusSectionAboveDetailActions();
     }
   }
 
@@ -463,7 +645,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     if (key.isUpKey) {
       if (index > 0) {
         _requestLibraryMatchFocus(index - 1);
-      } else if (_hasDetailActions || _hasActions) {
+      } else if (_hasDetailActions || _hasTextStops || _hasActions) {
         _focusSectionAboveLibraryMatches();
       } else {
         return KeyEventResult.ignored;
@@ -496,16 +678,21 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
 
   Future<void> _openExternalUrl(String value) async {
     final uri = Uri.tryParse(value);
-    if (uri == null || !uri.hasScheme) {
-      appLogger.d('Catalog external URL is invalid: $value');
+    if (uri != null && uri.hasScheme && await openExternalUrl(uri)) return;
+    appLogger.d('Catalog external URL could not be opened: $value');
+    if (mounted) showErrorSnackBar(context, t.explore.detail.linkUnavailable);
+  }
+
+  /// A library copy's trailer plays in the player; otherwise the provider's
+  /// link goes to another app, and a refusal says so instead of doing nothing.
+  Future<void> _playTrailer() async {
+    if (_libraryTrailer case final trailer?) {
+      await navigateToVideoPlayer(context, metadata: trailer, isLaunchCurrent: () => mounted);
       return;
     }
-    try {
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!opened) appLogger.d('Catalog external URL could not be opened: $value');
-    } catch (e) {
-      appLogger.d('Catalog external URL failed to open: $value', error: e);
-    }
+    final uri = _externalTrailerUri;
+    if (uri == null || await openExternalUrl(uri)) return;
+    if (mounted) showErrorSnackBar(context, t.explore.detail.trailerUnavailable);
   }
 
   bool? get _isOnWatchlist => _watchlistSource?.isOnWatchlist(_item.kind, _item.ids);
@@ -535,25 +722,11 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     }
   }
 
-  /// The technical label of a copy's best version, e.g. "4K HEVC MKV
-  /// (45.0 Mbps)". Library names are user-chosen and need not mention
-  /// resolution, which is exactly the question two copies of one movie pose
-  /// (#1754), so the row states it outright. Omitted when the backend
-  /// reported no resolution at all, rather than showing "Unknown".
-  static String? _libraryMatchQuality(MediaItem match) {
-    MediaVersion? best;
-    for (final version in match.mediaVersions ?? const <MediaVersion>[]) {
-      if (version.resolutionHeight == null) continue;
-      if (best == null || version.resolutionHeight! > best.resolutionHeight!) best = version;
-    }
-    return best?.displayLabel;
-  }
-
   Widget _buildLibraryMatchTile(MediaItem match, int index) {
     // Plex matches carry their library title; MediaBrowser search-based lookup
     // only does when the ancestors call succeeded, so fall back to the server
     // name alone. The subtitle carries whatever else tells two copies apart.
-    final details = [?_libraryMatchQuality(match), ?(match.libraryTitle == null ? null : match.serverName)];
+    final details = [?libraryCopyQualityLabel(match), ?(match.libraryTitle == null ? null : match.serverName)];
     return FocusableListTile(
       focusNode: _libraryMatchFocusNodes[index],
       leading: BackendBadge(backend: match.backend, size: 24),
@@ -565,14 +738,18 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   }
 
   /// Library availability, resolved in place: a progress row while the
-  /// matcher runs, "Not in your library" when nothing matched, otherwise an
-  /// "In these libraries" list whose rows open the normal media detail
-  /// screen. Rows are focusable tiles (dpad-safe, background focus effect).
+  /// matcher runs, "Not in your library" when every server answered and none
+  /// matched, "Couldn't check n servers" when nothing matched but a server
+  /// never answered, otherwise an "In these libraries" list whose rows open
+  /// the normal media detail screen — with the unchecked count beneath it
+  /// when a server sat the lookup out. Rows are focusable tiles (dpad-safe,
+  /// background focus effect).
   Widget _buildLibrarySection(ThemeData theme) {
-    final mutedStyle = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface.withValues(alpha: 0.5));
+    final mutedColor = theme.colorScheme.onSurface.withValues(alpha: 0.5);
+    final mutedStyle = theme.textTheme.bodyMedium?.copyWith(color: mutedColor);
     final matches = _matches;
 
-    if (matches == null) {
+    if (matches == null || (matches.isEmpty && _resolvingMatches)) {
       return Row(
         children: [
           const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -582,14 +759,19 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
       );
     }
 
+    final unchecked = _uncheckedServerIds.length;
+    Widget note(String text, {required IconData icon}) => Row(
+      children: [
+        AppIcon(icon, fill: 1, size: 18, color: mutedColor),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: mutedStyle)),
+      ],
+    );
+
     if (matches.isEmpty) {
-      return Row(
-        children: [
-          AppIcon(Symbols.info_rounded, fill: 1, size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.5)),
-          const SizedBox(width: 8),
-          Text(t.explore.notInLibrary, style: mutedStyle),
-        ],
-      );
+      return unchecked == 0
+          ? note(t.explore.notInLibrary, icon: Symbols.info_rounded)
+          : note(t.explore.libraryCheckFailed(n: unchecked), icon: Symbols.cloud_off_rounded);
     }
 
     return Column(
@@ -605,6 +787,10 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
             for (var index = 0; index < matches.length; index++) _buildLibraryMatchTile(matches[index], index),
           ],
         ),
+        if (unchecked > 0) ...[
+          const SizedBox(height: 8),
+          note(t.explore.libraryCheckFailed(n: unchecked), icon: Symbols.cloud_off_rounded),
+        ],
       ],
     );
   }
@@ -713,13 +899,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   }
 
   /// Attributed scores, each behind its own brand badge where the source has
-  /// one — the same Rotten Tomatoes/IMDb/TMDB marks the media detail screen
-  /// draws. Sources without a mark (`critic`, `audience`, tracker scores)
-  /// keep their written label.
+  /// one — the same marks the media detail screen draws — with the connected
+  /// trackers' scores merged in as they arrive. Sources without a mark
+  /// (`critic`, `audience`) keep their written label.
   Widget? _buildRatingsSection(ThemeData theme) {
     final compact = NumberFormat.compact(locale: LocaleSettings.currentLocale.intlLocaleName);
     final chips = <Widget>[];
-    for (final rating in _item.ratings ?? const <MediaRatingSource>[]) {
+    for (final rating in withCommunityRatings(_item.ratings ?? const [], _communityRatings)) {
       final source = ratingSourceLabel(rating.source);
       final badge = ratingInfoForSource(rating.source, rating.value);
       if (source == null && badge == null) continue;
@@ -731,7 +917,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
         badge == null
             ? StatChip(icon: Symbols.star_rounded, iconColor: Colors.amber, label: label)
             : StatChip(
-                leading: SvgPicture.asset(badge.assetPath, width: 14, height: 14, semanticsLabel: source),
+                leading: SvgPicture.asset(
+                  badge.assetPath,
+                  width: 14,
+                  height: 14,
+                  semanticsLabel: source,
+                  theme: SvgTheme(currentColor: theme.colorScheme.onSurface),
+                ),
                 label: label,
               ),
       );
@@ -935,7 +1127,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
           FocusableButton(
             focusNode: _spoilerTagFocusNode,
             onPressed: _revealSpoilerTags,
-            onNavigateUp: _hasActions ? _requestActionBarFocus : null,
+            onNavigateUp: _hasActions || _hasTextStops ? _focusSectionAboveDetailActions : null,
             onNavigateDown: _linkFocusNodes.isNotEmpty ? () => _requestLinkFocus(0) : _focusSectionBelowDetailActions,
             child: OutlinedButton.icon(
               onPressed: _revealSpoilerTags,
@@ -955,7 +1147,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
       _spoilerTagFocusNode.requestFocus();
       _revealFocusNode(_spoilerTagFocusNode);
     } else {
-      _requestActionBarFocus();
+      _focusSectionAboveDetailActions();
     }
   }
 
@@ -1000,13 +1192,21 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     );
   }
 
-  Widget _buildBackgroundSection(ThemeData theme, String background) {
+  Widget _buildBackgroundSection(ThemeData theme, String background, {required bool isMobile}) {
     return Column(
       crossAxisAlignment: .start,
       children: [
         Text(t.explore.detail.background, style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
-        Text(background, style: theme.textTheme.bodyLarge),
+        CollapsibleText(
+          text: background,
+          maxLines: isMobile ? 6 : 4,
+          style: theme.textTheme.bodyLarge,
+          focusNode: _backgroundFocusNode,
+          skipTraversal: false,
+          onNavigateUp: _hasOverview || _hasActions ? _focusSectionAboveBackground : null,
+          onNavigateDown: _focusSectionBelowTextStops,
+        ),
       ],
     );
   }
@@ -1031,7 +1231,9 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
           members: [
             for (final member in cast) (name: member.name, secondary: member.secondary, imagePath: member.imageUrl),
           ],
-          onNavigateUp: _hasLibraryMatches || _hasDetailActions || _hasActions ? _focusSectionAboveCast : null,
+          onNavigateUp: _hasLibraryMatches || _hasDetailActions || _hasTextStops || _hasActions
+              ? _focusSectionAboveCast
+              : null,
           onNavigateDown: _hasSectionsBelowCast ? _focusSectionBelowCast : null,
           debugLabel: 'catalog_cast_row',
         ),
@@ -1043,6 +1245,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   /// a provider that returns a single sequel used to spend an entire shelf on
   /// it. Rows flow into columns on wide viewports, like the facts above.
   Widget _buildRelationsSection(ThemeData theme) {
+    final posterTargetPx = MediaImageHelper.artworkTargetPx(context, 40);
     return LayoutBuilder(
       builder: (context, constraints) {
         final count = _relationEntries.length;
@@ -1060,7 +1263,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
                 for (var index = 0; index < count; index++)
                   SizedBox(
                     width: tileWidth,
-                    child: _buildRelationTile(theme, index, columns: columns, count: count),
+                    child: _buildRelationTile(
+                      theme,
+                      index,
+                      columns: columns,
+                      count: count,
+                      posterTargetPx: posterTargetPx,
+                    ),
                   ),
               ],
             ),
@@ -1070,7 +1279,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     );
   }
 
-  Widget _buildRelationTile(ThemeData theme, int index, {required int columns, required int count}) {
+  Widget _buildRelationTile(
+    ThemeData theme,
+    int index, {
+    required int columns,
+    required int count,
+    required int posterTargetPx,
+  }) {
     final entry = _relationEntries[index];
     final item = entry.item;
     final label = relationLabel(entry.type);
@@ -1101,7 +1316,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
-                child: OptimizedMediaImage.poster(imagePath: item.posterUrl, width: 40, height: 60),
+                child: OptimizedMediaImage.poster(imagePath: item.posterFor(posterTargetPx), width: 40, height: 60),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1169,6 +1384,18 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
     final theme = Theme.of(context);
     final onWatchlist = _isOnWatchlist;
     final tmdbId = item.ids.tmdb;
+    // Subscriptions for [_requestSource]: the source itself (disconnect) and
+    // the permission mask (grant/revoke), both adopted in place upstream.
+    context.select<CatalogSourcesProvider, SeerrCatalogSource?>((sources) => sources.seerrSource);
+    context.select<SeerrAccountProvider?, int?>((account) => account?.permissions);
+    // The backdrop strip spans the full screen width (Positioned left/right: 0
+    // below), and backdropFor is width-keyed: target the rendered width, not
+    // the 320px slot height.
+    final backdropUrl = item.backdropFor(
+      MediaImageHelper.artworkTargetPx(context, MediaQuery.sizeOf(context).width, imageType: ImageType.art),
+    );
+    final posterUrl = item.posterFor(MediaImageHelper.artworkTargetPx(context, 140));
+    final isMobile = PlatformDetector.isMobile(context);
 
     final viewInsets = MediaQuery.paddingOf(context);
     final blockSystemBack = PlatformDetector.isTV() || InputModeTracker.shouldBlockSystemBack(context);
@@ -1193,7 +1420,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
                   // SafeArea around the scroll view).
                   child: Stack(
                     children: [
-                      if (item.backdropUrl != null)
+                      if (backdropUrl != null)
                         Positioned(
                           top: 0,
                           left: 0,
@@ -1208,7 +1435,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
                             ).createShader(rect),
                             blendMode: BlendMode.dstIn,
                             child: OptimizedMediaImage.thumb(
-                              imagePath: item.backdropUrl,
+                              imagePath: backdropUrl,
                               width: double.infinity,
                               height: 320,
                               fit: BoxFit.cover,
@@ -1216,147 +1443,176 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
                             ),
                           ),
                         ),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(24, viewInsets.top + 120, 24, viewInsets.bottom + 32),
-                        child: Column(
-                          crossAxisAlignment: .start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: .start,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: OptimizedMediaImage.poster(imagePath: item.posterUrl, width: 140, height: 210),
-                                ),
-                                const SizedBox(width: 20),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: .start,
-                                    children: [
-                                      if (item.tagline?.trim() case final tagline? when tagline.isNotEmpty) ...[
-                                        Text(
-                                          tagline,
-                                          style: theme.textTheme.titleMedium?.copyWith(
-                                            color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
-                                            fontStyle: FontStyle.italic,
+                      // Horizontal-only SafeArea: the backdrop above stays
+                      // full-bleed; only the foreground content clears the
+                      // landscape notch. Vertical insets are baked into the
+                      // padding (see above).
+                      SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(24, viewInsets.top + 120, 24, viewInsets.bottom + 32),
+                          child: Column(
+                            crossAxisAlignment: .start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: .start,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: OptimizedMediaImage.poster(imagePath: posterUrl, width: 140, height: 210),
+                                  ),
+                                  const SizedBox(width: 20),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: .start,
+                                      children: [
+                                        if (item.tagline?.trim() case final tagline? when tagline.isNotEmpty) ...[
+                                          Text(
+                                            tagline,
+                                            style: theme.textTheme.titleMedium?.copyWith(
+                                              color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
+                                              fontStyle: FontStyle.italic,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                      ],
-                                      Text(
-                                        item.title,
-                                        style: theme.textTheme.headlineMedium,
-                                        maxLines: 3,
-                                        overflow: .ellipsis,
-                                      ),
-                                      if (_metaLine.isNotEmpty) ...[
-                                        const SizedBox(height: 8),
+                                          const SizedBox(height: 6),
+                                        ],
                                         Text(
-                                          _metaLine,
-                                          style: theme.textTheme.bodyMedium?.copyWith(
-                                            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                                          ),
+                                          item.title,
+                                          style: theme.textTheme.headlineMedium,
+                                          maxLines: 3,
+                                          overflow: .ellipsis,
                                         ),
-                                      ],
-                                      if (item.genres?.isNotEmpty ?? false) ...[
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          item.genres!.join(' • '),
-                                          style: theme.textTheme.bodySmall?.copyWith(
-                                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                        if (_metaLine.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            _metaLine,
+                                            style: theme.textTheme.bodyMedium?.copyWith(
+                                              color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                      const SizedBox(height: 16),
-                                      if (_hasActions)
-                                        FocusableActionBar(
-                                          key: _actionBarKey,
-                                          onNavigateDown: _focusSectionBelowActions,
-                                          actions: [
-                                            if (_watchlistSource != null)
-                                              FocusableAction(
-                                                icon: onWatchlist ?? false
-                                                    ? Symbols.bookmark_added_rounded
-                                                    : Symbols.bookmark_add_rounded,
-                                                tooltip: onWatchlist ?? false
-                                                    ? t.explore.removeFromWatchlist
-                                                    : t.explore.addToWatchlist,
-                                                onPressed: () => unawaited(_toggleWatchlist()),
-                                              ),
-                                            if (_requestSource case final SeerrCatalogSource seerr when tmdbId != null)
-                                              FocusableAction(
-                                                icon: Symbols.download_rounded,
-                                                tooltip: t.seerr.request,
-                                                onPressed: () => unawaited(
-                                                  showSeerrRequestSheet(
-                                                    hostContext,
-                                                    source: seerr,
-                                                    kind: item.kind,
-                                                    tmdbId: tmdbId,
-                                                    title: item.title,
+                                        ],
+                                        if (item.genres?.isNotEmpty ?? false) ...[
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            item.genres!.join(' • '),
+                                            style: theme.textTheme.bodySmall?.copyWith(
+                                              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 16),
+                                        if (_hasActions)
+                                          FocusableActionBar(
+                                            key: _actionBarKey,
+                                            onNavigateDown: _focusSectionBelowActions,
+                                            actions: [
+                                              if (_watchlistSource != null)
+                                                FocusableAction(
+                                                  // Stable identities so the focused binding survives the
+                                                  // list-shape changes of async enrichment (watchlist/request
+                                                  // sources and trailer URL arrive at different times).
+                                                  debugLabel: 'catalog_watchlist',
+                                                  icon: onWatchlist ?? false
+                                                      ? Symbols.bookmark_added_rounded
+                                                      : Symbols.bookmark_add_rounded,
+                                                  tooltip: onWatchlist ?? false
+                                                      ? t.explore.removeFromWatchlist
+                                                      : t.explore.addToWatchlist,
+                                                  onPressed: () => unawaited(_toggleWatchlist()),
+                                                ),
+                                              if (_requestSource case final SeerrCatalogSource seerr
+                                                  when tmdbId != null)
+                                                FocusableAction(
+                                                  debugLabel: 'catalog_request',
+                                                  icon: Symbols.download_rounded,
+                                                  tooltip: t.seerr.request,
+                                                  onPressed: () => unawaited(
+                                                    showSeerrRequestSheet(
+                                                      hostContext,
+                                                      source: seerr,
+                                                      kind: item.kind,
+                                                      tmdbId: tmdbId,
+                                                      title: item.title,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            if (item.trailerUrl?.trim() case final trailer? when trailer.isNotEmpty)
-                                              FocusableAction(
-                                                icon: Symbols.play_circle_rounded,
-                                                tooltip: t.explore.detail.watchTrailer,
-                                                onPressed: () => unawaited(_openExternalUrl(trailer)),
-                                              ),
-                                          ],
-                                        ),
-                                    ],
+                                              if (_hasTrailer)
+                                                FocusableAction(
+                                                  debugLabel: 'catalog_trailer',
+                                                  icon: Symbols.play_circle_rounded,
+                                                  tooltip: t.explore.detail.watchTrailer,
+                                                  onPressed: () => unawaited(_playTrailer()),
+                                                ),
+                                            ],
+                                          ),
+                                      ],
+                                    ),
                                   ),
+                                ],
+                              ),
+                              if (_buildStatsChips() case final Widget chips) ...[const SizedBox(height: 20), chips],
+                              if (item.overview?.trim() case final overview? when overview.isNotEmpty) ...[
+                                const SizedBox(height: 24),
+                                CollapsibleText(
+                                  text: overview,
+                                  maxLines: isMobile ? 6 : 4,
+                                  style: theme.textTheme.bodyLarge,
+                                  focusNode: _overviewFocusNode,
+                                  skipTraversal: false,
+                                  onNavigateUp: _hasActions ? _requestActionBarFocus : null,
+                                  onNavigateDown: _focusSectionBelowOverview,
                                 ),
                               ],
-                            ),
-                            if (_buildStatsChips() case final Widget chips) ...[const SizedBox(height: 20), chips],
-                            if (item.overview?.trim() case final overview? when overview.isNotEmpty) ...[
+                              if (item.background?.trim() case final background? when background.isNotEmpty) ...[
+                                const SizedBox(height: 24),
+                                _buildBackgroundSection(theme, background, isMobile: isMobile),
+                              ],
+                              if (_buildFactsSection(theme) case final Widget facts) ...[
+                                const SizedBox(height: 24),
+                                facts,
+                              ],
+                              if (_buildRecommendersSection(theme) case final Widget recommenders) ...[
+                                const SizedBox(height: 24),
+                                recommenders,
+                              ],
+                              if (_buildRatingsSection(theme) case final Widget ratings) ...[
+                                const SizedBox(height: 24),
+                                ratings,
+                              ],
+                              if (_buildScheduleSection(theme) case final Widget schedule) ...[
+                                const SizedBox(height: 24),
+                                schedule,
+                              ],
+                              if (_buildCrewSection(theme) case final Widget crew) ...[
+                                const SizedBox(height: 24),
+                                crew,
+                              ],
+                              if (_buildTagsSection(theme) case final Widget tags) ...[
+                                const SizedBox(height: 24),
+                                tags,
+                              ],
+                              if (_streamingLinks.isNotEmpty) ...[
+                                const SizedBox(height: 24),
+                                _buildLinksSection(theme, t.explore.detail.watchOn, _streamingLinks, 0),
+                              ],
+                              if (_otherLinks.isNotEmpty) ...[
+                                const SizedBox(height: 24),
+                                _buildLinksSection(theme, t.explore.detail.links, _otherLinks, _streamingLinks.length),
+                              ],
                               const SizedBox(height: 24),
-                              Text(overview, style: theme.textTheme.bodyLarge),
+                              _buildLibrarySection(theme),
+                              if (_cast case final List<CatalogCastMember> cast when cast.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                _buildCastSection(theme, cast),
+                              ],
+                              if (_hasRelations) ...[const SizedBox(height: 24), _buildRelationsSection(theme)],
+                              if (_related case final List<CatalogItem> related when related.isNotEmpty) ...[
+                                const SizedBox(height: 20),
+                                _buildRelatedSection(related),
+                              ],
                             ],
-                            if (item.background?.trim() case final background? when background.isNotEmpty) ...[
-                              const SizedBox(height: 24),
-                              _buildBackgroundSection(theme, background),
-                            ],
-                            if (_buildFactsSection(theme) case final Widget facts) ...[
-                              const SizedBox(height: 24),
-                              facts,
-                            ],
-                            if (_buildRecommendersSection(theme) case final Widget recommenders) ...[
-                              const SizedBox(height: 24),
-                              recommenders,
-                            ],
-                            if (_buildRatingsSection(theme) case final Widget ratings) ...[
-                              const SizedBox(height: 24),
-                              ratings,
-                            ],
-                            if (_buildScheduleSection(theme) case final Widget schedule) ...[
-                              const SizedBox(height: 24),
-                              schedule,
-                            ],
-                            if (_buildCrewSection(theme) case final Widget crew) ...[const SizedBox(height: 24), crew],
-                            if (_buildTagsSection(theme) case final Widget tags) ...[const SizedBox(height: 24), tags],
-                            if (_streamingLinks.isNotEmpty) ...[
-                              const SizedBox(height: 24),
-                              _buildLinksSection(theme, t.explore.detail.watchOn, _streamingLinks, 0),
-                            ],
-                            if (_otherLinks.isNotEmpty) ...[
-                              const SizedBox(height: 24),
-                              _buildLinksSection(theme, t.explore.detail.links, _otherLinks, _streamingLinks.length),
-                            ],
-                            const SizedBox(height: 24),
-                            _buildLibrarySection(theme),
-                            if (_cast case final List<CatalogCastMember> cast when cast.isNotEmpty) ...[
-                              const SizedBox(height: 28),
-                              _buildCastSection(theme, cast),
-                            ],
-                            if (_hasRelations) ...[const SizedBox(height: 24), _buildRelationsSection(theme)],
-                            if (_related case final List<CatalogItem> related when related.isNotEmpty) ...[
-                              const SizedBox(height: 20),
-                              _buildRelatedSection(related),
-                            ],
-                          ],
+                          ),
                         ),
                       ),
                     ],

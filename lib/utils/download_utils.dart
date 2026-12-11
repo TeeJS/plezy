@@ -16,14 +16,13 @@ import '../services/playlist_items_loader.dart';
 import '../services/settings_service.dart';
 import '../services/sync_rule_executor.dart';
 import '../widgets/background_download_warning_banner.dart';
-import '../widgets/dialog_action_button.dart';
-import '../widgets/focusable_list_tile.dart';
 import 'app_logger.dart';
 import 'content_utils.dart';
 import 'dialogs.dart';
 import 'download_version_utils.dart';
 import 'platform_detector.dart';
 import 'snackbar_helper.dart';
+import '../utils/error_message_utils.dart';
 
 @visibleForTesting
 String? validateEpisodeCountInput(String text, {required bool allowZero}) {
@@ -214,6 +213,40 @@ Future<DownloadResult?> showDownloadOptionsAndQueue(
   );
 }
 
+/// Run [showDownloadOptionsAndQueue] and surface the outcome: a success
+/// snackbar for a queued download, dedicated copy for cellular-blocked
+/// downloads, and a generic error snackbar otherwise. The dialog → snackbar
+/// shape shared by the detail screen buttons and the context menu.
+Future<void> queueDownloadWithFeedback(
+  BuildContext context, {
+  required MediaItem metadata,
+  required MediaServerClient client,
+  required DownloadProvider downloadProvider,
+  Future<void> Function()? onDelete,
+}) async {
+  try {
+    final result = await showDownloadOptionsAndQueue(
+      context,
+      metadata: metadata,
+      client: client,
+      downloadProvider: downloadProvider,
+      onDelete: onDelete,
+    );
+    if (result == null || !context.mounted) return;
+
+    showSuccessSnackBar(context, result.toSnackBarMessage());
+  } on CellularDownloadBlockedException {
+    if (context.mounted) {
+      showErrorSnackBar(context, t.settings.cellularDownloadBlocked);
+    }
+  } catch (e) {
+    appLogger.e('Failed to queue download', error: e);
+    if (context.mounted) {
+      showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(e)));
+    }
+  }
+}
+
 /// Shows download options dialog for a collection or playlist, then queues
 /// the download. Offers both one-time download and "Keep Synced" (creates or
 /// updates a sync rule for the target).
@@ -254,7 +287,7 @@ Future<DownloadResult?> showListDownloadOptionsAndQueue(
   if (syncChoice == _SyncChoice.keepSynced) {
     final ruleKey = downloadProvider.syncRuleKeyFor(ServerId(serverId), rootMetadata.id);
     if (downloadProvider.hasSyncRule(ruleKey)) {
-      await downloadProvider.updateSyncRuleFilter(ruleKey, filterString);
+      await downloadProvider.updateSyncRuleOptions(ruleKey, downloadFilter: filterString);
       syncRuleUpdated = true;
     } else {
       await downloadProvider.createSyncRule(
@@ -316,7 +349,7 @@ Future<void> fetchAndQueueListDownload(
   } catch (e) {
     appLogger.e('Failed to queue $targetType download', error: e);
     if (context.mounted) {
-      showErrorSnackBar(context, t.messages.errorLoading(error: e.toString()));
+      showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(e)));
     }
   }
 }
@@ -413,7 +446,7 @@ Future<bool> editSyncRuleCount(
     return false;
   }
 
-  await downloadProvider.updateSyncRuleCount(globalKey, count);
+  await downloadProvider.updateSyncRuleOptions(globalKey, episodeCount: count);
   return true;
 }
 
@@ -432,11 +465,10 @@ Future<bool> editSyncRuleFilter(
   );
   if (selected == null || selected == currentFilter || !context.mounted) return false;
 
-  await downloadProvider.updateSyncRuleFilter(globalKey, selected);
+  await downloadProvider.updateSyncRuleOptions(globalKey, downloadFilter: selected);
   return true;
 }
 
-/// Shows a confirmation dialog to remove a sync rule.
 Future<SyncRuleRemovalResult?> confirmAndRemoveSyncRule(
   BuildContext context, {
   required DownloadProvider downloadProvider,
@@ -448,7 +480,15 @@ Future<SyncRuleRemovalResult?> confirmAndRemoveSyncRule(
 
   final bool deleteDownloads;
   if (rule.isListRule) {
-    final choice = await _showListSyncRuleRemovalDialog(context, displayTitle);
+    final choice = await showConfirmWithSwitchDialog(
+      context,
+      title: t.downloads.removeSyncRule,
+      message: t.downloads.removeListSyncRuleConfirm(title: displayTitle),
+      confirmText: t.downloads.removeSyncRule,
+      switchTitle: t.downloads.deleteSyncRuleDownloads,
+      switchSubtitle: t.downloads.deleteSyncRuleDownloadsDescription,
+      switchKey: const ValueKey('delete_sync_rule_downloads'),
+    );
     if (choice == null || !context.mounted) return null;
     deleteDownloads = choice;
   } else {
@@ -479,58 +519,10 @@ Future<SyncRuleRemovalResult?> confirmAndRemoveSyncRule(
   } catch (error, stackTrace) {
     appLogger.e('Failed to remove sync rule', error: error, stackTrace: stackTrace);
     if (context.mounted) {
-      showErrorSnackBar(context, t.messages.errorLoading(error: error.toString()));
+      showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(error)));
     }
     return null;
   }
-}
-
-Future<bool?> _showListSyncRuleRemovalDialog(BuildContext context, String displayTitle) {
-  var deleteDownloads = false;
-  return showScopedDialog<bool>(
-    context: context,
-    builder: (dialogContext) {
-      return StatefulBuilder(
-        builder: (context, setState) {
-          final colorScheme = Theme.of(context).colorScheme;
-          return AlertDialog(
-            title: Text(t.downloads.removeSyncRule),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(t.downloads.removeListSyncRuleConfirm(title: displayTitle)),
-                const SizedBox(height: 12),
-                FocusableSwitchListTile(
-                  key: const ValueKey('delete_sync_rule_downloads'),
-                  value: deleteDownloads,
-                  onChanged: (value) => setState(() => deleteDownloads = value),
-                  title: Text(t.downloads.deleteSyncRuleDownloads),
-                  subtitle: Text(t.downloads.deleteSyncRuleDownloadsDescription),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ],
-            ),
-            actions: [
-              DialogActionButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialogContext),
-                label: t.common.cancel,
-              ),
-              DialogActionButton(
-                onPressed: () => Navigator.pop(dialogContext, deleteDownloads),
-                label: t.downloads.removeSyncRule,
-                isPrimary: true,
-                style: deleteDownloads
-                    ? FilledButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: colorScheme.onError)
-                    : null,
-              ),
-            ],
-          );
-        },
-      );
-    },
-  );
 }
 
 /// Whether this rule targets a collection or playlist (as opposed to a

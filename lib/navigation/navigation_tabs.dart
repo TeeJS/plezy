@@ -6,7 +6,7 @@ import '../i18n/strings.g.dart';
 import '../utils/platform_detector.dart';
 
 /// Navigation tab identifiers
-enum NavigationTabId { discover, explore, libraries, liveTv, search, downloads, watchlist, settings }
+enum NavigationTabId { discover, explore, libraries, liveTv, search, downloads, settings }
 
 /// Represents a navigation tab with its configuration
 class NavigationTab {
@@ -17,8 +17,27 @@ class NavigationTab {
 
   const NavigationTab({required this.id, required this.onlineOnly, required this.icon, required this.getLabel});
 
-  NavigationDestination toDestination() {
-    return NavigationDestination(icon: AppIcon(icon, fill: 1), selectedIcon: AppIcon(icon, fill: 1), label: getLabel());
+  /// A bottom-bar destination whose label is pinned to one line.
+  ///
+  /// [NavigationDestination] paints a bare [Text] that fills the destination's
+  /// share of the bar with no horizontal padding, so a long localized label or
+  /// an enlarged system font wraps and the wrapped destination's icon rides up
+  /// out of line with its siblings (#2316, #2281). The clamp has to sit here,
+  /// on the destination: [NavigationBar]'s own [Material] reinstalls the
+  /// ambient text style, so a [DefaultTextStyle] wrapped around the whole bar
+  /// never reaches the labels. [NavigationLabelScale] shrinks the text so the
+  /// full word usually still fits before this ellipsis applies.
+  Widget toDestination() {
+    return DefaultTextStyle.merge(
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      child: NavigationDestination(
+        icon: AppIcon(icon, fill: 1),
+        selectedIcon: AppIcon(icon, fill: 1),
+        label: getLabel(),
+      ),
+    );
   }
 
   /// Get tabs filtered by offline mode and feature availability
@@ -26,16 +45,12 @@ class NavigationTab {
     required bool isOffline,
     bool hasLiveTv = false,
     bool hasExplore = false,
-    bool hasPlexAccount = false,
   }) {
     return allNavigationTabs.where((tab) {
       if (isOffline && tab.onlineOnly) return false;
       if (tab.id == NavigationTabId.liveTv && !hasLiveTv) return false;
       if (tab.id == NavigationTabId.explore && !hasExplore) return false;
       if (tab.id == NavigationTabId.downloads && PlatformDetector.isAppleTV()) return false;
-      // Watchlist is a Plex-account-level feature; hide it for Jellyfin-only
-      // setups (no connected Plex.tv account).
-      if (tab.id == NavigationTabId.watchlist && !hasPlexAccount) return false;
       return true;
     }).toList();
   }
@@ -49,15 +64,9 @@ class NavigationTab {
     required bool isOffline,
     required bool hasLiveTv,
     bool hasExplore = false,
-    bool hasPlexAccount = false,
     required NavigationTabId? preferredStartup,
   }) {
-    final tabs = getVisibleTabs(
-      isOffline: isOffline,
-      hasLiveTv: hasLiveTv,
-      hasExplore: hasExplore,
-      hasPlexAccount: hasPlexAccount,
-    );
+    final tabs = getVisibleTabs(isOffline: isOffline, hasLiveTv: hasLiveTv, hasExplore: hasExplore);
     if (isOffline && tabs.any((t) => t.id == NavigationTabId.downloads)) {
       return NavigationTabId.downloads;
     }
@@ -68,6 +77,17 @@ class NavigationTab {
   }
 }
 
+/// Sections offered as a startup destination, in navigation order. Live TV and
+/// Explore are listed even while unavailable: startup opens Home and switches
+/// once a server or catalog source provides them.
+const startupSectionTabs = [
+  NavigationTabId.discover,
+  NavigationTabId.libraries,
+  NavigationTabId.liveTv,
+  NavigationTabId.explore,
+  NavigationTabId.search,
+];
+
 // Label getters (must be top-level for const constructor)
 String _getHomeLabel() => t.common.home;
 String _getExploreLabel() => t.navigation.explore;
@@ -75,7 +95,6 @@ String _getLibrariesLabel() => t.navigation.libraries;
 String _getLiveTvLabel() => t.navigation.liveTv;
 String _getSearchLabel() => t.common.search;
 String _getDownloadsLabel() => t.navigation.downloads;
-String _getWatchlistLabel() => t.watchlist.title;
 String _getSettingsLabel() => t.common.settings;
 
 /// All navigation tabs in display order
@@ -100,12 +119,6 @@ const allNavigationTabs = [
     onlineOnly: false,
     icon: Symbols.download_rounded,
     getLabel: _getDownloadsLabel,
-  ),
-  NavigationTab(
-    id: NavigationTabId.watchlist,
-    onlineOnly: true,
-    icon: Symbols.bookmark_rounded,
-    getLabel: _getWatchlistLabel,
   ),
   NavigationTab(
     id: NavigationTabId.settings,

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences_foundation/shared_preferences_foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as material show ThemeMode;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ import 'profiles/profile.dart';
 import 'profiles/profile_connection_cleanup.dart';
 import 'profiles/profile_connection_registry.dart';
 import 'profiles/profile_registry.dart';
+import 'profiles/profile_activation.dart';
 import 'profiles/profile_selection_policy.dart';
 import 'models/external_player_models.dart';
 import 'mixins/mounted_set_state_mixin.dart';
@@ -33,34 +35,49 @@ import 'screens/auth_screen.dart';
 import 'screens/profile/pin_entry_dialog.dart';
 import 'screens/profile/profile_switch_screen.dart';
 import 'services/storage_service.dart';
+import 'services/assistive_technology_service.dart';
 import 'services/device_performance.dart';
+import 'services/video_decode_capabilities.dart';
 import 'services/macos_window_service.dart';
 import 'services/native_window_service.dart';
 import 'services/fullscreen_state_manager.dart';
 import 'services/settings_service.dart';
+import 'services/agent_control_service.dart';
+import 'widgets/agent_control_scope.dart';
 import 'widgets/settings_builder.dart';
+import 'utils/iphone_duo.dart';
 import 'utils/platform_detector.dart';
+import 'utils/pointer_scroll_axis.dart';
 import 'services/apple_tv_remote_touch_service.dart';
 import 'services/discord_rpc_service.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'services/image_cache_service.dart';
+import 'services/app_icon/app_icon_service.dart';
 import 'services/gamepad_service.dart';
 import 'services/trackers/tracker_coordinator.dart';
-import 'providers/user_profile_provider.dart';
+import 'services/playback_coordinator.dart';
+import 'services/deep_links/deep_link_service.dart';
+import 'providers/account_preferences_controller.dart';
+import 'services/account_preferences_repository.dart';
 import 'providers/multi_server_provider.dart';
 import 'providers/theme_provider.dart';
+import 'services/supporter/supporter_service.dart';
 import 'providers/download_provider.dart';
 import 'providers/offline_mode_provider.dart';
 import 'providers/offline_watch_provider.dart';
 import 'providers/shader_provider.dart';
 import 'utils/snackbar_helper.dart';
 import 'services/multi_server_manager.dart';
+import 'services/library_events/library_event_service.dart';
 import 'services/offline_watch_sync_service.dart';
 import 'services/data_aggregation_service.dart';
+import 'services/credential_vault.dart';
 import 'services/server_registry.dart';
 import 'services/download_manager_service.dart';
 import 'services/pip_service.dart';
 import 'services/download_storage_service.dart';
+import 'services/connectivity_probe.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'services/jellyfin_api_cache.dart';
 import 'services/plex_api_cache.dart';
@@ -69,19 +86,22 @@ import 'database/download_operations.dart';
 import 'database/tvos_database_recovery_store.dart';
 import 'screens/video_player_screen.dart';
 import 'utils/app_logger.dart';
+import 'utils/certificate_trust.dart';
 import 'utils/managed_http_client.dart';
 import 'utils/media_server_http_client.dart';
+import 'utils/media_server_timeouts.dart';
 import 'utils/orientation_helper.dart';
 import 'utils/watch_state_notifier.dart';
 import 'i18n/app_locale_utils.dart';
 import 'i18n/strings.g.dart';
 import 'widgets/app_icon.dart';
+import 'widgets/app_system_ui_style.dart';
 import 'focus/input_mode_tracker.dart';
 import 'focus/key_event_utils.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'utils/navigation_transitions.dart';
 import 'utils/log_redaction_manager.dart';
-import 'package:package_info_plus/package_info_plus.dart';
+import 'utils/app_version.dart';
 import 'utils/android_exit_diagnostics.dart';
 import 'utils/storage_failure.dart';
 import 'services/base_shared_preferences_service.dart';
@@ -124,20 +144,28 @@ void _absorbZeroOffsetPointerEvent(PointerEvent event) {
 void _registerTvosPlatformPlugins() {
   if (!Platform.isIOS) return; // tvOS reports as iOS via dart:io.
   SharedPreferencesFoundation.registerWith();
+  // in_app_purchase needs no entry here: `InAppPurchase.instance` registers
+  // its StoreKit platform on first use (tvOS reports iOS), which
+  // SupporterService reaches only in SUPPORTER_MODE=iap builds.
 }
 
 void main() {
-  final binding = WidgetsFlutterBinding.ensureInitialized();
+  final binding = PlezyWidgetsBinding.ensureInitialized();
+  if (agentControlEnabled) AgentControlService.instance.register();
   AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.dartMain);
   // Keep the accessibility tree available to Maestro and other UI automation
   // without adding release-build overhead.
   if (kDebugMode) binding.ensureSemantics();
+  // Android: skip the per-frame semantics pass when the only bound
+  // accessibility service cannot read it (launcher hooks, key remappers).
+  AssistiveTechnologyService.instance.ensureStarted();
   _installZeroOffsetPointerGuard(); // Workaround for iPadOS 26.1+ modal dismissal bug
 
   // On tvOS, Flutter's generated plugin registrant doesn't run (no tvOS
   // target in Flutter's tool), so register platform stores manually for
   // the plugins we use.
   _registerTvosPlatformPlugins();
+  _registerAppLicenses();
   _bootstrapApp();
 }
 
@@ -164,11 +192,11 @@ void _bootstrapApp() {
       ),
       discard: (dependencies) => dependencies.appDatabase.close(),
       onCommitted: (dependencies) => _startNonessentialInitialization(dependencies.settings),
-      lightTheme: monoTheme(dark: false),
-      darkTheme: monoTheme(dark: true),
+      lightTheme: monoTheme(MonoPalette.light),
+      darkTheme: monoTheme(MonoPalette.dark),
       resolveTheme: _resolveStartupTheme,
       // Android runs the Flutter surface in transparent mode over a window
-      // whose background MainActivity already restored, so the loading frame
+      // whose background PlezyActivity already restored, so the loading frame
       // can leave the launch screen on display. Every other platform composites
       // opaquely and has nothing behind Flutter worth showing.
       transparentWhileLoading: Platform.isAndroid,
@@ -178,16 +206,30 @@ void _bootstrapApp() {
 
 /// Resolves the theme the app will settle on, for the frames that precede it.
 ///
+/// Also themes the native window frame, which is already on screen and would
+/// otherwise keep the platform theme until [ThemeProvider] exists.
+///
 /// Both singletons are memoised and awaited again by the gate, so this costs
 /// one preference load and one platform-channel round trip, shared. TV
 /// detection has to come first: the `themeMode` default is TV-aware and
 /// [TvDetectionService.isTVSync] answers false until its singleton exists,
 /// which would make a fresh Android TV install resolve the light theme.
+///
+/// A stored Supporter perk is gated by the cached entitlement, the same rule
+/// [ThemeProvider] applies, so a locked perk never flashes and an unlocked one
+/// never flashes the fallback. That fallback is the same TV-aware default.
 Future<StartupThemeResolution> _resolveStartupTheme() async {
   final settings = await SettingsService.getInstance();
   await TvDetectionService.getInstance(forceTv: settings.read(SettingsService.forceTvMode));
-  final mode = settings.read(SettingsService.themeMode);
-  return (themeMode: ThemeProvider.materialThemeModeFor(mode), darkTheme: ThemeProvider.darkThemeFor(mode));
+  final palette = ThemeProvider.resolveStored(settings, unlocked: SupporterService.startupUnlocked(settings)).palette;
+  ThemeProvider.applyWindowChromeBrightness(
+    ThemeProvider.isDarkFor(palette, WidgetsBinding.instance.platformDispatcher.platformBrightness),
+  );
+  return (
+    themeMode: ThemeProvider.materialThemeModeFor(palette),
+    lightTheme: ThemeProvider.lightThemeFor(palette),
+    darkTheme: ThemeProvider.darkThemeFor(palette),
+  );
 }
 
 /// Wraps [step] so a failure names the gate phase it came from.
@@ -250,9 +292,11 @@ Future<_StartupDependencies> _initializeApplication() async {
     // then run the whole gate — migrations, native recovery, database open —
     // a second time.
     await _optionalGatePhase(StartupPhase.crashReporting, () async {
+      final nativeDatabasePath = await _sentryNativeDatabasePath();
       await SentryFlutter.init((options) {
         options.dsn = _sentryDsn;
         options.release = _sentryRelease();
+        if (nativeDatabasePath != null) options.nativeDatabasePath = nativeDatabasePath;
         if (_sentryEnvironment.isNotEmpty) options.environment = _sentryEnvironment;
         if (_sentryDist.isNotEmpty) options.dist = _sentryDist;
         options.tracesSampleRate = 0;
@@ -295,26 +339,32 @@ String _sentryRelease() {
   return 'plezy@unknown';
 }
 
+Future<String?> _sentryNativeDatabasePath() async {
+  if (kIsWeb || !(Platform.isWindows || Platform.isLinux)) return null;
+  try {
+    final directory = await getApplicationSupportDirectory();
+    return p.join(directory.path, 'sentry-native');
+  } catch (error, stackTrace) {
+    appLogger.d('Sentry native database location unavailable', error: error, stackTrace: stackTrace);
+    return null;
+  }
+}
+
 const startupBootstrapProgressKey = Key('startup-bootstrap-progress');
 
 /// Human-readable build label for a failure record, primed off the critical
 /// path by [_primeDiagnosticsVersion].
 String _diagnosticsVersion = gitCommit.isEmpty ? 'unknown' : gitCommit.substring(0, gitCommit.length.clamp(0, 7));
 
-/// Resolves the package version for diagnostics without putting it in the gate.
+/// Resolves the app version for diagnostics without putting it in the gate.
 ///
-/// `PackageInfo.fromPlatform()` reads the executable's Win32 version resource
-/// and throws `WindowsException`/`ArgumentError` when that read fails (a UNC
-/// launch, antivirus interception). It used to run inside the startup gate for
-/// a value only Sentry consumed; here a failure just leaves the commit label.
+/// It used to run inside the startup gate for a value only Sentry consumed. A
+/// version the platform can't report leaves the commit label.
 Future<void> _primeDiagnosticsVersion() async {
-  try {
-    final info = await PackageInfo.fromPlatform();
-    final commit = gitCommit.isEmpty ? '' : ' (${gitCommit.substring(0, gitCommit.length.clamp(0, 7))})';
-    _diagnosticsVersion = '${info.version}+${info.buildNumber}$commit';
-  } catch (error, stackTrace) {
-    appLogger.d('Could not resolve the package version for diagnostics', error: error, stackTrace: stackTrace);
-  }
+  final appVersion = await AppVersion.current();
+  if (appVersion.version == null) return;
+  final commit = gitCommit.isEmpty ? '' : ' (${gitCommit.substring(0, gitCommit.length.clamp(0, 7))})';
+  _diagnosticsVersion = '${appVersion.label}$commit';
 }
 
 /// Platform label for a failure record. Deliberately coarse — enough to
@@ -474,6 +524,11 @@ Future<StartupRepairResult> repairStartupStorage(
   final outcome = unreadableKey != null
       ? await BaseSharedPreferencesService.dropUnreadableCredential(unreadableKey)
       : await BaseSharedPreferencesService.repairCorruptStore(reopenSafe: reopenSafe);
+  // The repair replaced or dropped entries in the backing store, so the vault's
+  // memoized key and its ciphertext -> plaintext cache now describe a store
+  // that no longer exists. Drop both before anything reads a credential again,
+  // or a repaired install could keep serving pre-repair plaintext.
+  CredentialVault.invalidateCache();
   final result = outcome.requiresRestart ? StartupRepairResult.restart : StartupRepairResult.retry;
   if (!context.mounted) return result;
 
@@ -580,7 +635,7 @@ Future<void> showRepairOutcomeDialog(
 }
 
 /// Theme the startup frames adopt once the persisted preference is readable.
-typedef StartupThemeResolution = ({material.ThemeMode themeMode, ThemeData darkTheme});
+typedef StartupThemeResolution = ({material.ThemeMode themeMode, ThemeData lightTheme, ThemeData darkTheme});
 
 /// Mounts a Flutter-owned startup frame before invoking the asynchronous
 /// initialization gate. The generic seam keeps frame ordering, failure, and
@@ -615,6 +670,11 @@ class StartupBootstrap<T> extends StatefulWidget {
   /// what the gate may do next. [StartupRepairResult.retry] re-runs
   /// [initialize]; [StartupRepairResult.restart] parks the app on the failure
   /// screen, because nothing may touch preferences until the process restarts.
+  ///
+  /// The context is a descendant of the gate's own bootstrap [MaterialApp]
+  /// (never the gate `State`'s context, which sits above it), so dialogs and
+  /// snackbars can resolve a `Navigator`, `MaterialLocalizations` and
+  /// `ScaffoldMessenger` from it.
   final Future<StartupRepairResult> Function(BuildContext context, StartupFailureRecord record, Object error)? repair;
 
   final ThemeData? lightTheme;
@@ -631,7 +691,7 @@ class StartupBootstrap<T> extends StatefulWidget {
   /// background, so the loading frame must not cover it.
   ///
   /// True only on Android, where `TransparencyMode.transparent` lets the
-  /// window decor show through and `MainActivity` has already restored the
+  /// window decor show through and `PlezyActivity` has already restored the
   /// persisted launch colour.
   final bool transparentWhileLoading;
 
@@ -737,7 +797,12 @@ class _StartupBootstrapState<T> extends State<StartupBootstrap<T>> {
     }
   }
 
-  Future<void> _repair(StartupFailureRecord failure) async {
+  /// [context] must sit below the bootstrap `MaterialApp` — it comes from the
+  /// `home` builder in [_buildBootstrapHome]. The gate `State`'s own context
+  /// is above that `MaterialApp` and has no `Navigator`,
+  /// `MaterialLocalizations` or `ScaffoldMessenger`, so the repair dialogs and
+  /// the failure snackbar would all throw when built from it.
+  Future<void> _repair(BuildContext context, StartupFailureRecord failure) async {
     final repair = widget.repair;
     final error = _failureError;
     if (repair == null || error == null || _repairing || _restartRequired) return;
@@ -747,7 +812,7 @@ class _StartupBootstrapState<T> extends State<StartupBootstrap<T>> {
       result = await repair(context, failure, error);
     } catch (error, stackTrace) {
       appLogger.e('Startup storage repair failed', error: error, stackTrace: stackTrace);
-      if (mounted) showErrorSnackBar(context, t.startup.repairFailed);
+      if (context.mounted) showErrorSnackBar(context, t.startup.repairFailed);
     }
     if (!mounted) return;
     setState(() {
@@ -781,9 +846,13 @@ class _StartupBootstrapState<T> extends State<StartupBootstrap<T>> {
         builder: (context) => InputModeTracker(
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
-            theme: widget.lightTheme,
+            locale: TranslationProvider.of(context).locale.localizationsLocale,
+            supportedLocales: supportedLocalizationsLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: resolved?.lightTheme ?? widget.lightTheme,
             darkTheme: resolved?.darkTheme ?? widget.darkTheme,
             themeMode: resolved?.themeMode ?? widget.themeMode,
+            builder: (context, child) => AppSystemUiStyle(child: child!),
             home: Builder(builder: _buildBootstrapHome),
           ),
         ),
@@ -800,7 +869,7 @@ class _StartupBootstrapState<T> extends State<StartupBootstrap<T>> {
           busy: _initializing || _repairing,
           restartRequired: _restartRequired,
           onRetry: () => unawaited(_initialize()),
-          onRepair: failure.repairable && widget.repair != null ? () => _repair(failure) : null,
+          onRepair: failure.repairable && widget.repair != null ? () => _repair(context, failure) : null,
         ),
       );
     }
@@ -872,13 +941,16 @@ Future<_StartupDependencies> _initializeStartup(SettingsService settings) async 
   }
 
   AppDatabase? openedDatabase;
+  // Started first so the store walk overlaps the phases below. Every request
+  // to a user-entered server verifies against the result, so it is awaited
+  // before any client can exist (#2339); the load itself never throws.
+  final userAuthorities = Platform.isAndroid ? CertificateTrust.loadUserAuthorities() : null;
   try {
     // Slang builds the base locale eagerly, so `t` already resolves before
     // this runs; a failure here degrades to English rather than no app.
     await _optionalGatePhase(StartupPhase.locale, () async {
       final savedLocale = settings.read(SettingsService.appLocale);
       await LocaleSettings.setLocale(savedLocale);
-      await initializeDateFormatting(savedLocale.intlLocaleName, null);
     });
     markStartupPhase('locale');
 
@@ -893,14 +965,20 @@ Future<_StartupDependencies> _initializeStartup(SettingsService settings) async 
       });
     }
 
-    // MainApp reads both synchronous facades during its first build, and both
-    // have a working sync fallback, so a detection failure is not fatal.
+    // MainApp reads the first two synchronous facades during its first build
+    // and the Jellyfin device profile the third at playback negotiation. All
+    // three have a working sync fallback, so a detection failure is not fatal.
     await _optionalGatePhase(StartupPhase.deviceCapabilities, () async {
       await (
         TvDetectionService.getInstance(forceTv: settings.read(SettingsService.forceTvMode)),
         DevicePerformance.getInstance(override: settings.read(SettingsService.visualEffects)),
+        VideoDecodeCapabilities.getInstance(),
       ).wait;
     });
+
+    if (userAuthorities != null) {
+      await _optionalGatePhase(StartupPhase.certificateTrust, () => userAuthorities);
+    }
 
     final storage = await _gatePhase(StartupPhase.storage, StorageService.getInstance);
     markStartupPhase('platform-services');
@@ -920,12 +998,7 @@ Future<_StartupDependencies> _initializeStartup(SettingsService settings) async 
 
     await _optionalGatePhase(StartupPhase.imageCache, () async => DevicePerformance.applyImageCacheBudget());
 
-    // DownloadManagerService reads this singleton synchronously in MainApp's
-    // initState, but `getArtworkPathSync` already models "not ready" by
-    // returning null and the path re-resolves lazily, so offline artwork is
-    // not a launch requirement.
-    await _optionalGatePhase(StartupPhase.downloadStorage, () => DownloadStorageService.instance.initialize(settings));
-    markStartupPhase('download-storage');
+    markStartupPhase('image-cache');
 
     return _StartupDependencies(
       settings: settings,
@@ -940,13 +1013,24 @@ Future<_StartupDependencies> _initializeStartup(SettingsService settings) async 
 }
 
 void _startNonessentialInitialization(SettingsService settings) {
+  // `onCommitted` runs before the rebuild that creates MainApp. Share one
+  // end-of-frame hop so synchronous tasks cannot delay its first frame.
+  final afterFirstAppFrame = WidgetsBinding.instance.endOfFrame;
+
   void bestEffort(String name, FutureOr<void> Function() action) {
     unawaited(
-      Future.sync(action).catchError((Object error, StackTrace stackTrace) {
+      afterFirstAppFrame.then((_) => action()).catchError((Object error, StackTrace stackTrace) {
         appLogger.e('$name startup task failed (${error.runtimeType})', stackTrace: stackTrace);
       }),
     );
   }
+
+  bestEffort(
+    'Date formatting',
+    () => initializeDateFormatting(settings.read(SettingsService.appLocale).intlLocaleName, null),
+  );
+  bestEffort('Download storage', () => DownloadStorageService.instance.initialize(settings));
+  bestEffort('Trackers', TrackerCoordinator.instance.initialize);
 
   bestEffort('Legacy image cache cleanup', () async {
     if (settings.read(SettingsService.cleanedOldImageCache)) return;
@@ -987,7 +1071,6 @@ void _startNonessentialInitialization(SettingsService settings) {
     unawaited(AndroidExitDiagnostics.logPreviousExit());
   }
 
-  bestEffort('Shader licenses', _registerShaderLicenses);
   // The startup-gate application can precede the engine's first metrics
   // report, which reads as a 1.0 display budget; re-derive it now that the
   // tree is mounted and the display is known.
@@ -996,7 +1079,7 @@ void _startNonessentialInitialization(SettingsService settings) {
 }
 
 Future<void> _logEnvironmentDiagnostics() async {
-  final packageInfo = await PackageInfo.fromPlatform();
+  final appVersion = await AppVersion.current();
   final commitSuffix = gitCommit.isNotEmpty ? ' (${gitCommit.substring(0, 7)})' : '';
   String renderer = '';
   if (Platform.isAndroid) {
@@ -1005,10 +1088,11 @@ Future<void> _logEnvironmentDiagnostics() async {
     await Future.sync(() => Sentry.configureScope((scope) => scope.setTag('renderer', rendererName ?? 'unknown')));
   }
   appLogger.i(
-    'Plezy v${packageInfo.version}+${packageInfo.buildNumber}$commitSuffix$renderer'
+    'Plezy v${appVersion.label}$commitSuffix$renderer'
     ' [effects: ${DevicePerformance.describeSync()}]',
   );
   appLogger.i('Display: ${DevicePerformance.describeDisplay()}');
+  appLogger.i('Video decoders: ${VideoDecodeCapabilities.describeSync()}');
   if (Platform.isAndroid) {
     appLogger.i('Startup RSS: ${ProcessInfo.currentRss >> 20}MB');
   }
@@ -1109,6 +1193,31 @@ FutureOr<SentryEvent?> _beforeSend(SentryEvent event, Hint _) {
   return event;
 }
 
+/// Registers notices for code Plezy ships outside its pub packages.
+///
+/// Runs in [main], before `SentryFlutter.init`, and must stay ahead of every
+/// [LicenseRegistry.licenses] reader. Sentry's event enricher walks the
+/// registry for the first captured event, and the registry iterates its live
+/// collector list across each collector's await: a collector added while that
+/// walk is suspended throws `ConcurrentModificationError` on the next step and
+/// the event never finishes enriching. The collectors are lazy, so registering
+/// them here loads nothing until a reader runs.
+void _registerAppLicenses() {
+  _registerShaderLicenses();
+  // iOS covers iPhone, iPad, and Apple TV; mpv-build links SpatialAudioBridge
+  // into libmpv there and not on macOS.
+  if (Platform.isIOS) _registerSpatialAudioLicenses();
+}
+
+/// Notices for the SpatialAudioBridge core compiled into libmpv, verbatim from
+/// the source commit mpv-build pins (versions.json `spatialaudiobridge`).
+void _registerSpatialAudioLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    final notices = await rootBundle.loadString('assets/licenses/SpatialAudioBridge.txt');
+    yield LicenseEntryWithLineBreaks(const ['SpatialAudioBridge'], notices);
+  });
+}
+
 void _registerShaderLicenses() {
   LicenseRegistry.addLicense(() async* {
     yield const LicenseEntryWithLineBreaks(
@@ -1169,6 +1278,17 @@ bool shouldEnterOfflineModeAfterStartupBind({required bool bindingSucceeded, req
   return !bindingSucceeded && !hasOnlineServers;
 }
 
+/// The splash's wait for the initial bind. With no OS network the wait is
+/// capped at [MediaServerTimeouts.noNetworkStartupBind] and a timeout reads
+/// as a failed bind: the bind keeps running, and
+/// [shouldEnterOfflineModeAfterStartupBind] still keeps the launch online
+/// when a server already connected.
+@visibleForTesting
+Future<bool> awaitStartupBindSettle(Future<bool> settle, {required bool hasNetwork}) {
+  if (hasNetwork) return settle;
+  return settle.timeout(MediaServerTimeouts.noNetworkStartupBind, onTimeout: () => false);
+}
+
 /// Top-level PIN prompt used by [ActiveProfileBinder] when it runs above the
 /// profile-scoped widget tree. Routes through the app-global
 /// [rootNavigatorKey] so the dialog survives profile-session remounts. Returns
@@ -1178,6 +1298,32 @@ Future<String?> _rootPinPrompt(Profile profile, {String? errorMessage}) {
   final ctx = rootNavigatorKey.currentContext;
   if (ctx == null) return Future.value(null);
   return showPinEntryDialog(ctx, profile.displayName, errorMessage: errorMessage);
+}
+
+/// Applies the profile a deep link names once the app is running, from the
+/// root navigator so the PIN dialog and the switch outlive the profile
+/// session they replace.
+class _RootDeepLinkProfileHost implements DeepLinkProfileHost {
+  const _RootDeepLinkProfileHost();
+
+  BuildContext? get _context => rootNavigatorKey.currentState?.overlay?.context;
+
+  @override
+  List<Profile> get profiles => _context?.read<ActiveProfileProvider>().profiles ?? const [];
+
+  @override
+  String? get activeProfileId => _context?.read<ActiveProfileProvider>().activeId;
+
+  @override
+  Future<bool> switchTo(Profile profile) async {
+    // Playback leaves first so its final progress report still carries the
+    // outgoing profile's token.
+    final coordinator = PlaybackCoordinator.instance;
+    if (!await coordinator.stopVideoAndExit()) await coordinator.shutdownVideo();
+    final context = _context;
+    if (context == null || !context.mounted) return false;
+    return switchProfileFromUi(context, profile);
+  }
 }
 
 class MainApp extends StatefulWidget {
@@ -1201,9 +1347,13 @@ class MainApp extends StatefulWidget {
 class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   late final MultiServerManager _serverManager;
   late final DataAggregationService _aggregationService;
+  late final LibraryEventService _libraryEventService;
   late final AppDatabase _appDatabase;
   late final DownloadManagerService _downloadManager;
   late final OfflineWatchSyncService _offlineWatchSyncService;
+  late final ConnectionRegistry _connections;
+  late final ProfileConnectionRegistry _profileConnections;
+  late final PlexHomeService _plexHomeService;
   late final AppLifecycleListener _appLifecycleListener;
   StreamSubscription<WatchStateEvent>? _watchStateSubscription;
 
@@ -1213,10 +1363,12 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   OfflineModeProvider? _connectivitySyncProvider;
   Timer? _syncDebounce;
   final Set<String> _pendingSyncKeys = <String>{};
-  bool _isAutoDeleteRunning = false;
+
+  /// The [_autoDeleteAndSync] pass in flight; exit teardown awaits it.
+  Completer<void>? _autoDeleteRun;
   bool _lastConnectivityWasWifi = false;
   bool _lastConnectivityHadNetwork = true;
-  bool _shutdownStarted = false;
+  Future<void>? _shutdownFuture;
 
   /// Last time server health probes ran from a resume event (cooldown for desktop)
   DateTime _lastResumeProbe = DateTime(0);
@@ -1234,10 +1386,15 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    _startRssWatchdog();
+    // The watchdog's first useful sample is at least 15 seconds away; install
+    // its timer only after the first app frame has completed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startRssWatchdog();
+    });
 
     _serverManager = MultiServerManager();
     _aggregationService = DataAggregationService(_serverManager);
+    _libraryEventService = LibraryEventService(_serverManager);
     _appDatabase = widget.appDatabase;
 
     PlexApiCache.initialize(_appDatabase);
@@ -1248,13 +1405,29 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
       storageService: DownloadStorageService.instance,
       clientResolver: _serverManager.resolveDownloadClient,
     );
-    _downloadManager.recoveryFuture = _downloadManager.recoverInterruptedDownloads();
+    // Keep the awaitable assigned synchronously, but do not let recovery's
+    // Drift/native work compete with SetupScreen's first frame.
+    _downloadManager.recoveryFuture = WidgetsBinding.instance.endOfFrame.then(
+      (_) => _downloadManager.recoverInterruptedDownloads(),
+    );
 
     _offlineWatchSyncService = OfflineWatchSyncService(database: _appDatabase, serverManager: _serverManager);
 
-    // Tracker singletons init once per app; per-profile hydration happens in
-    // the profile-scoped provider subtree's create callbacks.
-    unawaited(TrackerCoordinator.instance.initialize());
+    _connections = ConnectionRegistry(_appDatabase);
+    _profileConnections = ProfileConnectionRegistry(_appDatabase);
+    // Owned here rather than by its provider: exit teardown must settle it
+    // before the database closes. Hydrate the disk cache eagerly for profile
+    // resolution; live refresh starts only after MainScreen has settled the
+    // startup offline decision.
+    _plexHomeService = PlexHomeService(
+      connections: _connections,
+      profileConnections: _profileConnections,
+      storage: widget.storage,
+    );
+    unawaited(_plexHomeService.hydrate());
+
+    // The first read registers the link channel handler.
+    DeepLinkService.instance.host = const _RootDeepLinkProfileHost();
 
     _appLifecycleListener = AppLifecycleListener(
       onExitRequested: () async {
@@ -1264,10 +1437,14 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _shutdownForExit() async {
-    if (_shutdownStarted) return;
-    _shutdownStarted = true;
+  Future<void> _shutdownForExit() => _shutdownFuture ??= _runShutdownForExit().timeout(
+    const Duration(seconds: 15),
+    onTimeout: () {
+      appLogger.w('Application exit teardown exceeded its deadline');
+    },
+  );
 
+  Future<void> _runShutdownForExit() async {
     // Hide the window before anything else so the exit reads as an instant
     // close: the teardown below runs against a still-mounted tree and its
     // state churn must never be user-visible. Cmd+Q and OS-initiated exits
@@ -1282,16 +1459,29 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
       }
     }
 
+    // The player owns the backend session. Flush it while its client and
+    // native position still exist, before unrelated cleanup can delay exit.
+    try {
+      await PlaybackCoordinator.instance.shutdownVideo().timeout(const Duration(seconds: 3));
+    } catch (e, st) {
+      appLogger.w('Video shutdown did not complete before exit', error: e, stackTrace: st);
+    }
+
     _syncDebounce?.cancel();
     await _watchStateSubscription?.cancel();
     _removeConnectivitySyncListener();
     _memoryCheckTimer?.cancel();
 
+    _libraryEventService.dispose();
     _downloadManager.dispose();
     // Quitting straight from the player is a real stop: the trackers that own
     // their own watched semantics need the terminal report before the process
     // goes away. Bounded — a hung tracker must not hold the app open.
-    await TrackerCoordinator.instance.stopPlayback().timeout(const Duration(seconds: 3), onTimeout: () {});
+    try {
+      await TrackerCoordinator.instance.stopPlayback().timeout(const Duration(seconds: 3));
+    } catch (e, st) {
+      appLogger.w('Tracker shutdown did not complete before exit', error: e, stackTrace: st);
+    }
     TrackerCoordinator.instance.cancelInFlight();
 
     await _serverManager.shutdown();
@@ -1300,6 +1490,14 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
       closeArtworkHttpClientGracefully(),
     ], eagerError: false);
     await ManagedHttpClient.closeAllGracefully();
+    // Settle everything that can still query the database. A query issued
+    // after close throws from whichever timer or callback started it, and
+    // those keep firing if the process outlives this teardown (#2651, #3012).
+    await Future.wait([
+      _plexHomeService.dispose(),
+      _offlineWatchSyncService.stopBackgroundSync(),
+      ?_autoDeleteRun?.future,
+    ]);
     await _appDatabase.close();
   }
 
@@ -1310,9 +1508,11 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     _removeConnectivitySyncListener();
     _memoryCheckTimer?.cancel();
     _appLifecycleListener.dispose();
-    if (!_shutdownStarted) {
+    if (_shutdownFuture == null) {
+      _libraryEventService.dispose();
       _downloadManager.dispose();
       _serverManager.dispose();
+      unawaited(_plexHomeService.dispose());
     }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -1426,11 +1626,14 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     List<String>? targetKeys,
     bool force = false,
   }) async {
-    if (_isAutoDeleteRunning) {
+    // Exit teardown awaits the pass in flight before closing the database; a
+    // pass started after that would query a closed database (#3012).
+    if (_shutdownFuture != null) return;
+    if (_autoDeleteRun != null) {
       if (targetKeys != null) _pendingSyncKeys.addAll(targetKeys);
       return;
     }
-    _isAutoDeleteRunning = true;
+    final run = _autoDeleteRun = Completer<void>();
     try {
       await downloadProvider.refreshMetadataFromCache();
       final activeGlobalKey = VideoPlayerScreenState.activeGlobalKey;
@@ -1461,7 +1664,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         }
       }
     } finally {
-      _isAutoDeleteRunning = false;
+      _autoDeleteRun = null;
+      run.complete();
       if (_pendingSyncKeys.isNotEmpty) {
         final queuedKeys = _pendingSyncKeys.toList();
         _pendingSyncKeys.clear();
@@ -1477,6 +1681,9 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         // App came back to foreground - trigger sync check
         _offlineWatchSyncService.onAppResumed();
         unawaited(TrackerCoordinator.instance.flushWriteQueue());
+        // Re-arm the per-server library push channels torn down on pause
+        // (and any that exhausted their reconnect attempts).
+        _libraryEventService.resume();
         // Re-probe servers — mobile OS may have dropped TCP connections during doze/sleep.
         // On desktop, resumed fires on every window focus (alt-tab), so apply a cooldown
         // to avoid piling up network probes from rapid alt-tabbing.
@@ -1487,14 +1694,23 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         if (now.difference(_lastResumeProbe) >= cooldown) {
           _lastResumeProbe = now;
           // Await health check before reconnecting so stale "online" servers
-          // get marked offline and included in the reconnection sweep.
+          // get marked offline and included in the reconnection sweep. Servers
+          // that stayed online but were failed over onto a remote endpoint
+          // while local ones exist get re-raced: a same-interface sleep/wake
+          // never fires the connectivity event that would otherwise do it.
           unawaited(() async {
             await _serverManager.checkServerHealth();
             await _serverManager.reconnectOfflineServers();
+            // A server woken by that probe may answer seconds later (#3075).
+            _serverManager.scheduleOfflineReconnectRetries();
+            await _serverManager.reoptimizeDemotedServers(reason: 'resume');
           }());
         }
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
+        // Backgrounded: drop the library push sockets — they are
+        // foreground-only, and the stale-resume refresh covers the gap.
+        _libraryEventService.suspend();
         // Database is session-scoped and must survive suspend/resume.
         // Closing here would kill the Drift isolate channel while services
         // (sync, downloads, cache) still hold references to the executor.
@@ -1531,24 +1747,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         Provider<SettingsService>.value(value: widget.settings),
         Provider<StorageService>.value(value: widget.storage),
         Provider<AppDatabase>.value(value: _appDatabase),
-        Provider<ConnectionRegistry>(create: (_) => ConnectionRegistry(_appDatabase)),
+        Provider<ConnectionRegistry>.value(value: _connections),
         Provider<ProfileRegistry>(create: (_) => ProfileRegistry(_appDatabase)),
-        Provider<ProfileConnectionRegistry>(create: (_) => ProfileConnectionRegistry(_appDatabase)),
-        Provider<PlexHomeService>(
-          create: (context) {
-            // start() resolves StorageService internally — the singleton was
-            // already initialised eagerly during boot, so the await is a
-            // microtask hop in practice.
-            final service = PlexHomeService(
-              connections: context.read<ConnectionRegistry>(),
-              profileConnections: context.read<ProfileConnectionRegistry>(),
-              storage: context.read<StorageService>(),
-            );
-            unawaited(service.start());
-            return service;
-          },
-          dispose: (_, s) => s.dispose(),
-        ),
+        Provider<ProfileConnectionRegistry>.value(value: _profileConnections),
+        Provider<PlexHomeService>.value(value: _plexHomeService),
         ChangeNotifierProvider<ActiveProfileProvider>(
           create: (context) {
             final provider = ActiveProfileProvider(
@@ -1588,9 +1790,9 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         // refresh + Jellyfin client creation. Hoisted out of MainScreen so
         // the splash can await its first settle — without this, MainScreen
         // mounts (and discover/libraries query) before any client exists.
-        // It is intentionally not auto-started here: SetupScreen first checks
-        // whether startup should go straight offline, otherwise the binder's
-        // microtask can begin network work before the offline decision lands.
+        // It is intentionally not auto-started here: SetupScreen starts it
+        // once the active profile is hydrated and the OS connectivity check
+        // has chosen the initial bind's PIN policy.
         Provider<ActiveProfileBinder>(
           lazy: false,
           create: (context) {
@@ -1602,7 +1804,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
               serverManager: _serverManager,
               multiServerProvider: context.read<MultiServerProvider>(),
               pinPrompt: _rootPinPrompt,
-              shouldDeferInitialBind: (_) async {
+              shouldDeferInitialBind: (profile) async {
+                // A launch link that names another profile replaces this bind.
+                final linkProfileId = DeepLinkService.instance.startupProfileId;
+                if (linkProfileId != null) return profile.id != linkProfileId;
                 final settings = await SettingsService.getInstance();
                 return activeProfile.requiresSelectionOnOpen(settings);
               },
@@ -1683,23 +1888,50 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
           ),
           update: (_, syncService, downloadProvider, previous) => previous!,
         ),
-        ChangeNotifierProxyProvider2<ActiveProfileProvider, ConnectionRegistry, UserProfileProvider>(
-          create: (context) => UserProfileProvider(storageService: context.read<StorageService>()),
+        // Account preferences (server-stored: Jellyfin UserConfiguration,
+        // plex.tv user profile) live above the profile session so a write
+        // survives navigation, and so a profile switch clears the cache in one
+        // place. The repository is exposed separately because UI reads it
+        // directly; the controller owns and disposes it.
+        ChangeNotifierProxyProvider2<ActiveProfileProvider, ConnectionRegistry, AccountPreferencesController>(
+          create: (_) => AccountPreferencesController(),
           update: (context, activeProfile, connections, previous) {
-            final provider = previous!;
-            provider.attach(
+            final controller = previous!;
+            controller.attach(
               connections: connections,
-              activeProfile: activeProfile,
               profileConnections: context.read<ProfileConnectionRegistry>(),
+              activeProfile: activeProfile,
               serverManager: context.read<MultiServerProvider>().serverManager,
             );
-            return provider;
+            return controller;
           },
         ),
-        ChangeNotifierProvider(create: (context) => ThemeProvider()),
+        ProxyProvider<AccountPreferencesController, AccountPreferencesRepository>(
+          update: (_, controller, _) => controller.repository,
+        ),
+        // App-global: a Supporter purchase belongs to the store account on this
+        // device, not to a profile.
+        ChangeNotifierProvider(
+          create: (context) {
+            final supporter = SupporterService();
+            unawaited(supporter.init());
+            return supporter;
+          },
+        ),
+        ChangeNotifierProvider(create: (context) => ThemeProvider(supporter: context.read<SupporterService>())),
         // Shader presets are app-global — deliberately outside the
         // profile-scoped session in ProfileSessionScreen.
         ChangeNotifierProvider(create: (context) => ShaderProvider()),
+        // Created eagerly: it must be listening when a Supporter refund is
+        // confirmed, so the default app icon comes back even with Settings closed.
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (context) {
+            final appIcons = AppIconService(supporter: context.read<SupporterService>());
+            unawaited(appIcons.refresh());
+            return appIcons;
+          },
+        ),
       ],
       child: _AppShell(databaseRecoveryOutcome: widget.databaseRecoveryOutcome),
     );
@@ -1740,6 +1972,12 @@ class _AppShell extends StatelessWidget {
                   child: MaterialApp(
                     title: t.app.title,
                     debugShowCheckedModeBanner: false,
+                    // The app language, not Flutter's en-US default: every
+                    // Text inherits it as the locale that selects CJK glyph
+                    // forms, and Material's own strings follow it.
+                    locale: TranslationProvider.of(context).locale.localizationsLocale,
+                    supportedLocales: supportedLocalizationsLocales,
+                    localizationsDelegates: GlobalMaterialLocalizations.delegates,
                     theme: themeProvider.lightTheme,
                     darkTheme: themeProvider.darkTheme,
                     themeMode: themeProvider.materialThemeMode,
@@ -1760,7 +1998,14 @@ class _AppShell extends StatelessWidget {
                       const SingleActivator(LogicalKeyboardKey.browserBack): const DismissIntent(),
                       const SingleActivator(LogicalKeyboardKey.gameButtonB): const DismissIntent(),
                     },
-                    builder: (context, child) => rootShell(child),
+                    builder: (context, child) {
+                      final shell = rootShell(child);
+                      if (!agentControlEnabled) return shell;
+                      return AgentControlScope(
+                        commandContext: () => rootNavigatorKey.currentState?.overlay?.context,
+                        child: shell,
+                      );
+                    },
                   ),
                 ),
               );
@@ -1779,10 +2024,14 @@ class _AppShell extends StatelessWidget {
 /// below would leave global snackbars at the car's native density while the rest of the
 /// interface grew.
 Widget rootShell(Widget? child) {
-  return FormFactorScale(
-    child: ScaffoldMessenger(
-      key: rootScaffoldMessengerKey,
-      child: Scaffold(backgroundColor: Colors.transparent, body: child),
+  return AppSystemUiStyle(
+    child: IphoneDuoScope(
+      child: FormFactorScale(
+        child: ScaffoldMessenger(
+          key: rootScaffoldMessengerKey,
+          child: Scaffold(backgroundColor: Colors.transparent, body: child),
+        ),
+      ),
     ),
   );
 }
@@ -1809,9 +2058,15 @@ class FormFactorScale extends StatelessWidget {
     }
     if (!PlatformDetector.isAutomotive()) return child;
 
+    // Car system bars can sit on the left or right, are opaque, and may be
+    // impossible to hide (OEM policy). Nothing is worth drawing under them,
+    // and the mobile screens only honour top/bottom insets, so consume the
+    // horizontal ones here, once, for every route (car app quality AR-1).
+    // Inside the scaled MediaQuery so the SafeArea reads the scaled padding.
+    final insetChild = SafeArea(top: false, bottom: false, child: child);
     return SettingValueBuilder<double>(
       pref: SettingsService.automotiveUiScale,
-      builder: (context, scale, _) => _scaledSurface(child: child, scale: scale, zeroInsets: false),
+      builder: (context, scale, _) => _scaledSurface(child: insetChild, scale: scale, zeroInsets: false),
     );
   }
 
@@ -1892,29 +2147,28 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
   void initState() {
     super.initState();
     _loadSavedCredentials();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
     // The app's first screen: undo any orientation lock a previous run's
-    // full-screen player left behind, and re-apply it whenever the form
-    // factor signals (Theme.platform / MediaQuery size) change.
-    OrientationHelper.restoreDefaultOrientations(context);
+    // full-screen player left behind.
+    unawaited(OrientationHelper.restoreDefaultOrientations());
   }
 
   void _setStatus(String message) {
     setStateIfMounted(() => _statusMessage = message);
   }
 
-  Future<void> _enterOfflineMode() async {
+  Future<void> _enterOfflineMode({bool initialPromptHandled = false}) async {
     if (_enteringOffline) return;
     _enteringOffline = true;
     _setStatus(t.common.startingOfflineMode);
     await context.read<DownloadProvider>().ensureInitialized();
     if (!mounted) return;
     AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.mainScreen);
-    unawaited(Navigator.pushReplacement(context, fadeRoute(const ProfileSessionScreen(isOfflineMode: true))));
+    unawaited(
+      Navigator.pushReplacement(
+        context,
+        fadeRoute(ProfileSessionScreen(isOfflineMode: true, initialPromptHandled: initialPromptHandled)),
+      ),
+    );
   }
 
   Future<void> _loadSavedCredentials() async {
@@ -1963,6 +2217,7 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
           connectionRegistry: connRegistry,
           serverRegistry: registry,
           profileRegistry: profileRegistry,
+          plexHome: context.read<PlexHomeService>(),
         );
         await bootstrap.run();
         final pruned = await ProfileConnectionCleanup(
@@ -1984,20 +2239,12 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
       }
     }
 
-    // Check network connectivity early to fast-path airplane mode.
-    // Timeout guards against connectivity_plus hanging on some Android TV devices after force-close.
-    bool hasNetwork;
+    // OS connectivity only bounds how long the splash waits for the bind
+    // below. It never skips connecting: `none` means "no internet-capable
+    // adapter", and a loopback or LAN-without-WAN server is still reachable
+    // (#2505).
     unawaited(Sentry.addBreadcrumb(Breadcrumb(message: 'Checking network connectivity', category: 'setup')));
-    try {
-      final connectivityResult = await Connectivity().checkConnectivity().timeout(
-        const Duration(seconds: 3),
-        onTimeout: () => [ConnectivityResult.other],
-      );
-      hasNetwork = !connectivityResult.contains(ConnectivityResult.none);
-    } catch (e) {
-      // connectivity_plus throws DBusServiceUnknownException on Linux without NetworkManager
-      hasNetwork = true;
-    }
+    final hasNetwork = !(await ConnectivityProbe.check()).contains(ConnectivityResult.none);
 
     unawaited(
       Sentry.addBreadcrumb(Breadcrumb(message: 'Network check done: hasNetwork=$hasNetwork', category: 'setup')),
@@ -2037,12 +2284,6 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
 
     if (!mounted) return;
 
-    // No network — skip connection attempts and go straight to offline mode
-    if (!hasNetwork) {
-      await _enterOfflineMode();
-      return;
-    }
-
     if (mounted) {
       setState(() {
         for (final conn in allConnections) {
@@ -2072,7 +2313,7 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
     // Snapshot Provider refs before further awaits.
     final activeProfile = context.read<ActiveProfileProvider>();
     // The Provider is `lazy: false` so the binder is constructed already, but
-    // SetupScreen starts it only after the offline fast path has been ruled out.
+    // SetupScreen starts it only after the active profile has been hydrated.
     final binder = context.read<ActiveProfileBinder>();
     final downloadProvider = context.read<DownloadProvider>();
 
@@ -2093,59 +2334,87 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
     // checkmarks fill in even while the user is choosing a profile.
     _bindServerStatusListener();
 
-    // Start only after network/offline startup has been decided and the
-    // active profile snapshot is hydrated. This prevents an eager binder
-    // microtask from racing the no-network/manual-offline fast path.
-    AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.bindingStarted);
-    binder.start();
-
-    // If "prompt for profile on launch" is on (or no profile is selected
-    // yet), surface the picker BEFORE waiting for the previously-active
-    // profile's bind to settle — otherwise the user sees the splash fully
-    // connect before the prompt arrives. The picker's own `_switchTo` calls
-    // `awaitBindingSettle` after activation, so by the time it pops, the
-    // chosen profile's bind is settled.
-    final settings = await SettingsService.getInstance();
+    // A launch link that names a profile chooses it, in place of both the
+    // previously active profile (the binder defers that bind, see
+    // `shouldDeferInitialBind`) and the profile picker. A protected profile
+    // still asks for its PIN; backing out drops the link and, since nothing
+    // is bound, shows the picker.
+    final deepLinks = DeepLinkService.instance;
+    await deepLinks.fetchInitialLink();
     if (!mounted) return;
-    final hasNoActive = activeProfile.active == null && activeProfile.profiles.isNotEmpty;
-    final shouldPrompt = hasNoActive || activeProfile.requiresSelectionOnOpen(settings);
+    final linkProfile = deepLinks.claimStartupProfile(activeProfile.profiles);
+    final linkSwitches = linkProfile != null && linkProfile.id != activeProfile.activeId;
+    var linkApplied = linkProfile != null && !linkSwitches;
+    try {
+      // Start only after the active profile snapshot is hydrated. Without a
+      // network the initial bind stays PIN-free: plex.tv cannot verify a PIN,
+      // and the capped wait below would navigate out from under the dialog.
+      AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.bindingStarted);
+      binder.start(allowInitialPinPrompt: hasNetwork);
 
-    var bindingSucceeded = activeProfile.lastBindingSucceeded;
-    if (shouldPrompt) {
-      await Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const ProfileSwitchScreen(requireSelection: true)));
+      if (linkSwitches) {
+        // Waits for the profile's bind, like the picker's switch.
+        linkApplied = await switchProfileFromUi(context, linkProfile);
+        if (!mounted) return;
+      }
+
+      // If "prompt for profile on launch" is on (or no profile is selected
+      // yet), surface the picker BEFORE waiting for the previously-active
+      // profile's bind to settle — otherwise the user sees the splash fully
+      // connect before the prompt arrives. The picker's own `_switchTo` calls
+      // `awaitBindingSettle` after activation, so by the time it pops, the
+      // chosen profile's bind is settled.
+      final settings = await SettingsService.getInstance();
       if (!mounted) return;
-      bindingSucceeded = activeProfile.active != null && activeProfile.lastBindingSucceeded;
-    } else {
-      // Now wait for the binder to settle. This is the media-server client
-      // race: per-server status flips on the splash list as each client comes
-      // online, and we don't push MainScreen until they're all done (success
-      // or fail). Eliminates the "Failed to load discover content: No servers
-      // available" race the old eager-navigate flow caused.
-      bindingSucceeded = await activeProfile.awaitBindingSettle();
+      final hasNoActive = activeProfile.active == null && activeProfile.profiles.isNotEmpty;
+      final shouldPrompt =
+          !linkApplied && (linkSwitches || hasNoActive || activeProfile.requiresSelectionOnOpen(settings));
+
+      var bindingSucceeded = activeProfile.lastBindingSucceeded;
+      if (shouldPrompt) {
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const ProfileSwitchScreen(requireSelection: true)));
+        if (!mounted) return;
+        bindingSucceeded = activeProfile.active != null && activeProfile.lastBindingSucceeded;
+      } else if (!linkSwitches) {
+        // Now wait for the binder to settle. This is the media-server client
+        // race: per-server status flips on the splash list as each client comes
+        // online, and we don't push MainScreen until they're all done (success
+        // or fail). Eliminates the "Failed to load discover content: No servers
+        // available" race the old eager-navigate flow caused. Without a network
+        // the wait is capped so airplane mode reaches the offline shell fast.
+        bindingSucceeded = await awaitStartupBindSettle(activeProfile.awaitBindingSettle(), hasNetwork: hasNetwork);
+        if (!mounted) return;
+      }
+      AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.bindingSettled);
+
+      if (shouldEnterOfflineModeAfterStartupBind(
+        bindingSucceeded: bindingSucceeded,
+        hasOnlineServers: _serverManagerFromContext().onlineServerIds.isNotEmpty,
+      )) {
+        appLogger.w('Setup: no servers online after startup bind; starting offline mode');
+        await _enterOfflineMode(initialPromptHandled: linkApplied);
+        return;
+      }
+
+      // Repopulate metadata for downloaded items now that per-backend caches
+      // are resolvable (the Connections row + live MediaBrowser client are in
+      // place). Without this the downloads list and sync-rule titles render
+      // empty until something forces a later refresh.
+      await downloadProvider.refreshMetadataFromCache();
       if (!mounted) return;
+
+      AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.mainScreen);
+      unawaited(
+        Navigator.pushReplacement(
+          context,
+          fadeRoute(ProfileSessionScreen(initialPromptHandled: shouldPrompt || linkApplied)),
+        ),
+      );
+    } finally {
+      deepLinks.settleStartupProfile(applied: linkApplied);
     }
-    AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.bindingSettled);
-
-    if (shouldEnterOfflineModeAfterStartupBind(
-      bindingSucceeded: bindingSucceeded,
-      hasOnlineServers: _serverManagerFromContext().onlineServerIds.isNotEmpty,
-    )) {
-      appLogger.w('Setup: no servers online after startup bind; starting offline mode');
-      await _enterOfflineMode();
-      return;
-    }
-
-    // Repopulate metadata for downloaded items now that per-backend caches
-    // are resolvable (the Connections row + live MediaBrowser client are in
-    // place). Without this the downloads list and sync-rule titles render
-    // empty until something forces a later refresh.
-    await downloadProvider.refreshMetadataFromCache();
-    if (!mounted) return;
-
-    AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.mainScreen);
-    unawaited(Navigator.pushReplacement(context, fadeRoute(ProfileSessionScreen(initialPromptHandled: shouldPrompt))));
   }
 
   /// Wire per-server status updates from [MultiServerManager] into the
@@ -2210,7 +2479,6 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
     if (_serverStatus.isEmpty) return const SizedBox.shrink();
     final textTheme = Theme.of(context).textTheme;
     final dimColor = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5);
-    const coralColor = Color(0xFFE5A00D);
     const successColor = Color(0xFF4CAF50);
     const failColor = Color(0xFFEF5350);
 
@@ -2220,11 +2488,7 @@ class _SetupScreenState extends State<SetupScreen> with MountedSetStateMixin {
         final (name, connected) = entry.value;
         final Widget statusIcon;
         if (connected == null) {
-          statusIcon = const SizedBox(
-            width: 12,
-            height: 12,
-            child: CircularProgressIndicator(strokeWidth: 1.5, color: coralColor),
-          );
+          statusIcon = AppIcon(Symbols.circle_rounded, size: 10, color: dimColor);
         } else if (connected) {
           statusIcon = const AppIcon(Symbols.check_circle_rounded, size: 14, color: successColor);
         } else {

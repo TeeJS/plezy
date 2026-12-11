@@ -15,6 +15,7 @@ import '../../utils/snackbar_helper.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/dialog_action_button.dart';
 import '../../widgets/focusable_list_tile.dart';
+import '../../widgets/scroll_ink_boundary.dart';
 import '../../widgets/tv_color_picker.dart';
 import '../../widgets/tv_number_spinner.dart';
 
@@ -23,6 +24,12 @@ String themeModeLabel(settings.ThemeMode mode) => switch (mode) {
   settings.ThemeMode.light => t.settings.lightTheme,
   settings.ThemeMode.dark => t.settings.darkTheme,
   settings.ThemeMode.oled => t.settings.oledTheme,
+  settings.ThemeMode.ember => t.settings.emberTheme,
+  settings.ThemeMode.glacier => t.settings.glacierTheme,
+  settings.ThemeMode.forest => t.settings.forestTheme,
+  settings.ThemeMode.plum => t.settings.plumTheme,
+  settings.ThemeMode.paper => t.settings.paperTheme,
+  settings.ThemeMode.custom => t.themeEditor.custom,
 };
 
 /// Model for option selection dialogs.
@@ -82,6 +89,19 @@ Future<T?> guardSettingsOperation<T, E extends Object>(
   }
 }
 
+/// Closes the dialog [dialogContext] belongs to with [result], only while that
+/// dialog is the top route.
+///
+/// `Navigator.pop` removes whatever is topmost. A select or cancel reaching a
+/// dialog that another dialog now covers, or one already closing, would close
+/// that other route — with this dialog's result (#3197: a covered language
+/// picker's choice was handed to the tab picker above it). Such input is stale
+/// and is dropped.
+void _popDialogIfCurrent<T>(BuildContext dialogContext, [T? result]) {
+  if (!(ModalRoute.isCurrentOf(dialogContext) ?? false)) return;
+  Navigator.pop<T>(dialogContext, result);
+}
+
 void _showSettingsInputDialog({
   required BuildContext context,
   required String title,
@@ -134,7 +154,7 @@ class _SettingsInputDialogState extends State<_SettingsInputDialog> {
   Future<void> _save() async {
     try {
       final shouldClose = await widget.onSave(context);
-      if (shouldClose && mounted) Navigator.pop(context);
+      if (shouldClose && mounted) _popDialogIfCurrent(context);
     } on PlatformException catch (error, stackTrace) {
       if (!mounted) return;
       showSettingsFailure(context, operation: 'Settings input save', error: error, stackTrace: stackTrace);
@@ -151,7 +171,7 @@ class _SettingsInputDialogState extends State<_SettingsInputDialog> {
       content: widget.contentBuilder(context, context, setState, _saveFocusNode),
       actions: [
         ...?widget.leadingActionsBuilder?.call(context, setState),
-        DialogActionButton(onPressed: () => Navigator.pop(context), label: t.common.cancel),
+        DialogActionButton(onPressed: () => _popDialogIfCurrent(context), label: t.common.cancel),
         DialogActionButton(focusNode: _saveFocusNode, onPressed: _save, label: t.common.save),
       ],
     );
@@ -160,39 +180,101 @@ class _SettingsInputDialogState extends State<_SettingsInputDialog> {
 
 /// Shows a selection dialog with focusable rows for dpad/keyboard navigation.
 /// Used for settings with 5+ options (language, buffer size, etc.).
-Future<T?> showSelectionDialog<T>({
+///
+/// Returns the picked option, or null when the dialog was dismissed — the
+/// wrapper keeps a picked null *value* (e.g. a "same as default" option)
+/// distinguishable from dismissal.
+Future<DialogOption<T>?> showSelectionDialog<T>({
   required BuildContext context,
   required String title,
   required List<DialogOption<T>> options,
   required T currentValue,
 }) {
   final focusFirstItem = InputModeTracker.isKeyboardMode(context, listen: false);
-  return showScopedDialog<T>(
+  return showScopedDialog<DialogOption<T>>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(title),
       contentPadding: const EdgeInsets.only(top: 12, bottom: 24),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: options.map((option) {
-            final selected = option.value == currentValue;
-            return FocusableListTile(
-              key: ValueKey(option.value),
-              leading: AppIcon(
-                selected ? Symbols.radio_button_checked_rounded : Symbols.radio_button_unchecked_rounded,
-                color: selected ? Theme.of(dialogContext).colorScheme.primary : null,
-              ),
-              title: Text(option.title),
-              subtitle: option.subtitle != null ? Text(option.subtitle!) : null,
-              selected: selected,
-              autofocus: focusFirstItem && selected,
-              onTap: () => Navigator.pop(dialogContext, option.value),
-            );
-          }).toList(),
+      content: ScrollInkBoundary(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            children: options.map((option) {
+              final selected = option.value == currentValue;
+              return FocusableListTile(
+                key: ValueKey(option.value),
+                leading: AppIcon(
+                  selected ? Symbols.radio_button_checked_rounded : Symbols.radio_button_unchecked_rounded,
+                  color: selected ? Theme.of(dialogContext).colorScheme.primary : null,
+                ),
+                title: Text(option.title),
+                subtitle: option.subtitle != null ? Text(option.subtitle!) : null,
+                selected: selected,
+                autofocus: focusFirstItem && selected,
+                onTap: () => _popDialogIfCurrent(dialogContext, option),
+              );
+            }).toList(),
+          ),
         ),
       ),
     ),
+  );
+}
+
+/// Shows a checkbox dialog with focusable rows and Save/Cancel. [onSave]
+/// receives the checked values in [options] order. Values in [locked] render
+/// checked and disabled, so D-pad traversal skips them.
+void showChecklistDialog<T>({
+  required BuildContext context,
+  required String title,
+  required List<DialogOption<T>> options,
+  required Set<T> checked,
+  Set<T> locked = const {},
+  required Future<void> Function(List<T> checked) onSave,
+}) {
+  final current = {...checked, ...locked};
+  final focusFirstItem = InputModeTracker.isKeyboardMode(context, listen: false);
+  final firstEditable = options.where((option) => !locked.contains(option.value)).firstOrNull?.value;
+
+  _showSettingsInputDialog(
+    context: context,
+    title: title,
+    contentBuilder: (_, _, setDialogState, _) => ScrollInkBoundary(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            for (final option in options)
+              FocusableCheckboxListTile(
+                key: ValueKey(option.value),
+                value: current.contains(option.value),
+                onChanged: locked.contains(option.value)
+                    ? null
+                    : (value) => setDialogState(() {
+                        if (value ?? false) {
+                          current.add(option.value);
+                        } else {
+                          current.remove(option.value);
+                        }
+                      }),
+                title: Text(option.title),
+                subtitle: option.subtitle != null ? Text(option.subtitle!) : null,
+                autofocus: focusFirstItem && option.value == firstEditable,
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+              ),
+          ],
+        ),
+      ),
+    ),
+    onSave: (_) async {
+      await onSave([
+        for (final option in options)
+          if (current.contains(option.value)) option.value,
+      ]);
+      return true;
+    },
   );
 }
 
@@ -265,7 +347,7 @@ void _showNumericInputDialogTV({
               });
             },
             onConfirm: () => saveFocusNode.requestFocus(),
-            onCancel: () => Navigator.pop(dialogContext),
+            onCancel: () => _popDialogIfCurrent(dialogContext),
           ),
           const SizedBox(height: 8),
           Text(
@@ -444,10 +526,19 @@ void showRegexInputDialog({
   final controller = TextEditingController(text: currentValue);
   String? errorText;
 
+  // A blank pattern compiles but matches every chapter title, so it is
+  // rejected like uncompilable input; "Reset to default" is the intentional
+  // way to clear the setting.
+  String? validationError(String value) =>
+      settings.SettingsService.isValidSkipPattern(value) ? null : t.settings.invalidRegex;
+
+  StateSetter? dialogState;
+
   _showSettingsInputDialog(
     context: context,
     title: title,
     contentBuilder: (_, _, setDialogState, saveFocusNode) {
+      dialogState = setDialogState;
       return FocusableTextField(
         controller: controller,
         decoration: InputDecoration(labelText: t.settings.regex, errorText: errorText),
@@ -455,14 +546,7 @@ void showRegexInputDialog({
         textInputAction: TextInputAction.done,
         onEditingComplete: () => saveFocusNode.requestFocus(),
         onChanged: (value) {
-          setDialogState(() {
-            try {
-              RegExp(value, caseSensitive: false);
-              errorText = null;
-            } catch (_) {
-              errorText = t.settings.invalidRegex;
-            }
-          });
+          setDialogState(() => errorText = validationError(value));
         },
       );
     },
@@ -476,7 +560,13 @@ void showRegexInputDialog({
       ),
     ],
     onSave: (_) async {
-      if (errorText != null) return false;
+      // Save is the persistence boundary: re-validate here so an
+      // already-persisted blank value cannot be saved back untouched.
+      final error = validationError(controller.text);
+      if (error != null) {
+        dialogState?.call(() => errorText = error);
+        return false;
+      }
       await onSave(controller.text);
       return true;
     },

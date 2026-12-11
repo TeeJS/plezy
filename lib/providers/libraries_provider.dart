@@ -1,11 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../i18n/strings.g.dart';
 import '../media/media_item.dart';
+import '../media/library_change_event.dart';
 import '../media/media_library.dart';
 import '../mixins/disposable_change_notifier_mixin.dart';
 import '../services/data_aggregation_service.dart';
 import '../services/storage_service.dart';
 import '../utils/app_logger.dart';
+import '../utils/error_message_utils.dart';
+import '../utils/global_key_utils.dart';
+import '../utils/library_content_notifier.dart';
 import '../utils/coalesced_load_coordinator.dart';
 import 'multi_server_provider.dart';
 
@@ -25,6 +32,9 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
     // or restart. Removed in [dispose] so a profile switch can't leave a
     // stale listener on the app-global provider.
     _multiServer?.addOnlineServersListener(syncToOnlineServers);
+    // Server push events mark affected libraries stale; tabs consume the
+    // epoch when they are next shown. Cancelled in [dispose].
+    _libraryEventSubscription = LibraryContentNotifier().stream.listen(_onLibraryContentChanged);
   }
 
   static bool _neverBinding() => false;
@@ -57,7 +67,6 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
   /// Unmodifiable list of all libraries (ordered)
   List<MediaLibrary> get libraries => List.unmodifiable(_libraries);
 
-  /// Whether libraries are currently being loaded
   bool get isLoading => _loadState == LibrariesLoadState.loading;
 
   /// Whether libraries have been loaded at least once
@@ -68,11 +77,62 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
   @visibleForTesting
   LibrariesLoadState get loadState => _loadState;
 
-  /// Error message if loading failed
+  /// Localized, user-safe message for a failed load, shown by the Libraries
+  /// screen in place of the library list.
   String? get errorMessage => _errorMessage;
 
   /// Whether libraries are available
   bool get hasLibraries => _libraries.isNotEmpty;
+
+  /// Per-library content epochs, bumped when a server push reports that a
+  /// library's content changed (#1646). A tab records the epoch it loaded
+  /// under and reloads when it is next shown with a newer one — staleness is
+  /// consumed lazily, so a push never live-reloads a grid the user is
+  /// scrolled into. Deliberately does not notify listeners: bumping is
+  /// bookkeeping, not a UI change.
+  final Map<String, int> _contentEpochByGlobalKey = {};
+  StreamSubscription<LibraryChangeEvent>? _libraryEventSubscription;
+
+  /// The current content epoch for the library with [globalKey]; 0 until a
+  /// push event first marks it.
+  int libraryContentEpoch(String globalKey) => _contentEpochByGlobalKey[globalKey] ?? 0;
+
+  void _onLibraryContentChanged(LibraryChangeEvent event) {
+    if (isDisposed || !event.hasChanges) return;
+    // Resolved once per event, not per library: the loop below is the only
+    // hot consumer and resolution walks the named ids.
+    final coversServer = _eventCoversServer(event);
+    for (final library in _libraries) {
+      if (library.serverId != event.serverId.value) continue;
+      if (!coversServer && !event.libraryIds.contains(library.id)) continue;
+      _contentEpochByGlobalKey[library.globalKey] = (_contentEpochByGlobalKey[library.globalKey] ?? 0) + 1;
+    }
+  }
+
+  /// Single matcher for push events, shared with the visible tab's live pass
+  /// so epoch marking and live refreshes always agree (#1646). An event with
+  /// no library ids targets the whole server; so does one naming any id that
+  /// matches no loaded library on that server (a brand-new library, or a
+  /// backend id the app never sees as a library — Jellyfin reports physical
+  /// collection folders, and a grouped view's folders never appear as its
+  /// id). Partial resolution widens rather than narrows: the unresolved ids
+  /// may belong to any loaded library, so every one of them is marked
+  /// alongside the exact matches. Only a fully resolved id set stays precise.
+  bool eventTargetsLibrary(LibraryChangeEvent event, MediaLibrary library) {
+    if (library.serverId == null || library.serverId != event.serverId.value) return false;
+    return event.libraryIds.contains(library.id) || _eventCoversServer(event);
+  }
+
+  /// Whether [event] must be read as touching every loaded library on its
+  /// server: unidentified scope, or a named id that resolves to nothing.
+  bool _eventCoversServer(LibraryChangeEvent event) {
+    if (event.targetsWholeServer) return true;
+    _ensureLookups();
+    for (final id in event.libraryIds) {
+      if (!_byGlobalKey.containsKey(buildGlobalKey(event.serverId, id))) return true;
+    }
+    return false;
+  }
 
   /// Derived lookups, keyed on the identity of [_libraries]: every mutation
   /// reassigns the list, so an identical source means the maps are current.
@@ -179,11 +239,22 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
     try {
       final result = await _aggregationService!.getMediaLibrariesFromAllServers(serverIds: ids);
       if (isDisposed) return;
+      // A pass in which zero servers succeeded is never authoritative: keep
+      // the current list and leave every id un-loaded so the next status
+      // emission retries the whole delta.
+      final succeeded = result.succeededServerIds;
+      if (succeeded.isEmpty) {
+        appLogger.w('LibrariesProvider: delta load failed on all of $ids; keeping previous libraries');
+        return;
+      }
       final fresh = result.libraries;
 
+      // Replace only the entries of servers that actually succeeded. A failed
+      // server keeps its retained libraries and stays out of _loadedServerIds,
+      // so it is refetched instead of wiped.
       final merged = [
         for (final lib in _libraries)
-          if (!ids.contains(lib.serverId)) lib,
+          if (!succeeded.contains(lib.serverId)) lib,
         ...fresh,
       ];
       var storage = _storageService;
@@ -195,7 +266,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       _libraries = _applyLibraryOrder(merged, storage.getLibraryOrder());
       // Union *succeeded* ids only, so a server whose fetch failed is retried
       // on the next status emission instead of being cached as loaded.
-      _loadedServerIds = {..._loadedServerIds, ...result.succeededServerIds};
+      _loadedServerIds = {..._loadedServerIds, ...succeeded};
 
       appLogger.i('LibrariesProvider: merged ${fresh.length} libraries from $ids');
       safeNotifyListeners();
@@ -262,9 +333,29 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
         _storageService = storage;
       }
       final savedOrder = storage.getLibraryOrder();
-      final orderedLibraries = _applyLibraryOrder(result.libraries, savedOrder);
 
-      _libraries = orderedLibraries;
+      // Partial-failure rule: a pass is authoritative only for the servers
+      // that actually responded. On an in-place refresh where some servers
+      // failed or were aborted mid-request, mirror _loadDelta's merge — keep
+      // the prior entries of the unreachable servers and replace only the
+      // succeeded servers' entries (including an authoritative empty) —
+      // instead of replacing wholesale, which would blank a server that
+      // merely timed out. Servers absent from the pass entirely (removed
+      // servers) still drop, and _loadedServerIds below excludes the kept
+      // ones so they are refetched rather than cached as loaded.
+      var libraries = result.libraries;
+      if (reloadInPlace) {
+        final unreachable = {...result.failedServerIds, ...result.cancelledServerIds};
+        if (unreachable.isNotEmpty) {
+          libraries = [
+            for (final lib in _libraries)
+              if (unreachable.contains(lib.serverId)) lib,
+            ...result.libraries,
+          ];
+        }
+      }
+
+      _libraries = _applyLibraryOrder(libraries, savedOrder);
       // Track which servers actually responded so [syncToOnlineServers] can tell
       // a genuinely new server from one already covered. Keyed on fetch success
       // (not on which servers returned libraries) so a zero-library server still
@@ -284,7 +375,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       // emission re-drives the sync.
       if (reloadInPlace) return;
       _loadState = LibrariesLoadState.error;
-      _errorMessage = e.toString();
+      _errorMessage = localizedLoadErrorText(e, context: t.libraries.title);
       safeNotifyListeners();
     }
   }
@@ -300,11 +391,13 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
   }
 
   /// Update the library order and persist it.
-  Future<void> updateLibraryOrder(List<MediaLibrary> orderedLibraries) async {
+  Future<void> updateLibraryOrder(
+    List<MediaLibrary> orderedLibraries, {
+    String? profileId,
+    void Function()? checkCurrent,
+  }) async {
     if (isDisposed) return;
-    _libraries = List.from(orderedLibraries);
-    safeNotifyListeners();
-
+    final previousLibraries = _libraries;
     // Save the new order
     var storage = _storageService;
     if (storage == null) {
@@ -313,10 +406,16 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       _storageService = storage;
     }
     if (isDisposed) return;
+    checkCurrent?.call();
     final libraryKeys = orderedLibraries.map((lib) => lib.globalKey).toList();
-    await storage.saveLibraryOrder(libraryKeys);
+    await storage.saveLibraryOrder(libraryKeys, profileId: profileId);
 
     if (isDisposed) return;
+    checkCurrent?.call();
+    _libraries = identical(_libraries, previousLibraries)
+        ? List.from(orderedLibraries)
+        : _applyLibraryOrder(_libraries, libraryKeys);
+    safeNotifyListeners();
     appLogger.d('LibrariesProvider: Updated library order');
   }
 
@@ -335,6 +434,8 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
   @override
   void dispose() {
     _multiServer?.removeOnlineServersListener(syncToOnlineServers);
+    _libraryEventSubscription?.cancel();
+    _libraryEventSubscription = null;
     _loadCoordinator.dispose();
     super.dispose();
   }

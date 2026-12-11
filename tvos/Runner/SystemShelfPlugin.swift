@@ -272,14 +272,14 @@ import TVServices
     static let tokenKeychainService = "com.edde746.plezy.systemshelf.tokens"
     static let artworkDirectoryName = "SystemShelfArtwork"
     private static let maxItems = 20
+    /// English fallback for caches written before the localized title existed.
+    private static let fallbackSectionTitle = "Continue Watching"
     private static let maxImageBytes = 2 * 1024 * 1024
     private static let maxSyncBytes = 8 * 1024 * 1024
     private static let syncTimeout: TimeInterval = 8
     private static let imageTimeout: TimeInterval = 2.5
     private static let staleArtworkGracePeriod: TimeInterval = 60
     private static let mutationQueue = DispatchQueue(label: "com.plezy.system-shelf", qos: .utility)
-    private static let deepLinkDelivery = TvosDeepLinkDeliveryCoordinator()
-    private static var methodChannel: FlutterMethodChannel?
     private static var mutationState = SystemShelfMutationState()
     private let engineEpoch: UInt64
 
@@ -293,27 +293,9 @@ import TVServices
       let engineEpoch = mutationQueue.sync {
         mutationState.beginEngineSession()
       }
-      methodChannel = channel
-      deepLinkDelivery.bindEngine()
-      registrar.addMethodCallDelegate(SystemShelfPlugin(engineEpoch: engineEpoch), channel: channel)
+      let instance = SystemShelfPlugin(engineEpoch: engineEpoch)
+      registrar.addMethodCallDelegate(instance, channel: channel)
       mutationQueue.async { scrubLegacyPayload() }
-    }
-
-    static func handleOpenURL(_ url: URL) -> Bool {
-      guard let contentId = contentId(from: url) else { return false }
-      switch deepLinkDelivery.receive(contentId: contentId) {
-      case let .deliver(event):
-        deliverLive(event)
-      case .retained, .duplicate:
-        break
-      }
-      return true
-    }
-
-    private static func contentId(from url: URL) -> String? {
-      guard url.scheme == "plezy", url.host == "play" else { return nil }
-      return URLComponents(url: url, resolvingAgainstBaseURL: false)?
-        .queryItems?.first { $0.name == "content_id" }?.value
     }
 
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -329,7 +311,10 @@ import TVServices
           result(FlutterError(code: "INVALID_ARGS", message: "Invalid shelf envelope", details: nil))
           return
         }
-        Self.perform(result) { Self.sync(envelope: envelope, rawItems: items) }
+        let sectionTitle = raw["sectionTitle"] as? String
+        Self.perform(result) {
+          Self.sync(envelope: envelope, rawItems: items, sectionTitle: sectionTitle)
+        }
       case "updateSources":
         guard let envelope = Self.envelope(call.arguments, engineEpoch: engineEpoch),
           let raw = call.arguments as? [String: Any],
@@ -339,8 +324,16 @@ import TVServices
           return
         }
         let maxItems = (raw["maxItems"] as? NSNumber)?.intValue
+        let sectionTitle = raw["sectionTitle"] as? String
+        let episodePoster = (raw["episodePoster"] as? String).flatMap(ShelfEpisodePoster.init(rawValue:))
         Self.perform(result) {
-          Self.updateSources(envelope: envelope, rawServers: servers, maxItems: maxItems)
+          Self.updateSources(
+            envelope: envelope,
+            rawServers: servers,
+            maxItems: maxItems,
+            sectionTitle: sectionTitle,
+            episodePoster: episodePoster
+          )
         }
       case "clear":
         guard let envelope = Self.envelope(call.arguments, engineEpoch: engineEpoch) else {
@@ -357,29 +350,9 @@ import TVServices
           return
         }
         Self.perform(result) { Self.removeItem(envelope: envelope, contentId: contentId) }
-      case "getInitialDeepLink":
-        let event = Self.deepLinkDelivery.beginLiveDelivery()
-        result(event?.contentId)
-        if let event, let next = Self.deepLinkDelivery.complete(event, succeeded: true) {
-          Self.deliverLive(next)
-        }
       default:
         result(FlutterMethodNotImplemented)
       }
-    }
-
-    private static func deliverLive(_ event: TvosDeepLinkDeliveryCoordinator.Event) {
-      guard let channel = methodChannel else { return }
-      channel.invokeMethod("onShelfItemTap", arguments: event.flutterArguments) { reply in
-        let succeeded = flutterDeliverySucceeded(reply)
-        if let next = deepLinkDelivery.complete(event, succeeded: succeeded) {
-          deliverLive(next)
-        }
-      }
-    }
-
-    private static func flutterDeliverySucceeded(_ reply: Any?) -> Bool {
-      reply as? Bool == true
     }
 
     private static func perform(_ result: @escaping FlutterResult, operation: @escaping () -> Bool) {
@@ -419,7 +392,11 @@ import TVServices
       let key: String
     }
 
-    private static func sync(envelope: SystemShelfMutationEnvelope, rawItems: [[String: Any]]) -> Bool {
+    private static func sync(
+      envelope: SystemShelfMutationEnvelope,
+      rawItems: [[String: Any]],
+      sectionTitle: String?
+    ) -> Bool {
       guard let defaults = sharedDefaults, let root = artworkRoot else { return false }
       let environment = SystemShelfSyncEnvironment(
         defaults: defaults,
@@ -444,6 +421,7 @@ import TVServices
       return sync(
         envelope: envelope,
         rawItems: rawItems,
+        sectionTitle: sectionTitle,
         state: &mutationState,
         environment: environment
       )
@@ -452,6 +430,7 @@ import TVServices
     static func sync(
       envelope: SystemShelfMutationEnvelope,
       rawItems: [[String: Any]],
+      sectionTitle: String?,
       state: inout SystemShelfMutationState,
       environment: SystemShelfSyncEnvironment
     ) -> Bool {
@@ -527,11 +506,12 @@ import TVServices
         return item
       }
 
+      let resolvedSectionTitle = sectionTitle.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackSectionTitle
       let payload: [String: Any] = [
         "schemaVersion": schemaVersion,
         "ownerId": envelope.ownerId,
         "updatedAt": Date().timeIntervalSince1970,
-        "sections": [["id": "continue_watching", "title": "Continue Watching", "items": items]],
+        "sections": [["id": "continue_watching", "title": resolvedSectionTitle, "items": items]],
       ]
       guard
         state.commit(
@@ -560,13 +540,17 @@ import TVServices
     private static func updateSources(
       envelope: SystemShelfMutationEnvelope,
       rawServers: [[String: Any]],
-      maxItems: Int?
+      maxItems: Int?,
+      sectionTitle: String?,
+      episodePoster: ShelfEpisodePoster?
     ) -> Bool {
       guard let defaults = sharedDefaults else { return false }
       return updateSources(
         envelope: envelope,
         rawServers: rawServers,
         maxItems: maxItems,
+        sectionTitle: sectionTitle,
+        episodePoster: episodePoster,
         state: &mutationState,
         defaults: defaults,
         storeTokens: storeSourceTokens,
@@ -583,6 +567,8 @@ import TVServices
       envelope: SystemShelfMutationEnvelope,
       rawServers: [[String: Any]],
       maxItems: Int?,
+      sectionTitle: String?,
+      episodePoster: ShelfEpisodePoster?,
       state: inout SystemShelfMutationState,
       defaults: UserDefaults,
       storeTokens: (String, [String: String]) -> Bool,
@@ -608,13 +594,19 @@ import TVServices
         descriptors.append(descriptor)
         tokens[serverId] = token
       }
-      let payload: [String: Any] = [
+      var payload: [String: Any] = [
         "schemaVersion": schemaVersion,
         "ownerId": envelope.ownerId,
         "updatedAt": Date().timeIntervalSince1970,
         "maxItems": min(max(maxItems ?? Self.maxItems, 1), Self.maxItems),
         "servers": descriptors,
       ]
+      if let sectionTitle, !sectionTitle.isEmpty {
+        payload["sectionTitle"] = sectionTitle
+      }
+      if let episodePoster {
+        payload["episodePoster"] = episodePoster.rawValue
+      }
       guard
         state.commit(
           envelope,

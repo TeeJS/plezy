@@ -1,3 +1,4 @@
+import '../media/chapter_marker_classifier.dart';
 import '../media/media_version.dart';
 import '../media/media_source_info.dart';
 import '../utils/jellyfin_time.dart';
@@ -25,6 +26,7 @@ MediaSourceInfo jellyfinMediaSourceToMediaSourceInfo(
   Map<String, dynamic> source, {
   Object? chapters,
   Object? trickplay,
+  int? mediaIndex,
 }) {
   final rawStreams = source['MediaStreams'];
   final parsedStreams = walkStreams(rawStreams is List ? rawStreams : null, const JellyfinFileInfoStreamReader());
@@ -68,6 +70,7 @@ MediaSourceInfo jellyfinMediaSourceToMediaSourceInfo(
     partId: partId,
     displayCriteria: jellyfinDisplayCriteriaFromStream(source, parsedStreams.videoStream),
     mediaSourceId: mediaSourceId,
+    mediaIndex: mediaIndex,
     defaultAudioStreamIndex: defaultAudioStreamIndex,
     defaultSubtitleStreamIndex: defaultSubtitleStreamIndex,
     trickplayByWidth: trickplayByWidth,
@@ -102,6 +105,7 @@ List<MediaSubtitleTrack> _withDefaultSubtitleSelection(List<MediaSubtitleTrack> 
 PlaybackExtras jellyfinPlaybackExtrasFromRaw(
   dynamic raw,
   String itemId, {
+  required ChapterMarkerClassifier classifier,
   String? introPattern,
   String? creditsPattern,
   bool forceChapterFallback = false,
@@ -132,6 +136,7 @@ PlaybackExtras jellyfinPlaybackExtrasFromRaw(
   return PlaybackExtras.withChapterFallback(
     chapters: mapped,
     markers: markers,
+    classifier: classifier,
     introPatternStr: introPattern,
     creditsPatternStr: creditsPattern,
     forceChapterFallback: forceChapterFallback,
@@ -270,6 +275,9 @@ List<MediaVersion> jellyfinSourcesToVersions(List<dynamic> sources) {
         versionId: sourceId.isNotEmpty ? sourceId : i.toString(),
         partId: i.toString(),
         streamPath: sourceId,
+        // Each source's own length: a room needs the version's duration,
+        // and the item's length belongs to no version once there are several.
+        includePartDuration: true,
         name: useName ? src['Name'] as String? : null,
       ),
     );

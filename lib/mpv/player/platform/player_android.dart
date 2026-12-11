@@ -1,7 +1,7 @@
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
+import '../../../models/audio_channel_limit.dart';
 import '../../../services/device_performance.dart';
 import '../../../services/settings_service.dart';
 import '../../models.dart';
@@ -12,10 +12,8 @@ class PlayerAndroid extends PlayerBase {
   static const _methodChannel = MethodChannel('com.plezy/exo_player');
   static const _eventChannel = EventChannel('com.plezy/exo_player/events');
 
-  int? _bufferSizeBytes;
-  bool _bufferSizeIsAuto = false;
   String _bufferTier = 'auto';
-  bool _tunnelingEnabled = true;
+  bool _tunnelingEnabled = false;
   String _dvConversionMode = 'auto';
   bool _audioNormalizationEnabled = false;
   bool _audioPassthroughEnabled = false;
@@ -57,14 +55,13 @@ class PlayerAndroid extends PlayerBase {
   @override
   String get playerType => 'exoplayer';
 
+  // ExoPlayerPlugin no-ops a dispose whose instanceId is not the core's
+  // creator, so a timed-out ownership wait may still force-dispose.
+  @override
+  bool get nativeDisposeIsStaleGuarded => true;
+
   @override
   bool get supportsSecondarySubtitles => false;
-
-  // ExoPlayer attaches external subtitles to the MediaItem before prepare;
-  // the Android mpv fallback mirrors PlayerNative by passing sub-files through
-  // loadfile options.
-  @override
-  bool get attachesExternalSubtitlesAtOpen => true;
 
   // The fallback runs mpv over MediaCodec — the same display-switch decoder
   // constraint as PlayerNative on Android. The whole startup-gate chain
@@ -115,8 +112,7 @@ class PlayerAndroid extends PlayerBase {
   Future<void> _doInitialize() async {
     try {
       final result = await invoke<bool>('initialize', {
-        'bufferSizeBytes': _bufferSizeBytes,
-        'bufferSizeAuto': _bufferSizeIsAuto,
+        'instanceId': nativeInstanceId,
         'bufferTier': _bufferTier,
         'tunnelingEnabled': _tunnelingEnabled,
         'dvConversionMode': _dvConversionMode,
@@ -132,7 +128,7 @@ class PlayerAndroid extends PlayerBase {
       });
       if (disposed) throw StateError('Player was disposed during initialization');
       if (result != true) {
-        throw Exception('Failed to initialize ExoPlayer');
+        throw const PlayerInitializationException();
       }
 
       // Register property observers before flipping `initialized` so partial
@@ -156,7 +152,7 @@ class PlayerAndroid extends PlayerBase {
       initialized = true;
     } catch (e) {
       _initFuture = null;
-      if (!disposed) errorController.add(PlayerError('Initialization failed: $e'));
+      if (!disposed) errorController.add(PlayerError(e.toString(), cause: PlayerError.playerInitFailed));
       rethrow;
     }
   }
@@ -183,16 +179,19 @@ class PlayerAndroid extends PlayerBase {
     bool isLive = false,
     List<SubtitleTrack>? externalSubtitles,
     Duration? timelineDuration,
+    Duration timelineOffset = Duration.zero,
   }) async {
     if (disposed) return;
     await _ensureInitialized();
-    final startPosition = media.start ?? Duration.zero;
-    final hasStartPosition = media.start != null && startPosition > Duration.zero;
+    final startPosition = media.start ?? timelineOffset;
     final previousState = state;
     final previousPosition = currentPosition;
     final previousTimelineDuration = configuredTimelineDuration;
+    final previousTimelineOffset = this.timelineOffset;
     final previousExternalSubtitleMetadata = snapshotExternalSubtitleMetadata();
-    configureTimeline(duration: timelineDuration);
+    configureTimeline(duration: timelineDuration, offset: timelineOffset);
+    final sourceStart = sourcePositionFor(startPosition);
+    final hasStartPosition = media.start != null && sourceStart > Duration.zero;
     clearTracks();
     setExternalSubtitleMetadata(externalSubtitles);
     resetPlaybackProgress(startPosition);
@@ -205,7 +204,7 @@ class PlayerAndroid extends PlayerBase {
       await invoke('open', {
         'uri': media.uri,
         'headers': media.headers,
-        'startPositionMs': startPosition.inMilliseconds,
+        'startPositionMs': sourceStart.inMilliseconds,
         'hasStartPosition': hasStartPosition,
         'autoPlay': play,
         'isLive': isLive,
@@ -228,7 +227,7 @@ class PlayerAndroid extends PlayerBase {
       });
     } catch (_) {
       if (!disposed) {
-        configureTimeline(duration: previousTimelineDuration);
+        configureTimeline(duration: previousTimelineDuration, offset: previousTimelineOffset);
         restorePlaybackProgress(previousState, position: previousPosition);
         restoreTracks(previousState);
         restoreExternalSubtitleMetadata(previousExternalSubtitleMetadata);
@@ -257,7 +256,7 @@ class PlayerAndroid extends PlayerBase {
 
   @override
   Future<void> seek(Duration position) async {
-    await runSeek(position, () => invoke('seek', {'positionMs': position.inMilliseconds}));
+    await runSeek(position, () => invoke('seek', {'positionMs': sourcePositionFor(position).inMilliseconds}));
   }
 
   @override
@@ -284,19 +283,6 @@ class PlayerAndroid extends PlayerBase {
     await invoke('selectSubtitleTrack', {'trackId': track.id});
   }
 
-  /// A sidecar flagged default must not draw itself onto a hidden renderer
-  /// either; the selection pass that follows the add records it the same way
-  /// [selectSubtitleTrack] does.
-  @override
-  Future<void> addSubtitleTrack({required String uri, String? title, String? language, bool select = false}) async {
-    await invoke('addSubtitleTrack', {
-      'uri': uri,
-      'title': title,
-      'language': language,
-      'select': select && !_subtitlesHidden,
-    });
-  }
-
   @override
   Future<void> setVolume(double volume) async {
     await invoke('setVolume', {'volume': volume});
@@ -306,6 +292,9 @@ class PlayerAndroid extends PlayerBase {
   @override
   Future<void> setRate(double rate) async {
     await invoke('setRate', {'rate': rate});
+    // The ExoPlayer core emits no `speed` property, so the mirror below is the
+    // only thing that lands the rate in PlayerState — same shape as setVolume.
+    if (!disposed) setRateState(rate);
   }
 
   @override
@@ -324,15 +313,6 @@ class PlayerAndroid extends PlayerBase {
         break;
       case 'speed':
         await setRate(double.tryParse(value) ?? 1.0);
-        break;
-      case 'demuxer-max-bytes':
-        _bufferSizeBytes = int.tryParse(value);
-        break;
-      // Not an mpv property. The heap tiers Dart derives for mpv's demuxer are the wrong
-      // shape for ExoPlayer's sample allocator, so on Auto the native side sizes its own
-      // LoadControl target instead of reusing `demuxer-max-bytes` (#1618).
-      case 'demuxer-max-bytes-auto':
-        _bufferSizeIsAuto = value != 'no';
         break;
       // Not an mpv property. mpv read-ahead is owned by the mpv.conf editor; this tier is
       // a named ExoPlayer read-ahead depth rather than a duration because the byte cap can
@@ -387,14 +367,20 @@ class PlayerAndroid extends PlayerBase {
       () => invoke('setAudioNormalization', {'enabled': enabled}),
       () => _audioNormalizationEnabled == enabled,
     );
-    // Keep the mpv af property flowing through setMpvProperty so the plugin's
-    // pendingMpvProperties replay applies loudnorm if exo falls back to mpv.
+    // Keep mpv's normalization `af` flowing through setMpvProperty so the
+    // plugin's pendingMpvProperties replay normalizes if exo falls back to mpv.
     await super.setAudioNormalization(enabled);
   }
 
   @override
-  Future<void> setAudioDownmix({required bool enabled, required int centerBoostDb, required bool normalize}) async {
+  Future<void> setAudioChannelLimit(
+    AudioChannelLimit limit, {
+    required int centerBoostDb,
+    required bool normalize,
+  }) async {
     if (disposed) return;
+    final effective = limit.onExoPlayer;
+    final enabled = effective == AudioChannelLimit.stereo;
     _downmixEnabled = enabled;
     _downmixCenterBoostDb = centerBoostDb;
     _downmixNormalize = normalize;
@@ -403,8 +389,9 @@ class PlayerAndroid extends PlayerBase {
       () => _downmixEnabled == enabled && _downmixCenterBoostDb == centerBoostDb && _downmixNormalize == normalize,
     );
     // Keep the mpv properties flowing through setMpvProperty so the plugin's
-    // pendingMpvProperties replay applies downmix if exo falls back to mpv.
-    await super.setAudioDownmix(enabled: enabled, centerBoostDb: centerBoostDb, normalize: normalize);
+    // pendingMpvProperties replay applies the same limit if exo falls back to
+    // mpv mid-session.
+    await super.setAudioChannelLimit(effective, centerBoostDb: centerBoostDb, normalize: normalize);
   }
 
   @override
@@ -442,10 +429,18 @@ class PlayerAndroid extends PlayerBase {
         final stats = await getStats();
         final mode = stats['dvConversionDebugMode'];
         return mode?.toString().toLowerCase();
+      // ExoPlayer detects the rate from rendered frames (`videoFps`); its mpv
+      // fallback core reports mpv's own keys. Neither is observable, so the
+      // display-matching read goes through one stats round trip.
       case 'container-fps':
-        final fpsStats = await getStats();
-        final fps = fpsStats['videoFps'];
+        final stats = await getStats();
+        final fps = stats['container-fps'] ?? stats['videoFps'];
         return fps?.toString();
+      case 'estimated-vf-fps':
+      case 'deinterlace-active':
+      case 'ivtc-active':
+        final stats = await getStats();
+        return stats[name]?.toString();
       case 'width':
       case 'dwidth':
         final stats = await getStats();
@@ -471,30 +466,6 @@ class PlayerAndroid extends PlayerBase {
       return {};
     }
   }
-
-  /// First successful (positive) [getHeapSize] result; the device heap is
-  /// immutable per process, so one channel round trip serves every caller.
-  static int? _cachedHeapSizeMB;
-
-  /// Returns the device's large heap size in MB, or 0 if unavailable (Android only).
-  ///
-  /// Successful positive results are memoized — the playback-open hot path asks
-  /// again on every open. Failures keep returning 0 without being cached, so a
-  /// transient channel error can't pin the fallback for the process lifetime.
-  static Future<int> getHeapSize() async {
-    final cached = _cachedHeapSizeMB;
-    if (cached != null) return cached;
-    try {
-      final result = await _methodChannel.invokeMethod<int>('getHeapSize');
-      if (result != null && result > 0) _cachedHeapSizeMB = result;
-      return result ?? 0;
-    } catch (e) {
-      return 0;
-    }
-  }
-
-  @visibleForTesting
-  static void debugResetHeapSizeCache() => _cachedHeapSizeMB = null;
 
   @override
   Future<String> runtimePlayerType() async {
@@ -569,6 +540,7 @@ class PlayerAndroid extends PlayerBase {
     int extraDelayMs = 0,
     int videoWidth = 0,
     int videoHeight = 0,
+    bool matchResolution = false,
   }) async {
     if (disposed || !initialized) return false;
     final result = await invoke<bool>('setVideoFrameRate', {
@@ -577,6 +549,7 @@ class PlayerAndroid extends PlayerBase {
       'extraDelayMs': extraDelayMs,
       'videoWidth': videoWidth,
       'videoHeight': videoHeight,
+      'matchResolution': matchResolution,
     });
     return result ?? false;
   }

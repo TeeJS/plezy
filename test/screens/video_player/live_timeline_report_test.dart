@@ -7,6 +7,76 @@ import 'package:plezy/models/livetv_capture_buffer.dart';
 import 'package:plezy/screens/video_player/live_timeline_report.dart';
 
 void main() {
+  test('live stop drains an in-flight heartbeat and rejects later progress', () async {
+    final queue = LiveTimelineReportQueue();
+    final session = _FakeSession(_buffer(1000));
+    Future<void> report(String state, int position) => runLiveTimelineReport(
+      requestSession: session,
+      requestGeneration: 1,
+      state: state,
+      positionMs: position,
+      currentSession: () => session,
+      currentGeneration: () => 1,
+      isMounted: () => true,
+      commit: (_) {},
+    );
+    final playing = queue.send(stopped: false, report: () => report('playing', 100));
+    final queued = queue.send(stopped: false, report: () => report('paused', 200));
+    var stoppedDone = false;
+    final stopped = queue
+        .send(stopped: true, report: () => report('stopped', 321))
+        .whenComplete(() => stoppedDone = true);
+    final repeated = queue.send(stopped: true, report: () => report('stopped', 0));
+    final late = queue.send(stopped: false, report: () => report('playing', 400));
+    expect(session.states, ['playing']);
+    session.complete(0, null);
+    await playing;
+    await queued;
+    // Let the serialized terminal callback reach its HTTP await.
+    await Future<void>.delayed(Duration.zero);
+    expect(session.states, ['playing', 'stopped']);
+    expect(session.positions, [100, 321]);
+    expect(stoppedDone, isFalse);
+    session.complete(1, null);
+    await Future.wait([stopped, repeated, late]);
+    expect(stoppedDone, isTrue);
+    expect(session.states, ['playing', 'stopped']);
+  });
+
+  test('failed live heartbeat does not block the terminal attempt', () async {
+    final queue = LiveTimelineReportQueue();
+    final gate = Completer<void>();
+    final sent = <String>[];
+    final playing = queue.send(stopped: false, report: () => gate.future);
+    final failure = expectLater(playing, throwsStateError);
+    final stopped = queue.send(stopped: true, report: () async => sent.add('stopped'));
+    gate.completeError(StateError('connection lost'));
+    await failure;
+    await stopped;
+    expect(sent, ['stopped']);
+  });
+
+  test('a heartbeat that arrives while one is pending is skipped, not queued', () async {
+    final queue = LiveTimelineReportQueue();
+    final gate = Completer<void>();
+    final sent = <String>[];
+    final first = queue.send(
+      stopped: false,
+      report: () {
+        sent.add('playing 100');
+        return gate.future;
+      },
+    );
+    await queue.send(stopped: false, report: () async => sent.add('playing 110'));
+    await queue.send(stopped: false, report: () async => sent.add('paused 120'));
+    expect(sent, ['playing 100']);
+
+    gate.complete();
+    await first;
+    await queue.send(stopped: false, report: () async => sent.add('paused 130'));
+    expect(sent, ['playing 100', 'paused 130']);
+  });
+
   group('runLiveTimelineReport', () {
     test('late pre-channel heartbeat cannot replace adopted channel buffer', () async {
       final bufferA = _buffer(1000);
@@ -168,7 +238,7 @@ Future<void> _run(
     currentSession: currentSession,
     currentGeneration: currentGeneration,
     isMounted: isMounted ?? () => true,
-    commit: commit,
+    commit: (update) => commit(update.captureBuffer!),
   );
 }
 
@@ -180,9 +250,11 @@ class _FakeSession implements LiveTvPlaybackSession {
   @override
   final CaptureBuffer captureBuffer;
   final List<String> states = [];
-  final List<Completer<CaptureBuffer?>> _reports = [];
+  final List<int> positions = [];
+  final List<Completer<LiveTimelineUpdate?>> _reports = [];
 
-  void complete(int index, CaptureBuffer? buffer) => _reports[index].complete(buffer);
+  void complete(int index, CaptureBuffer? buffer) =>
+      _reports[index].complete(buffer == null ? null : LiveTimelineUpdate(captureBuffer: buffer));
 
   @override
   LiveTvBackgroundPolicy get backgroundPolicy => LiveTvBackgroundPolicy.retainSession;
@@ -197,12 +269,20 @@ class _FakeSession implements LiveTvPlaybackSession {
   Future<LiveTvPlaybackSession?> recover({required bool directStream, required bool directStreamAudio}) async => this;
 
   @override
-  Future<CaptureBuffer?> reportTimeline({required String state, required int positionMs, required int durationMs}) {
+  Future<LiveTimelineUpdate?> reportTimeline({
+    required String state,
+    required int positionMs,
+    required int durationMs,
+  }) {
     states.add(state);
-    final completer = Completer<CaptureBuffer?>();
+    positions.add(positionMs);
+    final completer = Completer<LiveTimelineUpdate?>();
     _reports.add(completer);
     return completer.future;
   }
+
+  @override
+  Future<void> discard() async {}
 
   @override
   List<MediaSubtitleTrack> get subtitleTracks => const [];

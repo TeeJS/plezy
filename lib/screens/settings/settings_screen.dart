@@ -16,6 +16,7 @@ import '../../i18n/strings.g.dart';
 import '../main_screen.dart';
 import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mixins/refreshable.dart';
+import '../../providers/account_preferences_controller.dart';
 import '../../providers/hidden_libraries_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/libraries_provider.dart';
@@ -26,9 +27,12 @@ import '../../services/saf_storage_service.dart';
 import '../../services/settings_export_service.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/seerr_account_provider.dart';
+import '../../services/account_preferences_accounts.dart';
 import '../../services/keyboard_shortcuts_service.dart';
 import '../../services/background_work_diagnostics_service.dart';
 import '../../services/settings_service.dart' as settings;
+import '../../services/settings_mutation_service.dart';
+import '../../services/supporter/supporter_mode.dart';
 import '../../widgets/background_download_warning_banner.dart';
 import '../../services/update_service.dart';
 import '../../utils/dialogs.dart';
@@ -46,16 +50,19 @@ import '../../widgets/settings_section.dart';
 import '../../widgets/system_bottom_inset.dart';
 import '../../profiles/active_profile_provider.dart';
 import '../../profiles/profile.dart';
-import '../../watch_together/services/watch_together_relay_endpoint.dart';
+import '../../watch_together/services/watch_party_relays.dart';
 import 'about_screen.dart';
 import 'add_connection_screen.dart';
+import 'account_preferences_screen.dart';
 import 'appearance_settings_screen.dart';
+import 'general_settings_screen.dart';
 import 'keyboard_shortcuts_screen.dart';
 import 'logs_screen.dart';
 import 'playback_settings_screen.dart';
 import '../profile/profile_switch_screen.dart';
 import 'services_settings_screen.dart';
 import 'settings_utils.dart';
+import 'supporter_settings_tile.dart';
 import 'tracker_service_info.dart';
 import '../../widgets/loading_indicator_box.dart';
 
@@ -90,6 +97,8 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
 
   // Focus tracking keys
   static const _kDonate = 'donate';
+  static const _kSupporter = 'supporter';
+  static const _kGeneral = 'general';
   static const _kAppearance = 'appearance';
   static const _kPlayback = 'playback';
   static const _kManageLibraries = 'manage_libraries';
@@ -100,8 +109,10 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   static const _kBackgroundDownloads = 'background_downloads';
   static const _kVideoPlayerControls = 'video_player_controls';
   static const _kVideoPlayerNavigation = 'video_player_navigation';
+  static const _kCompanionRemoteServer = 'companion_remote_server';
   static const _kCrashReporting = 'crash_reporting';
   static const _kDebugLogging = 'debug_logging';
+  static const _kAutoHidePerformanceOverlay = 'auto_hide_performance_overlay';
   static const _kViewLogs = 'view_logs';
   static const _kClearImageCache = 'clear_image_cache';
   static const _kResetSettings = 'reset_settings';
@@ -111,6 +122,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   static const _kWatchTogetherRelay = 'watch_together_relay';
   static const _kExportSettings = 'export_settings';
   static const _kImportSettings = 'import_settings';
+  static const _kAccountPreferences = 'account_preferences';
 
   KeyboardShortcutsService? _keyboardService;
   late final bool _keyboardShortcutsSupported = KeyboardShortcutsService.isPlatformSupported();
@@ -139,9 +151,17 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   @override
   void focusActiveTabIfReady() {
     if (InputModeTracker.isKeyboardMode(context, listen: false)) {
-      _focusTracker.restoreFocus(fallbackKey: DonationService.isEnabled ? _kDonate : _kAppearance);
+      _focusTracker.restoreFocus(fallbackKey: _topTileKey);
     }
   }
+
+  /// Focus key of the first tile: Supporter in purchasable builds, the
+  /// Liberapay link in donation builds (never both), else General.
+  static String get _topTileKey => supporterBuildMode == SupporterMode.iap
+      ? _kSupporter
+      : DonationService.isEnabled
+      ? _kDonate
+      : _kGeneral;
 
   void _navigateToSidebar() {
     MainScreenFocusScope.focusSidebarOf(context);
@@ -179,56 +199,77 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     return Scaffold(
       body: Focus(
         onKeyEvent: _handleKeyEvent,
-        child: CustomScrollView(
-          primary: false,
-          slivers: [
-            ExcludeFocus(child: CustomAppBar(title: Text(t.settings.title), pinned: true)),
-            SliverList(
-              delegate: SliverChildListDelegate([
-                const SizedBox(height: 8),
-                SettingsGroup(
-                  children: [
-                    if (DonationService.isEnabled) _buildDonateTile(),
-                    _buildAppearanceTile(),
-                    _buildPlaybackTile(),
-                    if (hasLibraries) _buildManageLibrariesTile(sheetContext),
-                    _buildServicesTile(),
-                  ],
-                ),
+        // Horizontal-only SafeArea: the groups clear a landscape notch or
+        // iPhone Duo's portrait sensor column.
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: CustomScrollView(
+            primary: false,
+            slivers: [
+              ExcludeFocus(child: CustomAppBar(title: Text(t.settings.title), pinned: true)),
+              SliverList(
+                delegate: SliverChildListDelegate([
+                  const SizedBox(height: 8),
+                  SettingsGroup(
+                    children: [
+                      if (supporterBuildMode == SupporterMode.iap)
+                        SupporterSettingsTile(focusNode: _focusTracker.get(_kSupporter))
+                      else if (DonationService.isEnabled)
+                        _buildDonateTile(),
+                      _buildGeneralTile(),
+                      _buildAppearanceTile(),
+                      _buildPlaybackTile(),
+                      if (hasLibraries) _buildManageLibrariesTile(sheetContext),
+                      _buildServicesTile(),
+                    ],
+                  ),
 
-                _buildConnectionsSection(sheetContext),
+                  _buildConnectionsSection(sheetContext),
 
-                if (!PlatformDetector.isAppleTV()) _buildDownloadsSection(),
+                  if (!PlatformDetector.isAppleTV()) _buildDownloadsSection(),
 
-                if (_keyboardShortcutsSupported) ...[_buildKeyboardShortcutsSection()],
+                  if (_keyboardShortcutsSupported || PlatformDetector.shouldActAsRemoteHost(sheetContext))
+                    _buildControlsSection(sheetContext),
 
-                _buildAdvancedSection(),
+                  _buildAdvancedSection(),
 
-                if (UpdateService.isUpdateCheckAvailable) ...[_buildUpdateSection()],
+                  if (UpdateService.isUpdateCheckAvailable) ...[_buildUpdateSection()],
 
-                // Hidden on Android TV / tvOS (no document picker); desktop in
-                // force-TV mode keeps it — FilePickerService works there.
-                if (!PlatformDetector.isTV() || PlatformDetector.isDesktopOS()) _buildBackupSection(),
+                  // Hidden on Android TV / tvOS (no document picker); desktop in
+                  // force-TV mode keeps it — FilePickerService works there.
+                  if (!PlatformDetector.isTV() || PlatformDetector.isDesktopOS()) _buildBackupSection(),
 
-                const SizedBox(height: 24),
-                SettingsGroup(
-                  children: [
-                    SettingNavigationTile(
-                      focusNode: _focusTracker.get(_kAbout),
-                      icon: Symbols.info_rounded,
-                      title: t.settings.about,
-                      subtitle: t.settings.aboutDescription,
-                      destinationBuilder: (context) => const AboutScreen(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-              ]),
-            ),
-            const SliverSystemBottomInset(),
-          ],
+                  const SizedBox(height: 24),
+                  SettingsGroup(
+                    children: [
+                      SettingNavigationTile(
+                        focusNode: _focusTracker.get(_kAbout),
+                        icon: Symbols.info_rounded,
+                        title: t.settings.about,
+                        subtitle: t.settings.aboutDescription,
+                        destinationBuilder: (context) => const AboutScreen(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                ]),
+              ),
+              const SliverSystemBottomInset(),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildGeneralTile() {
+    return SettingNavigationTile(
+      focusNode: _focusTracker.get(_kGeneral),
+      icon: Symbols.settings_rounded,
+      title: t.settings.general,
+      subtitle: t.settings.generalDescription,
+      destinationBuilder: (context) => const GeneralSettingsScreen(),
     );
   }
 
@@ -330,7 +371,26 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           },
         ),
         _buildProfilesTile(context),
+        if (context.select<AccountPreferencesController, bool>((c) => c.accounts.isNotEmpty))
+          _buildAccountPreferencesTile(context),
       ],
+    );
+  }
+
+  /// Server-stored preferences for the accounts the active profile signed in
+  /// with. Hidden when no account is reachable — an empty picker is noise.
+  Widget _buildAccountPreferencesTile(BuildContext context) {
+    final accounts = context.select<AccountPreferencesController, List<AccountPreferenceAccount>>((c) => c.accounts);
+    final subtitle = accounts.length == 1
+        ? t.accountPreferences.hubSubtitleSingle(account: accounts.single.target.label)
+        : t.accountPreferences.hubSubtitleMultiple(count: accounts.length);
+    return SettingNavigationTile(
+      focusNode: _focusTracker.get(_kAccountPreferences),
+      icon: Symbols.manage_accounts_rounded,
+      title: t.accountPreferences.sectionTitle,
+      subtitle: subtitle,
+      destinationBuilder: (context) =>
+          AccountPreferencesScreen(targets: [for (final account in accounts) account.target]),
     );
   }
 
@@ -395,6 +455,8 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.autoRemoveWatchedDownloadsDescription,
         ),
         if (_backgroundWorkDiagnostics.isSupported) _buildBackgroundDownloadsTile(),
+        // TODO: "Remove orphaned downloads" toggle (#1413) goes here, next to
+        // autoRemoveWatchedDownloads.
       ],
     );
   }
@@ -442,12 +504,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     );
   }
 
-  Widget _buildKeyboardShortcutsSection() {
-    if (_keyboardService == null) return const SizedBox.shrink();
-
-    return SettingsGroup(
-      title: t.settings.keyboardShortcuts,
-      children: [
+  /// Input devices: keyboard shortcuts on platforms with a physical keyboard,
+  /// and the companion-remote host on surfaces that can be controlled from a
+  /// phone. Either half may be absent; the caller skips the section when both
+  /// are.
+  Widget _buildControlsSection(BuildContext context) {
+    final children = <Widget>[
+      if (_keyboardService != null) ...[
         SettingNavigationTile(
           focusNode: _focusTracker.get(_kVideoPlayerControls),
           icon: Symbols.keyboard_rounded,
@@ -468,7 +531,19 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.videoPlayerNavigationDescription,
         ),
       ],
-    );
+      if (PlatformDetector.shouldActAsRemoteHost(context))
+        SettingSwitchTile(
+          focusNode: _focusTracker.get(_kCompanionRemoteServer),
+          pref: settings.SettingsService.enableCompanionRemoteServer,
+          icon: Symbols.phone_android_rounded,
+          title: t.settings.companionRemoteServer,
+          subtitle: t.settings.companionRemoteServerDescription,
+        ),
+    ];
+    // Keyboard platforms render nothing until the shortcuts service loads; an
+    // empty SettingsGroup would paint a bare section title.
+    if (children.isEmpty) return const SizedBox.shrink();
+    return SettingsGroup(title: t.settings.controls, children: children);
   }
 
   Widget _buildAdvancedSection() {
@@ -495,6 +570,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           icon: Symbols.bug_report_rounded,
           title: t.settings.debugLogging,
           subtitle: t.settings.debugLoggingDescription,
+        ),
+        SettingSwitchTile(
+          focusNode: _focusTracker.get(_kAutoHidePerformanceOverlay),
+          pref: settings.SettingsService.autoHidePerformanceOverlay,
+          icon: Symbols.speed_rounded,
+          title: t.settings.autoHidePerformanceOverlay,
+          subtitle: t.settings.autoHidePerformanceOverlayDescription,
         ),
         SettingNavigationTile(
           focusNode: _focusTracker.get(_kViewLogs),
@@ -559,6 +641,8 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.importSettingsDescription,
           onTap: _showImportSettingsDialog,
         ),
+        // TODO: Cloud settings sync/backup (#1795, #1979) goes here once a
+        // sync backend exists (iCloud on Apple platforms, or the relay).
       ],
     );
   }
@@ -693,11 +777,9 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         }
         if (selectedPath == null) return false;
 
-        if (pathType == 'file') {
-          final dir = Directory(selectedPath);
-          final writableChecker =
-              widget.downloadDirectoryWritableChecker ?? DownloadStorageService.instance.isDirectoryWritable;
-          final isWritable = await writableChecker(dir);
+        final writableChecker = widget.downloadDirectoryWritableChecker;
+        if (pathType == 'file' && writableChecker != null) {
+          final isWritable = await writableChecker(Directory(selectedPath));
           if (!mounted) return false;
           if (!isWritable) {
             showErrorSnackBar(context, t.settings.downloadLocationInvalid);
@@ -755,10 +837,22 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
       isDestructive: true,
     );
     if (!mounted || !confirmed) return;
+    final previousRootConfiguration = SettingsMutationService.captureRootConfiguration();
     await context.read<DownloadProvider>().resetDownloadLocation();
     await _settingsService.resetAllSettings();
-    await _keyboardService?.resetToDefaults();
-    if (mounted) showSuccessSnackBar(context, t.settings.resetSettingsSuccess);
+    if (!mounted) return;
+    final failures = await const SettingsMutationService().applyStoredEffects(
+      context,
+      previousRootConfiguration: previousRootConfiguration,
+    );
+    if (!mounted) return;
+    // Every pref is reset either way; only some runtime effect declined, so the
+    // reset itself is not a failure — name what did not take.
+    if (failures.isEmpty) {
+      showSuccessSnackBar(context, t.settings.resetSettingsSuccess);
+    } else {
+      showErrorSnackBar(context, failures.first.display);
+    }
   }
 
   Future<void> _handleExportSettings() async {
@@ -792,27 +886,31 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         // The two typed import failures carry their own message, so they are
         // handled here instead of falling through to the generic guard.
         try {
+          final previousRootConfiguration = SettingsMutationService.captureRootConfiguration();
           final result = await (widget.settingsImporter ?? SettingsExportService.importFromFile)();
           if (!mounted) return;
           if (result == null) return; // user cancelled file picker
 
-          final themeProvider = context.read<ThemeProvider>();
           final hiddenLibrariesProvider = context.read<HiddenLibrariesProvider>();
           final librariesProvider = context.read<LibrariesProvider>();
 
           // Import wrote directly to SharedPreferences, bypassing `write`. Push
           // fresh values into active listenables before providers re-read settings.
           _settingsService.refreshListenables();
-          unawaited(LocaleSettings.setLocale(_settingsService.read(settings.SettingsService.appLocale)));
-          await Future.wait([
-            themeProvider.reload(),
-            hiddenLibrariesProvider.refresh(),
-            if (_keyboardService != null) _keyboardService!.refreshFromStorage(),
-          ]);
+          await hiddenLibrariesProvider.refresh();
           unawaited(librariesProvider.refresh());
+          if (!mounted) return;
+          final failures = await const SettingsMutationService().applyStoredEffects(
+            context,
+            previousRootConfiguration: previousRootConfiguration,
+          );
 
           if (!mounted) return;
-          showSuccessSnackBar(context, t.settings.importSettingsSuccess);
+          if (failures.isEmpty) {
+            showSuccessSnackBar(context, t.settings.importSettingsSuccess);
+          } else {
+            showErrorSnackBar(context, failures.first.display);
+          }
         } on NoUserSignedInException {
           if (mounted) showErrorSnackBar(context, t.settings.importSettingsNoUser);
         } on InvalidExportFileException {
@@ -873,7 +971,7 @@ class _RelayUrlDialogState extends State<_RelayUrlDialog> {
   void initState() {
     super.initState();
     _controller = TextEditingController(
-      text: widget.settingsService.read(settings.SettingsService.customRelayUrl) ?? '',
+      text: widget.settingsService.read(settings.SettingsService.watchPartyRelayUrl) ?? '',
     );
   }
 
@@ -886,24 +984,24 @@ class _RelayUrlDialogState extends State<_RelayUrlDialog> {
 
   Future<void> _reset() async {
     _controller.clear();
-    await widget.settingsService.write(settings.SettingsService.customRelayUrl, null);
+    await widget.settingsService.write(settings.SettingsService.watchPartyRelayUrl, null);
     if (mounted) Navigator.pop(context);
   }
 
   Future<void> _save() async {
     final value = _controller.text;
     if (value.trim().isEmpty) {
-      await widget.settingsService.write(settings.SettingsService.customRelayUrl, null);
+      await widget.settingsService.write(settings.SettingsService.watchPartyRelayUrl, null);
       if (mounted) Navigator.pop(context);
       return;
     }
 
-    final endpoint = WatchTogetherRelayEndpoint.tryParseCustom(value);
-    if (endpoint == null) {
+    final base = canonicalRelayBaseUrl(value);
+    if (base == null) {
       setState(() => _relayUrlInvalid = true);
       return;
     }
-    await widget.settingsService.write(settings.SettingsService.customRelayUrl, endpoint.canonicalBaseUrl);
+    await widget.settingsService.write(settings.SettingsService.watchPartyRelayUrl, base);
     if (mounted) Navigator.pop(context);
   }
 

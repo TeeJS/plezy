@@ -1,5 +1,8 @@
 package com.edde746.plezy.exoplayer
 
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertEquals
@@ -81,6 +84,20 @@ class AudioOutputPolicyTest {
   }
 
   @Test
+  fun dtsHdTakesTheCarrierOnlyWhenTheRouteAdvertisesDtsHd() {
+    assertTrue(dtsHdCarrierUsable({ it == C.ENCODING_DTS_HD }, { true }))
+    // Carries the tuple for TrueHD but decodes no DTS-HD: the burst would drain unheard.
+    assertFalse(dtsHdCarrierUsable({ false }, { true }))
+    assertFalse(dtsHdCarrierUsable({ true }, { false }))
+  }
+
+  @Test
+  fun theCarrierProbeIsSkippedWhenDtsHdIsNotAdvertised() {
+    // The carrier tiering costs several route calls; a route without DTS-HD must not pay them.
+    assertFalse(dtsHdCarrierUsable({ false }, { throw AssertionError("carrier probed without DTS-HD") }))
+  }
+
+  @Test
   fun nonDtsMimesNeverConsultTheDtsProbes() {
     // Decoder selection runs this predicate for every mime, video included; the probes make
     // binder calls and must stay behind the mime gate.
@@ -94,24 +111,145 @@ class AudioOutputPolicyTest {
   }
 
   @Test
-  fun spdifListNamesOnlyCodecsMpvsStereoIecTrackCanCarry() {
-    // eac3 (a 192kHz burst), truehd and dts-hd (192kHz/8ch) never survive mpv's audiotrack
-    // AO, which opens every spdif format as a stereo IEC 61937 track at the mixer rate;
-    // naming them strands playback on a dead audio output (#1991).
-    assertEquals("ac3,dts", mpvSpdifCodecs { true })
+  fun spdifListNamesEveryCodecARouteWithAllShapesCanCarry() {
+    // libmpv v1.1.0's audiotrack AO opens each burst at its own rate and channel mask, so a route
+    // that takes all three shapes and advertises everything bitstreams the lossless codecs too.
+    // `dts-hd` supersedes plain `dts`: ad_spdif picks the core burst per file for non-HD tracks.
+    assertEquals("ac3,eac3,truehd,dts-hd", spdifCodecs(allEncodings, allShapes))
+  }
+
+  @Test
+  fun spdifListOnAStereo48kOnlyRouteNamesTheCoreCodecsOnly() {
+    // E-AC3 (192kHz), TrueHD MAT and DTS-HD MA (192kHz/8ch) have no track to ride here.
+    assertEquals("ac3,dts", spdifCodecs(allEncodings, setOf(MpvIecShape.STEREO_48K)))
+  }
+
+  @Test
+  fun dtsHdFallsBackToThePlainCoreWithoutTheCarrierShapeOrARawTrack() {
+    // Advertising ENCODING_DTS_HD says the receiver decodes it, not that the route takes the
+    // 192kHz/8ch carrier or the raw 48kHz/7.1 track (#1988); naming `dts-hd` anyway strands playback.
+    assertEquals(
+      "dts",
+      spdifCodecs(setOf(C.ENCODING_DTS, C.ENCODING_DTS_HD), setOf(MpvIecShape.STEREO_48K))
+    )
+  }
+
+  @Test
+  fun eac3IsNotNamedWithoutThe192kStereoShape() {
+    assertEquals("", spdifCodecs(setOf(C.ENCODING_E_AC3), setOf(MpvIecShape.STEREO_48K)))
+  }
+
+  @Test
+  fun trueHdIsNotNamedWithoutTheCarrierShapeOrARawTrack() {
+    assertEquals(
+      "",
+      spdifCodecs(
+        setOf(C.ENCODING_DOLBY_TRUEHD),
+        setOf(MpvIecShape.STEREO_48K, MpvIecShape.STEREO_192K)
+      )
+    )
+  }
+
+  @Test
+  fun plainDtsSurvivesWhenTheRouteDoesNotAdvertiseDtsHd() {
+    // The core burst is stereo/48k, so it rides a full-shape route unchanged when only the
+    // lossless encoding is missing.
+    assertEquals("dts", spdifCodecs(setOf(C.ENCODING_DTS), allShapes))
   }
 
   @Test
   fun spdifListDropsCodecsTheRouteCannotBitstream() {
-    // Google TV Streamer over HDMI to a Dolby-only sink: AC3 bitstreams, DTS does not (#1703).
+    // Google TV Streamer over HDMI to a Dolby-only sink: AC3/E-AC3 bitstream, DTS does not (#1703).
     val dolbyOnlyRoute = setOf(C.ENCODING_AC3, C.ENCODING_E_AC3)
 
-    assertEquals("ac3", mpvSpdifCodecs { encoding -> encoding in dolbyOnlyRoute })
+    assertEquals("ac3,eac3", spdifCodecs(dolbyOnlyRoute, allShapes))
   }
 
   @Test
   fun spdifListIsEmptyForPcmOnlyRoutes() {
-    assertEquals("", mpvSpdifCodecs { false })
+    assertEquals("", mpvSpdifCodecs({ false }, { false }))
+  }
+
+  @Test
+  fun spdifListIsEmptyWhenTheRouteTakesNoIecTrackAtAll() {
+    // Every encoding advertised, but no raw track and no IEC 61937 shape opens: mpv has no
+    // decode fallback for a named codec, so nothing may be named (#1991).
+    assertEquals("", spdifCodecs(allEncodings, emptySet()))
+  }
+
+  @Test
+  fun rawCapableRouteBitstreamsTheCoreCodecsWithoutAnyIecShape() {
+    // #2177's Shield: every mpv IEC track opens and drains into silence, while raw
+    // ENCODING_AC3/E_AC3/DTS tracks (the ExoPlayer transport) play. The AO opens raw first,
+    // so raw support alone must qualify the core codecs.
+    assertEquals(
+      "ac3,eac3,dts",
+      spdifCodecs(allEncodings, emptySet(), raw = setOf(C.ENCODING_AC3, C.ENCODING_E_AC3, C.ENCODING_DTS))
+    )
+  }
+
+  @Test
+  fun rawDtsHdTrackQualifiesDtsHdWithoutTheCarrier() {
+    // #2333's TCL C8K: no IEC 61937 profile at all, but a native DTS-HD offload port at
+    // 48kHz/7.1 that ExoPlayer plays DTS-HD MA through. The AO unwraps the burst into that
+    // track when the route refuses the carrier, so raw support alone must name `dts-hd` — and
+    // it still supersedes the plain core name. The same port offers raw TrueHD.
+    assertEquals("ac3,eac3,truehd,dts-hd", spdifCodecs(allEncodings, emptySet(), raw = allEncodings))
+  }
+
+  @Test
+  fun rawTrueHdTrackQualifiesTrueHdWithoutTheCarrier() {
+    // #2333's TCL C8K has no IEC 61937 profile but offloads raw TrueHD. The AO rebuilds the
+    // access units into Kodi's raw 192kHz/7.1 track when the route refuses the carrier.
+    assertEquals("truehd", spdifCodecs(setOf(C.ENCODING_DOLBY_TRUEHD), emptySet(), raw = setOf(C.ENCODING_DOLBY_TRUEHD)))
+  }
+
+  @Test
+  fun rawProbeIsSkippedForTheCarrierFirstCodecsWhenTheCarrierQualifiesThem() {
+    // The carrier is the AO's first choice for TrueHD and DTS-HD, and the cheaper probe here.
+    val codecs = mpvSpdifCodecs(
+      { true },
+      { true },
+      { encoding ->
+        if (encoding == C.ENCODING_DTS_HD || encoding == C.ENCODING_DOLBY_TRUEHD) {
+          throw AssertionError("raw track probed for $encoding with the carrier present")
+        }
+        true
+      }
+    )
+    assertEquals("ac3,eac3,truehd,dts-hd", codecs)
+  }
+
+  @Test
+  fun rawTracksAreProbedInTheShapeTheAoOpens() {
+    // ExoPlayer opened DTS-HD MA at 48kHz/8ch on #2333's route, and the AO opens raw TrueHD at
+    // Kodi's 192kHz/7.1, not media3's stream rate: probing any other shape asks about a track
+    // the AO never opens.
+    assertEquals(AudioFormat.CHANNEL_OUT_7POINT1_SURROUND, mpvRawChannelMask(C.ENCODING_DTS_HD))
+    assertEquals(AudioFormat.CHANNEL_OUT_7POINT1_SURROUND, mpvRawChannelMask(C.ENCODING_DOLBY_TRUEHD))
+    assertEquals(AudioFormat.CHANNEL_OUT_STEREO, mpvRawChannelMask(C.ENCODING_DTS))
+    assertEquals(AudioFormat.CHANNEL_OUT_STEREO, mpvRawChannelMask(C.ENCODING_E_AC3))
+    assertEquals(192_000, mpvRawSampleRate(C.ENCODING_DOLBY_TRUEHD))
+    assertEquals(48_000, mpvRawSampleRate(C.ENCODING_DTS_HD))
+    assertEquals(48_000, mpvRawSampleRate(C.ENCODING_AC3))
+  }
+
+  @Test
+  fun onlyRawFirstCodecsOpenRawWithoutARouteOracle() {
+    // Below API 29 the AO cannot ask the route, so it keeps the carrier for TrueHD and DTS-HD;
+    // naming them for a raw track there would hand the AO a codec it opens as a carrier.
+    assertTrue(mpvRawTrackWithoutOracle(C.ENCODING_AC3))
+    assertTrue(mpvRawTrackWithoutOracle(C.ENCODING_E_AC3))
+    assertTrue(mpvRawTrackWithoutOracle(C.ENCODING_DTS))
+    assertFalse(mpvRawTrackWithoutOracle(C.ENCODING_DTS_HD))
+    assertFalse(mpvRawTrackWithoutOracle(C.ENCODING_DOLBY_TRUEHD))
+  }
+
+  @Test
+  fun dtsHdStillSupersedesPlainDtsWhenDtsBitstreamsRaw() {
+    // dts-hd selects the lossless spdif decoder for the whole dts codec; the raw core track
+    // must not resurrect the plain name beside it.
+    assertEquals("ac3,eac3,truehd,dts-hd", spdifCodecs(allEncodings, allShapes, raw = allEncodings))
   }
 
   @Test
@@ -204,4 +342,151 @@ class AudioOutputPolicyTest {
       )
     }
   }
+
+  @Test
+  fun rawTrackAcceptsAnOffloadFlaggedRouteWhereAnIecShapeDoesNot() {
+    // #2333's TCL C8K declares its only encoded-format port DIRECT|COMPRESS_OFFLOAD, so
+    // getDirectPlaybackSupport answers offload-only for the port ExoPlayer bitstreams E-AC3
+    // through. The raw AC3/E-AC3/DTS tracks open on that port; the IEC shapes keep demanding
+    // the bitstream bit (raw TrueHD behind #1804 reported offload-only and never drained).
+    val offloadOnly = AudioManager.DIRECT_PLAYBACK_OFFLOAD_GAPLESS_SUPPORTED
+    assertTrue(rawTrackDirectModeUsable(offloadOnly))
+    assertFalse(iecShapeDirectModeUsable(offloadOnly))
+
+    val bitstream = AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED or AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED
+    assertTrue(rawTrackDirectModeUsable(bitstream))
+    assertTrue(iecShapeDirectModeUsable(bitstream))
+
+    assertFalse(rawTrackDirectModeUsable(AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED))
+    assertFalse(iecShapeDirectModeUsable(AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED))
+  }
+
+  @Test
+  fun miBoxRouteWithASinkWithoutDtsDecodesEveryDtsTrackInMpv() {
+    assertEquals(
+      "ac3,eac3,truehd",
+      spdifCodecs(
+        allEncodings,
+        allShapes,
+        raw = setOf(C.ENCODING_AC3, C.ENCODING_E_AC3, C.ENCODING_DTS),
+        sinkDecodes = noDtsSink
+      )
+    )
+  }
+
+  @Test
+  fun aSinkWithoutDtsGetsNoDtsCodecOnARawOnlyRouteEither() {
+    assertEquals(
+      "ac3,eac3,truehd",
+      spdifCodecs(allEncodings, emptySet(), raw = allEncodings, sinkDecodes = noDtsSink)
+    )
+    assertEquals("", spdifCodecs(setOf(C.ENCODING_DTS), allShapes, raw = setOf(C.ENCODING_DTS), sinkDecodes = noDtsSink))
+  }
+
+  @Test
+  fun dtsHdCarrierIsRefusedWhenTheSinkAdvertisesNoDts() {
+    assertFalse(dtsHdCarrierUsable({ true }, { true }, sinkDecodesDts = { false }))
+    assertFalse(
+      dtsHdCarrierUsable(
+        { true },
+        { throw AssertionError("carrier probed for a sink without DTS") },
+        sinkDecodesDts = { false }
+      )
+    )
+    assertTrue(dtsHdCarrierUsable({ true }, { true }, sinkDecodesDts = { true }))
+  }
+
+  @Test
+  fun sinkWithoutADtsDescriptorDoesNotAdvertiseDts() {
+    val miBoxHdmiSink = intArrayOf(
+      AudioFormat.ENCODING_PCM_16BIT,
+      AudioFormat.ENCODING_AC3,
+      AudioFormat.ENCODING_E_AC3,
+      AudioFormat.ENCODING_IEC61937,
+      AudioFormat.ENCODING_E_AC3_JOC
+    )
+
+    assertFalse(sinkAdvertisesDts(listOf(miBoxHdmiSink)))
+    assertTrue(sinkAdvertisesDts(listOf(miBoxHdmiSink + AudioFormat.ENCODING_DTS)))
+    assertTrue(sinkAdvertisesDts(listOf(miBoxHdmiSink, intArrayOf(AudioFormat.ENCODING_AC3, AudioFormat.ENCODING_DTS_HD))))
+    val encodingDtsHdMa = 29
+    assertTrue(sinkAdvertisesDts(listOf(intArrayOf(AudioFormat.ENCODING_AC3, encodingDtsHdMa))))
+  }
+
+  @Test
+  fun sinkWhoseCapabilitiesAreUnknownKeepsTheCurrentDtsBehaviour() {
+    assertTrue(sinkAdvertisesDts(emptyList()))
+    assertTrue(sinkAdvertisesDts(listOf(intArrayOf())))
+    assertTrue(sinkAdvertisesDts(listOf(intArrayOf(AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_PCM_FLOAT))))
+    assertTrue(sinkAdvertisesDts(listOf(intArrayOf(AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_IEC61937))))
+    assertTrue(sinkAdvertisesDts(listOf(dolbyOnlyHdmiEncodings, intArrayOf(AudioFormat.ENCODING_PCM_16BIT))))
+  }
+
+  @Test
+  fun anActiveOpticalOrUsbOutputIsNotJudgedByAnInactiveHdmiSink() {
+    for (activeType in listOf(AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_DEVICE)) {
+      val active = AudioOutputRef(activeType, "active")
+      val encodings = movieSinkEncodings(listOf(inactiveHdmiWithoutDts, active), activeRoute = listOf(active))
+
+      assertEquals(emptyList<IntArray>(), encodings)
+      assertTrue(sinkAdvertisesDts(encodings))
+    }
+  }
+
+  @Test
+  fun theActiveHdmiOutputIsTheSinkThatIsJudged() {
+    val activeHdmiWithDts = AudioOutputRef(
+      AudioDeviceInfo.TYPE_HDMI_ARC,
+      "arc",
+      intArrayOf(AudioFormat.ENCODING_AC3, AudioFormat.ENCODING_DTS)
+    )
+    val outputs = listOf(inactiveHdmiWithoutDts, activeHdmiWithDts)
+
+    val encodings = movieSinkEncodings(outputs, activeRoute = listOf(AudioOutputRef(AudioDeviceInfo.TYPE_HDMI_ARC, "arc")))
+
+    assertEquals(listOf(activeHdmiWithDts.encodings.toList()), encodings.map { it.toList() })
+    assertTrue(sinkAdvertisesDts(encodings))
+  }
+
+  @Test
+  fun everyHdmiOutputCountsWhenTheActiveRouteIsUnknownOrUnmatched() {
+    val outputs = listOf(inactiveHdmiWithoutDts)
+    val expected = listOf(dolbyOnlyHdmiEncodings.toList())
+
+    assertEquals(expected, movieSinkEncodings(outputs, activeRoute = null).map { it.toList() })
+    assertEquals(expected, movieSinkEncodings(outputs, activeRoute = emptyList()).map { it.toList() })
+    assertEquals(
+      expected,
+      movieSinkEncodings(outputs, activeRoute = listOf(AudioOutputRef(AudioDeviceInfo.TYPE_HDMI, "other"))).map { it.toList() }
+    )
+  }
+
+  private val dolbyOnlyHdmiEncodings = intArrayOf(
+    AudioFormat.ENCODING_PCM_16BIT,
+    AudioFormat.ENCODING_AC3,
+    AudioFormat.ENCODING_E_AC3,
+    AudioFormat.ENCODING_IEC61937
+  )
+
+  private val inactiveHdmiWithoutDts = AudioOutputRef(AudioDeviceInfo.TYPE_HDMI, "hdmi", dolbyOnlyHdmiEncodings)
+
+  private val noDtsSink: (Int) -> Boolean = { !isDtsEncoding(it) }
+
+  /** Every encoding the spdif table can ask for, i.e. a receiver that decodes all of them. */
+  private val allEncodings = setOf(
+    C.ENCODING_AC3,
+    C.ENCODING_E_AC3,
+    C.ENCODING_DOLBY_TRUEHD,
+    C.ENCODING_DTS,
+    C.ENCODING_DTS_HD
+  )
+
+  private val allShapes = MpvIecShape.values().toSet()
+
+  private fun spdifCodecs(
+    encodings: Set<Int>,
+    shapes: Set<MpvIecShape>,
+    raw: Set<Int> = emptySet(),
+    sinkDecodes: (Int) -> Boolean = { true }
+  ): String = mpvSpdifCodecs({ it in encodings }, { it in shapes }, { it in raw }, sinkDecodes)
 }

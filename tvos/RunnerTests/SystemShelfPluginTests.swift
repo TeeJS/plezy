@@ -113,7 +113,8 @@ private final class SystemShelfSyncHarness {
     generation: Int64,
     items: [[String: Any]],
     ownerId: String = "profile-a",
-    engineEpoch: UInt64? = nil
+    engineEpoch: UInt64? = nil,
+    sectionTitle: String? = nil
   ) -> Bool {
     let environment = SystemShelfSyncEnvironment(
       defaults: defaults,
@@ -142,6 +143,7 @@ private final class SystemShelfSyncHarness {
         engineEpoch: engineEpoch
       ),
       rawItems: items,
+      sectionTitle: sectionTitle,
       state: &state,
       environment: environment
     )
@@ -179,6 +181,27 @@ private final class SystemShelfSyncHarness {
     )
   }
 
+  func updateSources(generation: Int64, episodePoster: ShelfEpisodePoster?) -> Bool {
+    SystemShelfPlugin.updateSources(
+      envelope: envelope(generation: generation),
+      rawServers: [
+        [
+          "serverId": "srv-plex", "kind": "plex", "name": "Den",
+          "baseUrl": "https://plex.example.com", "token": "tok-a",
+        ]
+      ],
+      maxItems: nil,
+      sectionTitle: nil,
+      episodePoster: episodePoster,
+      state: &state,
+      defaults: defaults,
+      storeTokens: { _, _ in true },
+      notifyChange: { [unowned self] in
+        notificationCount += 1
+      }
+    )
+  }
+
   func envelope(
     generation: Int64,
     ownerId: String = "profile-a",
@@ -198,6 +221,15 @@ private final class SystemShelfSyncHarness {
     )
     let sections = try XCTUnwrap(payload["sections"] as? [[String: Any]])
     return sections.flatMap { $0["items"] as? [[String: Any]] ?? [] }
+  }
+
+  func currentSectionTitles() throws -> [String] {
+    let data = try XCTUnwrap(defaults.data(forKey: SystemShelfPlugin.cacheDataKey))
+    let payload = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: data) as? [String: Any]
+    )
+    let sections = try XCTUnwrap(payload["sections"] as? [[String: Any]])
+    return sections.compactMap { $0["title"] as? String }
   }
 
   func artworkURL(for key: String) -> URL? {
@@ -288,6 +320,53 @@ final class SystemShelfPluginTests: XCTestCase {
     XCTAssertNil(harness.defaults.data(forKey: SystemShelfPlugin.cacheDataKey))
     XCTAssertFalse(FileManager.default.fileExists(atPath: harness.root.path))
     XCTAssertEqual(harness.notificationCount, 3)
+  }
+
+  func testUpdateSourcesHandsTheEpisodePosterPreferenceToTheExtension() throws {
+    let harness = try SystemShelfSyncHarness()
+    defer { harness.cleanup() }
+
+    let cases: [(Int64, ShelfEpisodePoster?, ShelfEpisodePoster)] = [
+      (1, .season, .season),
+      // An app that sends no preference leaves the extension on series posters.
+      (2, nil, .series),
+    ]
+    for (generation, sent, resolved) in cases {
+      XCTAssertTrue(harness.updateSources(generation: generation, episodePoster: sent))
+      let data = try XCTUnwrap(harness.defaults.data(forKey: SystemShelfPlugin.sourcesKey))
+      let sources = try XCTUnwrap(
+        ShelfSourceStore.resolve(payloadData: data, tokensByServerId: ["srv-plex": "tok-a"])
+      )
+      XCTAssertEqual(sources.episodePoster, resolved)
+    }
+  }
+
+  func testSyncPersistsLocalizedSectionTitleWithEnglishFallback() throws {
+    let harness = try SystemShelfSyncHarness()
+    defer { harness.cleanup() }
+
+    XCTAssertTrue(
+      harness.sync(
+        generation: 1,
+        items: [SystemShelfSyncHarness.item()],
+        sectionTitle: "Fortsett å se"
+      )
+    )
+    XCTAssertEqual(try harness.currentSectionTitles(), ["Fortsett å se"])
+
+    // Absent or empty titles fall back to the English literal so an older
+    // app build keeps rendering a labelled shelf.
+    XCTAssertTrue(
+      harness.sync(
+        generation: 2,
+        items: [SystemShelfSyncHarness.item()],
+        sectionTitle: ""
+      )
+    )
+    XCTAssertEqual(try harness.currentSectionTitles(), ["Continue Watching"])
+
+    XCTAssertTrue(harness.sync(generation: 3, items: [SystemShelfSyncHarness.item()]))
+    XCTAssertEqual(try harness.currentSectionTitles(), ["Continue Watching"])
   }
 
   func testReplacementEngineRejectsStaleEngineMutation() throws {

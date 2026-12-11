@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -86,11 +88,11 @@ class TvTextInputController {
   /// Focus the field without opening either native or Flutter text input for
   /// this focus entry.
   void focusInputWithoutOpening() => _host?._focusWithoutKeyboard();
-}
 
-String _describeTextInputKey(KeyEvent event) {
-  return 'type=${event.runtimeType} logical=${event.logicalKey.keyLabel}/${event.logicalKey.keyId} '
-      'physical=${event.physicalKey.usbHidUsage} deviceType=${event.deviceType} character=${event.character}';
+  /// Focus the field and open its text input, as an explicit Select would —
+  /// for a field the app creates on the user's behalf (a new editor row) that
+  /// should be typed into at once, without a second press.
+  void focusAndOpenTextInput() => _host?._focusAndOpenTextInput();
 }
 
 void _logTvTextInput(String message) {
@@ -176,7 +178,7 @@ KeyEventResult _handleInputKey({
   KeyEventResult finish(KeyEventResult result, String reason) {
     if (diagnosticsEnabled) {
       _logTvTextInput(
-        'result=$result reason=$reason key=(${_describeTextInputKey(event)}) '
+        'result=$result reason=$reason key=(${describeKeyEvent(event)}) '
         'usesTvKeyboard=$usesTvKeyboard enabled=$enabled textLength=${controller.text.length} '
         'selection=${controller.selection} onNav(up=${onNavigateUp != null},down=${onNavigateDown != null},'
         'left=${onNavigateLeft != null},right=${onNavigateRight != null}) onSelect=${onSelect != null} onBack=${onBack != null}',
@@ -187,7 +189,7 @@ KeyEventResult _handleInputKey({
 
   if (diagnosticsEnabled) {
     _logTvTextInput(
-      'received key=(${_describeTextInputKey(event)}) usesTvKeyboard=$usesTvKeyboard enabled=$enabled '
+      'received key=(${describeKeyEvent(event)}) usesTvKeyboard=$usesTvKeyboard enabled=$enabled '
       'textLength=${controller.text.length} selection=${controller.selection}',
     );
   }
@@ -227,9 +229,39 @@ KeyEventResult _handleInputKey({
     if (result != KeyEventResult.ignored) return finish(result, 'custom-tv-hardware-keyboard');
   }
 
-  if (onBack != null && key.isBackKey) {
-    if (event is KeyDownEvent) onBack();
-    return finish(KeyEventResult.handled, 'onBack');
+  // A TV back press this field already claimed on KeyDown (its own onBack
+  // below, or the host closing a native session) leaves the matching KeyUp
+  // in flight: swallow it here regardless of onBack, so a field without one
+  // never lets the KeyUp bubble to an ancestor that acts on KeyUp.
+  if (event.logicalKey.isBackKey && PlatformDetector.isTV() && BackKeyUpSuppressor.consumeIfSuppressed(event)) {
+    return finish(KeyEventResult.handled, 'suppressed-back');
+  }
+
+  if (onBack != null && event.logicalKey.isBackKey) {
+    // On TV the native text-input path can swallow the matching KeyUp (the
+    // closing IME session eats it), so back fires on KeyDown — the same
+    // down-only shape as [handleBackKeyAction]'s Apple TV branch, coordinator
+    // mark included so a parallel back dispatch still dedupes. Elsewhere the
+    // shared handler's KeyUp semantics apply.
+    if (PlatformDetector.isTV()) {
+      if (event is KeyDownEvent) {
+        BackKeyCoordinator.markHandled();
+        onBack();
+        // onBack may move focus (empty search field -> sidebar); the matching
+        // KeyUp is then delivered to the NEW focus chain, whose shared
+        // handlers act on KeyUp — a second back action. Arm the suppressor
+        // (after onBack, so a modal opened by it cannot clear the arming) so
+        // whichever chain receives the KeyUp swallows it. This cannot pin:
+        // the suppressor's hardware observer clears the armed state once the
+        // physical press ends, and if the IME swallows that KeyUp entirely,
+        // the next back KeyDown is treated as stale arming and passes
+        // through — see _KeyUpSuppressor.
+        BackKeyUpSuppressor.suppressBackUntilKeyUp();
+      }
+      return finish(KeyEventResult.handled, 'onBack');
+    }
+    final backResult = handleBackKeyAction(event, onBack);
+    if (backResult != KeyEventResult.ignored) return finish(backResult, 'onBack');
   }
 
   // Enter/numpad enter are left to TextField.onSubmitted. Handle only
@@ -306,7 +338,7 @@ bool _shouldPassNativeTvKeyToPlatform({
       _logTvTextInput(
         'native-pass=false reason=inactive-disabled-or-custom enabled=$enabled '
         'usesTvKeyboard=$usesTvKeyboard nativeTextInputActive=$nativeTextInputActive '
-        'isAppleTV=${PlatformDetector.isAppleTV()} key=(${_describeTextInputKey(event)})',
+        'isAppleTV=${PlatformDetector.isAppleTV()} key=(${describeKeyEvent(event)})',
       );
     }
     return false;
@@ -325,7 +357,7 @@ bool _shouldPassNativeTvKeyToPlatform({
   if (TextInputDiagnostics.enabled) {
     _logTvTextInput(
       'native-pass=$shouldPass reason=${shouldPass ? "remote-navigation-key" : "not-navigation-key"} '
-      'key=(${_describeTextInputKey(event)})',
+      'key=(${describeKeyEvent(event)})',
     );
   }
   return shouldPass;
@@ -764,10 +796,83 @@ class _FocusableTextInputHost extends StatefulWidget {
   State<_FocusableTextInputHost> createState() => _FocusableTextInputHostState();
 }
 
-class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
+enum _NativeTextInputEndReason {
+  dismissed,
+  completed,
+  explicitClose,
+  restart,
+  focusLost,
+  configurationChanged,
+  disposed,
+}
+
+/// Kept after dismissal so an IME action already in flight can still complete
+/// this session, but never a replacement session on the same field.
+class _NativeTextInputSession {
+  final FocusNode focusNode;
+  _NativeTextInputEndReason? endReason;
+  bool keyboardWasVisible = false;
+
+  _NativeTextInputSession(this.focusNode);
+
+  bool get isActive => endReason == null;
+}
+
+/// The text-input hosts installed on one [FocusNode], so the node's
+/// `onKeyEvent` has a single owner however many hosts reach it.
+///
+/// Hosts overlap on a caller-supplied node: a field remounted within one
+/// frame builds its replacement host before the old one is disposed at the
+/// end of that frame, and a host whose `focusNode` changes can claim a node a
+/// sibling has not released yet. Hosts therefore never call each other:
+/// chaining to whatever handler the node held let a surviving host invoke a
+/// disposed one. The node runs only its newest host, and every host defers
+/// first to [_base], the handler the node carried before any host arrived.
+/// Removing the owner hands the node to the newest remaining host, and the
+/// last removal gives the node back to [_base].
+class _TextInputKeyHandlerOwners {
+  static final Expando<_TextInputKeyHandlerOwners> _byNode = Expando('FocusableTextInput key handler owners');
+
+  /// The node's own handler, e.g. one given to `FocusNode(onKeyEvent:)`.
+  FocusOnKeyEventCallback? _base;
+
+  /// Installation order; the last host owns the node's `onKeyEvent`.
+  final List<_FocusableTextInputHostState> _hosts = [];
+
+  static FocusOnKeyEventCallback? baseOf(FocusNode node) => _byNode[node]?._base;
+
+  /// Registers [host] on [node] and points the node at its newest host.
+  /// Returns whether that changed the node's handler.
+  static bool install(FocusNode node, _FocusableTextInputHostState host) {
+    final owners = _byNode[node] ??= _TextInputKeyHandlerOwners();
+    final current = node.onKeyEvent;
+    // A handler no host installed — the node's own, or one assigned to it
+    // since — is what every host defers to.
+    if (!owners._hosts.any((installed) => identical(installed._keyHandler, current))) {
+      owners._base = current;
+    }
+    if (!owners._hosts.contains(host)) owners._hosts.add(host);
+    final owner = owners._hosts.last._keyHandler;
+    if (identical(current, owner)) return false;
+    node.onKeyEvent = owner;
+    return true;
+  }
+
+  /// Unregisters [host] from [node]. If [host] owned the node, the newest
+  /// remaining host takes over, or the base handler once none is left.
+  static void uninstall(FocusNode node, _FocusableTextInputHostState host) {
+    final owners = _byNode[node];
+    if (owners == null || !owners._hosts.remove(host)) return;
+    if (identical(node.onKeyEvent, host._keyHandler)) {
+      node.onKeyEvent = owners._hosts.isEmpty ? owners._base : owners._hosts.last._keyHandler;
+    }
+    if (owners._hosts.isEmpty) _byNode[node] = null;
+  }
+}
+
+class _FocusableTextInputHostState extends State<_FocusableTextInputHost> with WidgetsBindingObserver {
   final OwnedFocusNodeBinding _focusNodeBinding = OwnedFocusNodeBinding();
   FocusNode? _installedFocusNode;
-  FocusOnKeyEventCallback? _previousOnKeyEvent;
   late final FocusOnKeyEventCallback _keyHandler = _handleKey;
   late final VoidCallback _focusListener = _handleFocusChanged;
   final Object _nativeFocusToken = Object();
@@ -778,10 +883,13 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
   bool _suppressTvKeyboardAutoOpen = false;
   bool _hasSeenTvKeyboardFocus = false;
   bool _suppressTvKeyboardForCurrentFocus = false;
-  bool _nativeTextInputActivated = false;
+  _NativeTextInputSession? _nativeTextInputSession;
+  int _nativeTextInputGeneration = 0;
+  ui.FlutterView? _nativeTextInputView;
   bool _hasSeenNativeTextInputFocus = false;
   bool _suppressNativeTextInputForCurrentFocus = false;
-  bool _nativeTextInputCompletionHandled = false;
+
+  bool get _nativeTextInputActivated => _nativeTextInputSession?.isActive == true;
 
   FocusNode get _effectiveFocusNode => _focusNodeBinding.node;
 
@@ -790,6 +898,40 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
     super.initState();
     _focusNodeBinding.bind(externalNode: widget.input.focusNode, debugLabel: 'FocusableTextInput');
     widget.input.tvTextInputController?._attach(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_nativeTextInputView != null) {
+      final view = View.of(context);
+      if (!identical(view, _nativeTextInputView)) {
+        _nativeTextInputView = view;
+        _nativeTextInputSession?.keyboardWasVisible = view.viewInsets.bottom > 0;
+        _nativeTextInputGeneration++;
+      }
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    final session = _nativeTextInputSession;
+    if (!mounted || session == null || !session.isActive || !session.focusNode.hasFocus) return;
+    final view = View.of(context);
+    if (!identical(view, _nativeTextInputView)) {
+      _nativeTextInputView = view;
+      session.keyboardWasVisible = view.viewInsets.bottom > 0;
+      _nativeTextInputGeneration++;
+      return;
+    }
+    if (view.viewInsets.bottom > 0) {
+      session.keyboardWasVisible = true;
+    } else if (session.keyboardWasVisible) {
+      // Leanback can consume Back and hide without closing the connection or
+      // sending performAction. Zero before any visible metrics is not a hide:
+      // the IME may still be opening, or this may be a hardware keyboard.
+      _endNativeTextInput(_NativeTextInputEndReason.dismissed);
+    }
   }
 
   @override
@@ -808,13 +950,17 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
       _tvKeyboardOpenScheduled = false;
       _hasSeenTvKeyboardFocus = false;
       _suppressTvKeyboardForCurrentFocus = false;
-      _nativeTextInputActivated = false;
+      _endNativeTextInput(_NativeTextInputEndReason.configurationChanged, rebuild: false);
       _hasSeenNativeTextInputFocus = false;
       _suppressNativeTextInputForCurrentFocus = false;
     }
     if (oldWidget.input.tvTextInputPresentation != widget.input.tvTextInputPresentation ||
-        oldWidget.input.tvTextInputAutoOpenBehavior != widget.input.tvTextInputAutoOpenBehavior) {
-      _nativeTextInputActivated = false;
+        oldWidget.input.tvTextInputAutoOpenBehavior != widget.input.tvTextInputAutoOpenBehavior ||
+        oldWidget.input.enabled != widget.input.enabled ||
+        oldWidget.input.controller != widget.input.controller ||
+        oldWidget.input.keyboardType != widget.input.keyboardType ||
+        oldWidget.input.maxLines != widget.input.maxLines) {
+      _endNativeTextInput(_NativeTextInputEndReason.configurationChanged, rebuild: false);
       _hasSeenNativeTextInputFocus = false;
       _suppressNativeTextInputForCurrentFocus = false;
     }
@@ -826,6 +972,7 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
   @override
   void dispose() {
     widget.input.tvTextInputController?._detach(this);
+    _endNativeTextInput(_NativeTextInputEndReason.disposed, rebuild: false);
     _restoreInstalledHandler();
     // The keyboard is a navigator route — it must not outlive the field that
     // opened it (e.g. a form section swapped out while the keyboard is up).
@@ -867,11 +1014,12 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
     final scope = node.enclosingScope;
     if (scope == null || !identical(FocusManager.instance.primaryFocus, scope)) return;
 
-    _setNativeTextInputActivated(false);
+    _endNativeTextInput(_NativeTextInputEndReason.focusLost);
+    final generation = _nativeTextInputGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || generation != _nativeTextInputGeneration) return;
       final target = _installedFocusNode;
-      if (target == null || target.hasFocus || !target.canRequestFocus) return;
+      if (!identical(target, node) || target == null || target.hasFocus || !target.canRequestFocus) return;
       if (!identical(FocusManager.instance.primaryFocus, scope)) return;
       // Set before requesting focus so the resulting focus-change callback
       // cannot reopen the keyboard we were just dismissed out of.
@@ -885,7 +1033,7 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
     final focused = _installedFocusNode?.hasFocus == true && input.enabled && input._usesNativeTvKeyboard;
     if (!focused) {
       _suppressNativeTextInputForCurrentFocus = false;
-      _setNativeTextInputActivated(false);
+      _endNativeTextInput(_NativeTextInputEndReason.focusLost);
       return;
     }
     if (_suppressNativeTextInputForCurrentFocus) return;
@@ -901,47 +1049,109 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
       case TvTextInputAutoOpenBehavior.automatic:
         if (PlatformDetector.isAppleTV() && _hasSeenNativeTextInputFocus) return;
         _hasSeenNativeTextInputFocus = true;
-        _setNativeTextInputActivated(true);
+        _beginNativeTextInput();
       case TvTextInputAutoOpenBehavior.afterFirstFocus:
         if (!_hasSeenNativeTextInputFocus) {
           _hasSeenNativeTextInputFocus = true;
           _suppressNativeTextInputForCurrentFocus = true;
           return;
         }
-        _setNativeTextInputActivated(true);
+        _beginNativeTextInput();
       case TvTextInputAutoOpenBehavior.never:
         return;
     }
   }
 
-  void _setNativeTextInputActivated(bool activated) {
-    if (_nativeTextInputActivated == activated) return;
-    if (activated) _nativeTextInputCompletionHandled = false;
-    if (!mounted) {
-      _nativeTextInputActivated = activated;
+  void _beginNativeTextInput() {
+    final node = _installedFocusNode;
+    if (_nativeTextInputActivated || node == null || !node.hasFocus) return;
+    _nativeTextInputGeneration++;
+    _nativeTextInputSession = _NativeTextInputSession(node);
+    if (!PlatformDetector.isAppleTV() && defaultTargetPlatform == TargetPlatform.android) {
+      // Observe the owning view, not MediaQuery: Scaffold removes the bottom
+      // inset before building its body. A focus handoff can keep the same IME
+      // visible, so sample the current view rather than wait for another show.
+      _nativeTextInputView = View.of(context);
+      _nativeTextInputSession!.keyboardWasVisible = _nativeTextInputView!.viewInsets.bottom > 0;
+      WidgetsBinding.instance.addObserver(this);
+    }
+    _syncNativeTextInputFocus();
+    setState(() {});
+  }
+
+  void _endNativeTextInput(_NativeTextInputEndReason reason, {bool rebuild = true}) {
+    final session = _nativeTextInputSession;
+    if (session == null) {
+      if (reason == _NativeTextInputEndReason.explicitClose ||
+          reason == _NativeTextInputEndReason.configurationChanged ||
+          reason == _NativeTextInputEndReason.disposed) {
+        _nativeTextInputGeneration++;
+      }
       return;
     }
-    setState(() => _nativeTextInputActivated = activated);
+    if (session.endReason == reason) return;
+    final wasActive = session.isActive;
+    session.endReason = reason;
+    session.keyboardWasVisible = false;
+    _nativeTextInputGeneration++;
+    if (_nativeTextInputView != null) {
+      WidgetsBinding.instance.removeObserver(this);
+      _nativeTextInputView = null;
+    }
+    if (reason == _NativeTextInputEndReason.dismissed ||
+        reason == _NativeTextInputEndReason.completed ||
+        reason == _NativeTextInputEndReason.explicitClose ||
+        reason == _NativeTextInputEndReason.restart) {
+      _suppressNativeTextInputForCurrentFocus = true;
+    }
+    _setNativeTextInputFocused(false);
+    if (wasActive && rebuild && mounted) setState(() {});
+  }
+
+  void _scheduleNativeTextInputReactivation() {
+    final generation = _nativeTextInputGeneration;
+    final node = _installedFocusNode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _nativeTextInputGeneration ||
+          !identical(node, _installedFocusNode) ||
+          node?.hasFocus != true) {
+        return;
+      }
+      _activateNativeTextInput();
+    });
   }
 
   void _activateNativeTextInput() {
     if (!widget.input.enabled || !widget.input._usesNativeTvKeyboard) return;
     _hasSeenNativeTextInputFocus = true;
     _suppressNativeTextInputForCurrentFocus = false;
-    _setNativeTextInputActivated(true);
+    _beginNativeTextInput();
   }
 
   VoidCallback? get _effectiveOnEditingComplete {
     final input = widget.input;
     if (!input._usesNativeTvKeyboard) return input._effectiveOnEditingComplete;
-    return _handleNativeEditingComplete;
+    final session = _nativeTextInputSession;
+    return () => _handleNativeEditingComplete(session);
   }
 
-  void _handleNativeEditingComplete() {
-    if (_nativeTextInputCompletionHandled) return;
-    _nativeTextInputCompletionHandled = true;
-    _suppressNativeTextInputForCurrentFocus = true;
-    _setNativeTextInputActivated(false);
+  void _handleNativeEditingComplete(_NativeTextInputSession? session) {
+    if (!mounted ||
+        session == null ||
+        !identical(session, _nativeTextInputSession) ||
+        !session.focusNode.hasFocus ||
+        !widget.input.enabled ||
+        !widget.input._usesNativeTvKeyboard) {
+      return;
+    }
+    // Hide and performAction are separate platform notifications. A hide is
+    // not completion, but must not consume a real Done/Previous delivered for
+    // this same connection before EditableText detaches it at rebuild. Accept
+    // that action once even if metrics won the race; every other terminal
+    // reason (or a successor session) makes the callback stale.
+    if (!session.isActive && session.endReason != _NativeTextInputEndReason.dismissed) return;
+    _endNativeTextInput(_NativeTextInputEndReason.completed);
 
     final input = widget.input;
     final callback = input._effectiveOnEditingComplete;
@@ -968,7 +1178,7 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
   void _syncNativeTextInputFocus() {
     // Activation-based, not focus-based: the platform hint pauses the gamepad
     // bridge and defers the pre-IME D-pad intercept to the IME, and it arms
-    // MainActivity's soft-input show-retry/repair session — all of which must
+    // PlezyActivity's soft-input show-retry/repair session — all of which must
     // track a *live* text input session, not a merely focused (read-only
     // gated) field. A dismissed keyboard therefore hands D-pad routing back
     // to the app immediately.
@@ -1111,9 +1321,8 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
   /// that must show results instead of the keyboard). Suppresses auto-reopen
   /// so a field that keeps or regains focus does not relaunch it.
   void _dismissTvKeyboard() {
-    if (widget.input._usesNativeTvKeyboard && _nativeTextInputActivated) {
-      _suppressNativeTextInputForCurrentFocus = true;
-      _setNativeTextInputActivated(false);
+    if (widget.input._usesNativeTvKeyboard) {
+      _endNativeTextInput(_NativeTextInputEndReason.explicitClose);
     }
 
     // No-op for the Flutter presentation when no overlay is up: setting its
@@ -1133,15 +1342,64 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
     _suppressNativeTextInputForCurrentFocus = true;
     _tvKeyboardOpenScheduled = false;
     if (widget.input._usesNativeTvKeyboard) {
-      _setNativeTextInputActivated(false);
+      _endNativeTextInput(_NativeTextInputEndReason.explicitClose);
     }
     final focusNode = _installedFocusNode ?? _effectiveFocusNode;
+    final generation = _nativeTextInputGeneration;
     focusNode.requestFocus();
     scheduleMicrotask(() {
-      if (!mounted || focusNode.hasFocus || _tvKeyboardOpen || _tvKeyboardOpenScheduled) return;
+      if (!mounted ||
+          generation != _nativeTextInputGeneration ||
+          !identical(focusNode, _installedFocusNode) ||
+          focusNode.hasFocus ||
+          _tvKeyboardOpen ||
+          _tvKeyboardOpenScheduled) {
+        return;
+      }
       _suppressTvKeyboardAutoOpen = false;
       _suppressNativeTextInputForCurrentFocus = false;
     });
+  }
+
+  /// Focus the field and open text input as an explicit Select would. Clears
+  /// per-focus suppression first so a field configured with
+  /// [TvTextInputAutoOpenBehavior.never] still opens.
+  void _focusAndOpenTextInput() {
+    _suppressTvKeyboardAutoOpen = false;
+    _suppressNativeTextInputForCurrentFocus = false;
+    final focusNode = _installedFocusNode ?? _effectiveFocusNode;
+    if (focusNode.hasFocus) {
+      _openTextInputForFocusedField();
+      return;
+    }
+    focusNode.requestFocus();
+    final generation = _nativeTextInputGeneration;
+    // Focus lands in FocusManager's microtask. Activating before that would be
+    // undone by the focus sync this frame's build already scheduled, which
+    // deactivates an unfocused field.
+    scheduleMicrotask(() {
+      if (mounted &&
+          generation == _nativeTextInputGeneration &&
+          identical(focusNode, _installedFocusNode) &&
+          focusNode.hasFocus) {
+        _openTextInputForFocusedField();
+      }
+    });
+  }
+
+  void _openTextInputForFocusedField() {
+    if (widget.input._usesNativeTvKeyboard) {
+      _activateNativeTextInput();
+    } else if (widget.input._hasTvKeyboard && !_tvKeyboardOpen && !_tvKeyboardOpenScheduled) {
+      // The overlay is a navigator route; push it once the focus request has
+      // landed so the route's focus scope does not race the field's.
+      _tvKeyboardOpenScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _tvKeyboardOpenScheduled = false;
+        _openTvKeyboard();
+      });
+    }
   }
 
   void _setNativeTextInputFocused(bool focused) {
@@ -1155,12 +1413,12 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    final previous = _previousOnKeyEvent;
-    if (previous != null && !identical(previous, _keyHandler)) {
-      final result = previous(node, event);
-      _logTvTextInput(
-        'Host.previousOnKeyEvent node=${node.debugLabel} result=$result key=(${_describeTextInputKey(event)})',
-      );
+    // The node's own handler only — never another host's; see
+    // _TextInputKeyHandlerOwners.
+    final base = _TextInputKeyHandlerOwners.baseOf(node);
+    if (base != null) {
+      final result = base(node, event);
+      _logTvTextInput('Host.baseOnKeyEvent node=${node.debugLabel} result=$result key=(${describeKeyEvent(event)})');
       if (result != KeyEventResult.ignored) return result;
     }
     var activateNativeTextInput = widget.input._usesNativeTvKeyboard && !_nativeTextInputActivated;
@@ -1175,8 +1433,9 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
         // keyboard while Flutter focus stayed on the field. Restore the
         // read-only gate so this press navigates Flutter instead of reopening
         // the input connection.
-        _suppressNativeTextInputForCurrentFocus = true;
-        _setNativeTextInputActivated(false);
+        _endNativeTextInput(
+          event.isTvSelectEvent ? _NativeTextInputEndReason.restart : _NativeTextInputEndReason.dismissed,
+        );
         activateNativeTextInput = true;
         if (event.logicalKey.isBackKey) {
           // This is the Menu press that dismissed UIKit's keyboard. Consume its
@@ -1184,35 +1443,33 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
           return KeyEventResult.handled;
         }
         if (event.isTvSelectEvent) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _activateNativeTextInput();
-          });
+          _scheduleNativeTextInputReactivation();
           return KeyEventResult.handled;
         }
       } else if (event.logicalKey.isBackKey) {
         // Android: a healthy IME consumes Back to dismiss itself before the
         // app ever sees it. One arriving here means the keyboard is already
-        // gone (or its key session is broken and MainActivity's repair budget
-        // ran out): close the session and consume the press so it cannot also
-        // pop the route underneath.
-        _suppressNativeTextInputForCurrentFocus = true;
-        _setNativeTextInputActivated(false);
+        // gone (or its key session is broken and PlezyActivity's repair budget
+        // ran out): close the session and claim the whole press — coordinator
+        // mark so a same-press platform popRoute dedupes, suppressor armed so
+        // the matching KeyUp (delivered to this node with the session closed,
+        // or to an ancestor acting on KeyUp) cannot pop the route underneath.
+        _endNativeTextInput(_NativeTextInputEndReason.dismissed);
+        BackKeyCoordinator.markHandled();
+        BackKeyUpSuppressor.suppressBackUntilKeyUp();
         return KeyEventResult.handled;
       } else if (event.isTvSelectEvent) {
         // Android: Select on a field whose keyboard was dismissed re-raises
         // it (EditText parity). Toggle the connection so the engine issues a
-        // fresh TextInput.show; MainActivity's show-retry covers the
+        // fresh TextInput.show; PlezyActivity's show-retry covers the
         // served-view race (#1051/#1079).
-        _suppressNativeTextInputForCurrentFocus = true;
-        _setNativeTextInputActivated(false);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _activateNativeTextInput();
-        });
+        _endNativeTextInput(_NativeTextInputEndReason.restart);
+        _scheduleNativeTextInputReactivation();
         return KeyEventResult.handled;
       }
       // Android arrows fall through deliberately: a healthy visible IME
       // consumes them before the app, and leaked ones are repaired and eaten
-      // by MainActivity — so an arrow reaching this handler is real caret or
+      // by PlezyActivity — so an arrow reaching this handler is real caret or
       // traversal input (BT keyboards included) and keeps the caret-aware
       // edge-escape semantics below.
     }
@@ -1231,34 +1488,35 @@ class _FocusableTextInputHostState extends State<_FocusableTextInputHost> {
     // can't consume directions before our reusable navigation callbacks run.
     if (_installedFocusNode == node) {
       if (identical(node.onKeyEvent, _keyHandler)) return;
-      _previousOnKeyEvent = node.onKeyEvent;
-      node.onKeyEvent = _keyHandler;
-      _logTvTextInput('Host.reinstalled key handler node=${node.debugLabel} previous=${_previousOnKeyEvent != null}');
+      // Replaced outside this file (the newest host retakes it), or owned by
+      // a newer host sharing the node (left alone).
+      if (_TextInputKeyHandlerOwners.install(node, this)) {
+        _logTvTextInput('Host.reinstalled key handler node=${node.debugLabel}');
+      }
       return;
     }
 
     _restoreInstalledHandler();
     _installedFocusNode = node;
-    _previousOnKeyEvent = node.onKeyEvent;
-    node.onKeyEvent = _keyHandler;
+    _TextInputKeyHandlerOwners.install(node, this);
     node.addListener(_focusListener);
-    _logTvTextInput('Host.installed key handler node=${node.debugLabel} previous=${_previousOnKeyEvent != null}');
+    _logTvTextInput(
+      'Host.installed key handler node=${node.debugLabel} '
+      'base=${_TextInputKeyHandlerOwners.baseOf(node) != null}',
+    );
   }
 
   void _restoreInstalledHandler() {
     _logTvTextInput('Host.restoreInstalledHandler node=${_installedFocusNode?.debugLabel}');
     _setNativeTextInputFocused(false);
-    _nativeTextInputActivated = false;
+    _endNativeTextInput(_NativeTextInputEndReason.focusLost, rebuild: false);
     _suppressNativeTextInputForCurrentFocus = false;
     final node = _installedFocusNode;
     if (node != null) {
       node.removeListener(_focusListener);
-      if (identical(node.onKeyEvent, _keyHandler)) {
-        node.onKeyEvent = _previousOnKeyEvent;
-      }
+      _TextInputKeyHandlerOwners.uninstall(node, this);
     }
     _installedFocusNode = null;
-    _previousOnKeyEvent = null;
   }
 
   @override

@@ -38,7 +38,7 @@ class MediaServerAuthException extends MediaServerException {
 /// Auth polling reached a terminal server-side expiry/rejection state before
 /// the user completed the external sign-in flow.
 class MediaServerPinExpiredException extends MediaServerAuthException {
-  const MediaServerPinExpiredException({String? display}) : super('PIN expired before sign-in', display: display);
+  const MediaServerPinExpiredException({super.display}) : super('PIN expired before sign-in');
 }
 
 /// HTTP transport / non-2xx errors. Carries the status code (when known),
@@ -57,11 +57,11 @@ class MediaServerHttpException extends MediaServerException {
   MediaServerHttpException({
     required this.type,
     String? message,
-    String? display,
+    super.display,
     this.statusCode,
     this.responseData,
     this.requestUri,
-  }) : super(message ?? '', display: display);
+  }) : super(message ?? '');
 
   /// Map a caught exception to a [MediaServerHttpException].
   factory MediaServerHttpException.from(Object error, {Uri? uri}) {
@@ -117,6 +117,29 @@ class MediaServerHttpException extends MediaServerException {
     if (uri != null) parts.add('${uri.host}${uri.path}');
     return 'MediaServerHttpException(${parts.join(': ')})';
   }
+}
+
+/// The backend already has a recording scheduled for the requested airing.
+///
+/// Plex signals duplicates with a bare 409, which UI maps by status code.
+/// Jellyfin/Emby answer `POST /LiveTv/Timers` duplicates with a 400 that is
+/// indistinguishable from a malformed request by status alone — only the DVR
+/// adapter knows that call site's semantics, so it rethrows this type and UI
+/// maps it to the "already scheduled" outcome without a backend check.
+class RecordingConflictException extends MediaServerException {
+  const RecordingConflictException(super.message, {super.display});
+}
+
+/// The client refused a server-side media delete because the server does not
+/// allow it right now.
+///
+/// Plex carries out `DELETE /library/metadata/{id}` even when the server's
+/// "Allow media deletion" switch is off (#2897), so `PlexClient` reads the
+/// switch again immediately before sending the DELETE and throws this instead
+/// of sending it. UI maps it to "deletion is turned off on this server" rather
+/// than a generic failure.
+class MediaDeletionRefusedException extends MediaServerException {
+  const MediaDeletionRefusedException(super.message, {super.display});
 }
 
 /// The server explicitly terminated the client's playback session (admin

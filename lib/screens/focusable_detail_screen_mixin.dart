@@ -7,7 +7,6 @@ import '../media/media_item.dart';
 import '../mixins/grid_focus_node_mixin.dart';
 import '../services/settings_service.dart';
 import '../utils/platform_detector.dart';
-import '../widgets/ios_status_bar_tap_scroll_to_top.dart';
 import '../widgets/settings_builder.dart';
 import '../widgets/focusable_media_card.dart';
 import '../widgets/media_card_sliver_layout.dart';
@@ -26,8 +25,8 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   // Action bar key for accessing focus nodes
   final GlobalKey<FocusableActionBarState> actionBarKey = GlobalKey<FocusableActionBarState>();
 
-  // Grid item focus
-  final FocusNode firstItemFocusNode = FocusNode(debugLabel: 'detail_first_item');
+  // The first item shares grid ownership and can move to another index.
+  FocusNode get firstItemFocusNode => getGridItemFocusNode(0, debugLabel: 'detail_first_item');
 
   // App bar focus state
   bool isAppBarFocused = false;
@@ -38,13 +37,11 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   /// Called when items are available and we want to check if focus should be set
   bool get hasItems;
 
-  /// Called to get the list of app bar action configurations
   List<FocusableAction> getAppBarActions();
 
   /// Dispose focus-related resources. Call this from your dispose() method.
   void disposeFocusResources() {
     scrollController.dispose();
-    firstItemFocusNode.dispose();
     disposeGridFocusNodes();
   }
 
@@ -68,46 +65,62 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     navigateToAppBar();
   }
 
-  /// Navigate focus from app bar down to the grid
+  /// Navigate focus from app bar down to the grid: the remembered item while
+  /// its card is mounted, otherwise the first item. A re-sort or BACK from deep
+  /// in the grid leaves the remembered card unmounted; [navigateToAppBar]
+  /// scrolls to the top, so the first row is the one that is built.
   void navigateToGrid() {
     if (!hasItems) return;
-
-    final targetIndex = shouldRestoreGridFocus ? lastFocusedGridIndex! : 0;
 
     setState(() {
       isAppBarFocused = false;
     });
 
-    _focusNodeForIndex(targetIndex).requestFocus();
+    (mountedLastFocusedGridNode ?? firstItemFocusNode).requestFocus();
   }
 
   FocusNode _focusNodeForIndex(int index) => focusNodeForIndex(index, firstItemFocusNode, prefix: 'detail_grid_item');
 
   /// Wrap [slivers] in the standard detail-screen scaffold — an overlay-sheet
   /// host that defers route back to [handleBackNavigation], plus a Scaffold
-  /// with a CustomScrollView bound as the primary scroll view. Callers build
+  /// with a CustomScrollView bound as the primary scroll view. The
+  /// [PrimaryScrollController] wrapper is what lets the Scaffold find the
+  /// scroll view for the iOS status-bar scroll-to-top tap. Callers build
   /// the slivers themselves (typically
   /// `[appBar, ...header, ...buildStateSlivers(), grid]`); a trailing
   /// [SliverSystemBottomInset] is appended so the last row clears the system
   /// navigation bar. Screens that add their own trailing spacer (the music
   /// detail screens reserve the floating mini-player) stack on top of it.
-  Widget buildDetailScaffold({required List<Widget> slivers}) {
+  ///
+  /// [behind] and [above] are painted in a Stack under and over the scroll
+  /// view — artwork that must be taller than the header sliver, or chrome
+  /// pinned to the viewport. Both are usually [Positioned]. They stay
+  /// full-bleed, while the scroll view sits inside the horizontal safe area
+  /// (a landscape notch, iPhone Duo's portrait sensor column).
+  Widget buildDetailScaffold({
+    required List<Widget> slivers,
+    List<Widget> behind = const [],
+    List<Widget> above = const [],
+  }) {
+    Widget body = SafeArea(
+      top: false,
+      bottom: false,
+      child: CustomScrollView(primary: true, slivers: [...slivers, const SliverSystemBottomInset()]),
+    );
+    if (behind.isNotEmpty || above.isNotEmpty) {
+      body = Stack(children: [...behind, body, ...above]);
+    }
     return PrimaryScrollController(
       controller: scrollController,
-      child: IosStatusBarTapScrollToTop(
-        controller: scrollController,
-        child: OverlaySheetHost(
-          canPop: PlatformDetector.isHandheldIOS(context),
-          onSystemBack: () {
-            if (BackKeyCoordinator.consumeIfHandled()) return;
-            if (handleBackNavigation() && mounted) {
-              Navigator.pop(context);
-            }
-          },
-          child: Scaffold(
-            body: CustomScrollView(primary: true, slivers: [...slivers, const SliverSystemBottomInset()]),
-          ),
-        ),
+      child: OverlaySheetHost(
+        canPop: PlatformDetector.isHandheldIOS(context),
+        onSystemBack: () {
+          if (BackKeyCoordinator.consumeIfHandled()) return;
+          if (handleBackNavigation() && mounted) {
+            Navigator.pop(context);
+          }
+        },
+        child: Scaffold(body: body),
       ),
     );
   }
@@ -128,6 +141,11 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       return false;
     }
   }
+
+  /// The app-bar arrow's action: leave directly. The detail [PopScope] only
+  /// routes a system back through the app bar first, which a tap on the arrow
+  /// has no use for.
+  void popFromAppBar() => Navigator.pop(context);
 
   /// Build focusable app bar action widgets
   List<Widget> buildFocusableAppBarActions() {
@@ -167,6 +185,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   Widget buildFocusableGrid({
     required List<MediaItem> items,
     required void Function(MediaItem source) onRefresh,
+    void Function(int index)? onItemTap,
     String? collectionId,
     VoidCallback? onListRefresh,
     CardShape? shape,
@@ -176,6 +195,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       totalItems: items.length,
       itemAt: (index) => items[index],
       onRefresh: onRefresh,
+      onItemTap: onItemTap,
       collectionId: collectionId,
       onListRefresh: onListRefresh,
       shape: shape,
@@ -188,22 +208,32 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   /// fetched. Null slots render a skeleton and invoke [onSkeletonVisible] so
   /// the caller can kick off a page fetch containing that index.
   ///
+  /// [onItemTap] replaces each card's default media navigation (pointer tap
+  /// and D-pad SELECT) with a callback receiving the slot's local index — for
+  /// screens where activating an entry means "play this list from here".
+  ///
   /// [indexOffset] shifts this grid's slots into the screen-global focus
   /// index space (focus nodes and [lastFocusedGridIndex] are keyed 0..n-1
   /// across every grid on the screen). Screens that stack several titled
   /// grids pass the running total; single-grid screens keep the default 0.
   /// With an offset, up-navigation from this grid's first row falls through
   /// to framework traversal (crossing into the previous section's grid)
-  /// instead of jumping to the app bar.
+  /// instead of jumping to the app bar. [onFirstRowNavigateUp] replaces that
+  /// app-bar handoff for a screen with focusable content between the two.
+  /// [isOffline] renders downloaded items from local artwork and opens them
+  /// offline.
   Widget buildSparseFocusableGrid({
     required int totalItems,
     required MediaItem? Function(int index) itemAt,
     required void Function(MediaItem source) onRefresh,
+    void Function(int index)? onItemTap,
     void Function(int index)? onSkeletonVisible,
     String? collectionId,
     VoidCallback? onListRefresh,
     CardShape? shape,
     int indexOffset = 0,
+    bool isOffline = false,
+    VoidCallback? onFirstRowNavigateUp,
   }) {
     return SettingsBuilder(
       prefs: const [SettingsService.viewMode, SettingsService.libraryDensity, SettingsService.tvFullCardLayout],
@@ -230,14 +260,16 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             semanticValue: _semanticPosition(position),
             disableScale: position.disableScale,
             onRefresh: onRefresh,
+            onTap: onItemTap == null ? null : () => onItemTap(index),
             collectionId: collectionId,
             onListRefresh: onListRefresh,
+            isOffline: isOffline,
             fullBleedImage: useFullCardLayout && position.isGrid,
             cardShapeOverride: shape,
             // The first section's first row reaches the app bar; later
             // sections fall through to traversal, which enters the previous
             // section's grid.
-            onNavigateUp: position.isFirstRow && indexOffset == 0 ? navigateToAppBar : null,
+            onNavigateUp: position.isFirstRow && indexOffset == 0 ? onFirstRowNavigateUp ?? navigateToAppBar : null,
             onBack: handleBackFromContent,
             onFocusChange: (hasFocus) => trackGridItemFocus(globalIndex, hasFocus),
           );

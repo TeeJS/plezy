@@ -1,6 +1,8 @@
 import 'dart:convert';
+
 import '../media/ids.dart';
 
+import '../media/chapter_marker_classifier.dart';
 import '../media/media_backend.dart';
 import '../media/media_source_info.dart';
 import '../utils/app_logger.dart';
@@ -14,15 +16,23 @@ import 'plex_mappers.dart';
 class CachedPlaybackMetadataService {
   const CachedPlaybackMetadataService._();
 
+  /// [position] (item time) picks the file of an item stacked across several
+  /// files (Plex); the first file otherwise.
   static Future<MediaSourceInfo?> fetchMediaSourceInfo({
     required MediaBackend backend,
     required String cacheServerId,
     required String itemId,
     int mediaIndex = 0,
+    Duration? position,
   }) async {
     try {
-      return switch (backend) {
-        MediaBackend.plex => _fetchPlexMediaSourceInfo(ServerId(cacheServerId), itemId, mediaIndex: mediaIndex),
+      return await switch (backend) {
+        MediaBackend.plex => _fetchPlexMediaSourceInfo(
+          ServerId(cacheServerId),
+          itemId,
+          mediaIndex: mediaIndex,
+          position: position,
+        ),
         MediaBackend.jellyfin || MediaBackend.emby => _fetchJellyfinMediaSourceInfo(
           cacheServerId,
           itemId,
@@ -45,7 +55,7 @@ class CachedPlaybackMetadataService {
     bool forceChapterFallback = false,
   }) async {
     try {
-      return switch (backend) {
+      return await switch (backend) {
         MediaBackend.plex => _fetchPlexPlaybackExtras(
           ServerId(cacheServerId),
           itemId,
@@ -72,9 +82,19 @@ class CachedPlaybackMetadataService {
     ServerId serverId,
     String itemId, {
     required int mediaIndex,
+    Duration? position,
   }) async {
     final metadata = await _plexMetadata(ServerId(serverId), itemId);
-    return metadata == null ? null : plexMediaSourceInfoFromCacheJson(metadata, mediaIndex: mediaIndex);
+    if (metadata == null) return null;
+    // The file is already on disk: stale server accessibility must not
+    // substitute another version's tracks for the downloaded file.
+    final selection = resolvePlexPlaybackSelection(
+      metadata,
+      mediaIndex: mediaIndex,
+      preferPlayable: false,
+      position: position,
+    );
+    return selection == null ? null : plexMediaSourceInfoForSelection(metadata, selection);
   }
 
   static Future<PlaybackExtras?> _fetchPlexPlaybackExtras(
@@ -86,11 +106,19 @@ class CachedPlaybackMetadataService {
   }) async {
     final metadata = await _plexMetadata(ServerId(serverId), itemId);
     if (metadata == null) return null;
-    return plexPlaybackExtrasFromCacheJson(
+    final extras = plexPlaybackExtrasFromCacheJson(
       metadata,
+      classifier: await ChapterMarkerClassifier.bundled,
       introPattern: introPattern,
       creditsPattern: creditsPattern,
       forceChapterFallback: forceChapterFallback,
+    );
+    // Offline twin of the suppression in `PlexClient.getPlaybackExtras`;
+    // cache-only, so an uncached show row fails open and keeps the markers.
+    return plexApplyCreditsDetectionPreference(
+      extras,
+      metadata,
+      loadMetadataJson: (ratingKey) => _plexMetadata(serverId, ratingKey),
     );
   }
 
@@ -109,9 +137,15 @@ class CachedPlaybackMetadataService {
     final raw = resolved.raw;
     final sources = raw['MediaSources'];
     if (sources is! List || sources.isEmpty) return null;
-    final selected = mediaIndex >= 0 && mediaIndex < sources.length ? sources[mediaIndex] : sources.first;
+    final index = mediaIndex >= 0 && mediaIndex < sources.length ? mediaIndex : 0;
+    final selected = sources[index];
     if (selected is! Map<String, dynamic>) return null;
-    return jellyfinMediaSourceToMediaSourceInfo(selected, chapters: raw['Chapters'], trickplay: raw['Trickplay']);
+    return jellyfinMediaSourceToMediaSourceInfo(
+      selected,
+      chapters: raw['Chapters'],
+      trickplay: raw['Trickplay'],
+      mediaIndex: index,
+    );
   }
 
   static Future<PlaybackExtras?> _fetchJellyfinPlaybackExtras(
@@ -128,6 +162,7 @@ class CachedPlaybackMetadataService {
     return jellyfinPlaybackExtrasFromRaw(
       raw,
       itemId,
+      classifier: await ChapterMarkerClassifier.bundled,
       introPattern: introPattern,
       creditsPattern: creditsPattern,
       forceChapterFallback: forceChapterFallback,

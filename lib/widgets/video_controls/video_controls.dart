@@ -14,20 +14,10 @@ import 'package:flutter/gestures.dart'
         PointerUpEvent,
         kDoubleTapTimeout;
 import 'package:flutter/material.dart';
-import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:rate_limiter/rate_limiter.dart';
 import 'package:flutter/services.dart'
-    show
-        SystemChrome,
-        DeviceOrientation,
-        LogicalKeyboardKey,
-        PhysicalKeyboardKey,
-        KeyEvent,
-        KeyDownEvent,
-        KeyUpEvent,
-        KeyRepeatEvent,
-        HardwareKeyboard;
+    show LogicalKeyboardKey, PhysicalKeyboardKey, KeyEvent, KeyDownEvent, KeyUpEvent, KeyRepeatEvent, HardwareKeyboard;
 import '../../services/fullscreen_state_manager.dart';
 import '../../services/macos_window_service.dart';
 import '../../services/pip_service.dart';
@@ -35,7 +25,7 @@ import '../../services/playback_initialization_types.dart';
 import '../../services/playback_subtitle_resolver.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../../mixins/settings_effect_mixin.dart';
+import '../../mixins/listenable_bindings_mixin.dart';
 import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mpv/mpv.dart';
 import '../overlay_sheet.dart';
@@ -55,13 +45,17 @@ import '../../media/media_version.dart';
 import '../../screens/video_player_screen.dart';
 import '../../focus/key_event_utils.dart';
 import '../../services/keyboard_shortcuts_service.dart';
+import '../../services/live_seek_accumulator.dart';
 import '../../services/device_adjustment_service.dart';
 import '../../services/scrub_preview_source.dart';
+import '../../services/player_sync_offsets.dart';
 import '../../services/scoped_player_prefs.dart';
 import '../../services/settings_service.dart';
+import '../../services/shortcut_action.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/codec_utils.dart';
 import '../../utils/formatters.dart';
+import '../../utils/orientation_helper.dart';
 import '../../utils/platform_detector.dart';
 import '../../utils/player_utils.dart';
 import '../../theme/mono_tokens.dart';
@@ -79,11 +73,13 @@ import '../../focus/input_mode_tracker.dart';
 import 'models/track_controls_state.dart';
 import 'widgets/double_tap_feedback.dart';
 import 'helpers/mobile_edge_adjustment_tracker.dart';
+import 'helpers/render_geometry.dart';
 import 'helpers/two_finger_tap_tracker.dart';
 import 'widgets/linux_keep_alive.dart';
 import 'widgets/mobile_edge_adjustment_indicator.dart';
 import 'widgets/mobile_skip_zones.dart';
 import 'widgets/skip_marker_button.dart';
+import 'widgets/screen_lock_overlay.dart';
 import 'widgets/track_chapter_controls.dart';
 import 'widgets/performance_overlay/performance_overlay.dart';
 import '../rasterized_gradient.dart';
@@ -95,6 +91,8 @@ import '../../models/shader_preset.dart';
 import '../../providers/playback_state_provider.dart';
 import '../../providers/shader_provider.dart';
 import '../../services/shader_service.dart';
+import '../../watch_together/providers/watch_together_provider.dart';
+import '../../utils/error_message_utils.dart';
 
 part 'parts/key_events.dart';
 part 'parts/markers.dart';
@@ -299,6 +297,11 @@ class PlayerNavigationCoordinator {
   final PlayerChromeController chromeController;
   final bool Function() isPromptOpen;
   final VoidCallback dismissPrompt;
+
+  /// Whether the open prompt stands for a finished item (Play Next, which
+  /// only shows with playback parked at the end). Back then leaves the
+  /// player in one press instead of uncovering the dead last frame (#2686).
+  final bool Function() _backLeavesPrompt;
   final bool Function() isChromePresented;
   final Future<bool> Function() exitFullscreenIfActive;
   final bool Function() _physicalEscapeExitsFullscreen;
@@ -317,11 +320,13 @@ class PlayerNavigationCoordinator {
     required this.exitFullscreenIfActive,
     bool Function()? physicalEscapeExitsFullscreen,
     bool Function()? exitPlayerBeforeChrome,
+    bool Function()? backLeavesPrompt,
     required this.exitPlayer,
     required this.navigateHome,
     bool Function()? isActive,
   }) : _physicalEscapeExitsFullscreen = physicalEscapeExitsFullscreen ?? _alwaysTrue,
        _exitPlayerBeforeChrome = exitPlayerBeforeChrome ?? _alwaysFalse,
+       _backLeavesPrompt = backLeavesPrompt ?? _alwaysFalse,
        isActive = isActive ?? _alwaysActive;
 
   static bool _alwaysActive() => true;
@@ -334,7 +339,14 @@ class PlayerNavigationCoordinator {
       return;
     }
     if (isPromptOpen()) {
-      dismissPrompt();
+      // A physical Escape is Back unless it owns fullscreen, the same split
+      // [resolvePlayerBackDisposition] makes.
+      final isBack = navigationKey == PlayerNavigationKey.back || !_physicalEscapeExitsFullscreen();
+      if (isBack && _backLeavesPrompt()) {
+        exitPlayer();
+      } else {
+        dismissPrompt();
+      }
       return;
     }
     if (navigationKey == PlayerNavigationKey.back && _exitPlayerBeforeChrome()) {
@@ -386,6 +398,44 @@ class PlayerNavigationCoordinator {
       _handlingPhysicalEscape = false;
     }
   }
+}
+
+/// Whether a Back press should answer a visible skip prompt instead of walking
+/// the screen's staged Back chain.
+///
+/// Mirrors the "sole affordance on screen" rule Select already uses in
+/// `_activatePlayerSurfaceSelect`: the prompt owns the key only while the
+/// chrome is down, the button is up, and the viewer can actually drive
+/// playback. With the chrome up the button is an ordinary focusable control
+/// and `skipButtonDismissed` would not hide it anyway, so Back stays the
+/// chrome's own key there; without [canControl] the button is inert, and
+/// eating a guest's exit press for a control they cannot operate is worse than
+/// leaving the prompt up.
+///
+/// Both Back flavours count. A local layer takes the dismiss key ahead of the
+/// screen's fullscreen and exit stages, the same way an open sheet already
+/// swallows a physical Escape — and Escape is only a fullscreen key when
+/// [shouldPhysicalEscapeExitFullscreen] holds, so excluding it would leave it
+/// exiting the player outright on macOS, on a windowed player, or with player
+/// navigation turned on.
+///
+/// Phones are excluded: there Back is unconditionally "leave the player"
+/// (#1938), and a stage sitting above the coordinator would quietly revoke
+/// that. So is an open playback prompt, whose own Back stage lives on the
+/// screen and would otherwise never be reached.
+bool shouldDismissSkipMarkerOnBack({
+  required PlayerNavigationKey navigationKey,
+  required bool controlsVisible,
+  required bool skipMarkerButtonVisible,
+  required bool canControl,
+  required bool isMobile,
+  required bool playbackPromptOpen,
+}) {
+  if (isMobile || playbackPromptOpen) return false;
+  if (navigationKey != PlayerNavigationKey.back && navigationKey != PlayerNavigationKey.physicalEscape) {
+    return false;
+  }
+  return canControl && !controlsVisible && skipMarkerButtonVisible;
 }
 
 // ignore: unused-code
@@ -547,6 +597,11 @@ class PlexVideoControls extends StatefulWidget {
   /// playback state around the native player seek.
   final Future<void> Function(Duration position)? onSeekRequested;
 
+  /// Called for app-level playback-rate requests (speed sheet, keyboard
+  /// shortcuts, long-press 2x) so the owning screen can apply the rate and
+  /// declare it to a Watch Together room. Falls back to [Player.setRate].
+  final Future<void> Function(double rate)? onRateRequested;
+
   /// Called for app-level transport requests so the owning screen can track
   /// user playback intent separately from transient buffering state, and
   /// announce the accepted command.
@@ -558,9 +613,10 @@ class PlexVideoControls extends StatefulWidget {
   /// Called when back button is pressed (for Watch Together session leave confirmation)
   final VoidCallback? onBack;
 
-  /// Called when the video has effectively reached the end (e.g. credits extend
-  /// to EOF and can't be seeked past). Parent should route this into its normal
-  /// completion flow so the auto-play-next setting is honored.
+  /// Ends the item ahead of its file (credits extend to EOF and can't be
+  /// seeked past). The parent routes this into its normal completion flow so
+  /// the auto-play-next setting is honored. Null when the item has nothing
+  /// left to end (a Watch Together room already at its end).
   final void Function({required bool skipAutoPlayCountdown})? onReachedEnd;
 
   /// Whether the user can control playback (false in host-only mode for non-host).
@@ -575,6 +631,12 @@ class PlexVideoControls extends StatefulWidget {
 
   /// Optional focus node for Play Next dialog button (for TV navigation from timeline)
   final FocusNode? playNextFocusNode;
+
+  /// Whether a screen-level playback prompt (e.g. "Still watching?") owns the
+  /// remote. The Play Next dialog announces itself through
+  /// [playNextFocusNode]; the others have no node here, and a local layer must
+  /// not answer a Back the prompt is waiting for.
+  final bool playbackPromptOpen;
 
   /// Shared controller for player chrome visibility, auto-hide, and layout state.
   final PlayerChromeController chromeController;
@@ -600,21 +662,19 @@ class PlexVideoControls extends StatefulWidget {
   /// Whether playback is at the live edge
   final bool isAtLiveEdge;
 
-  /// Epoch seconds corresponding to player position 0 (for live TV)
-  final double streamStartEpoch;
-
-  /// Current playback position as absolute epoch seconds (for live TV)
-  final int? currentPositionEpoch;
+  /// Maps a player-local position to absolute epoch seconds for live TV.
+  final int Function(Duration position)? liveEpochForPosition;
 
   /// Seek callback for live TV time-shift (absolute epoch seconds; scrubber)
   final ValueChanged<int>? onLiveSeek;
 
-  /// Relative live-TV skip callback (delta seconds). The owning screen
+  /// Relative live-TV skip entry point (delta seconds). The owning screen
   /// accumulates rapid presses and debounces the transcode re-open, so skip
   /// buttons/dpad/remote keys must use this rather than `onLiveSeek` (#1253).
-  final ValueChanged<int>? onLiveSeekBy;
+  /// Returns the seconds actually applied — zero at the edge of the seekable
+  /// window — which is all the skip badge may announce (#2425).
+  final LiveSeekBy? onLiveSeekBy;
 
-  /// Jump to live edge callback
   final VoidCallback? onJumpToLive;
 
   /// Whether ambient lighting is enabled (passed to settings sheet)
@@ -676,6 +736,7 @@ class PlexVideoControls extends StatefulWidget {
     this.onSubtitleTrackChanged,
     this.onSecondarySubtitleTrackChanged,
     this.onSeekRequested,
+    this.onRateRequested,
     this.onPlayPauseRequested,
     this.onSeekCompleted,
     this.onBack,
@@ -684,6 +745,7 @@ class PlexVideoControls extends StatefulWidget {
     required this.canNavigateMediaItems,
     this.hasFirstFrame,
     this.playNextFocusNode,
+    this.playbackPromptOpen = false,
     required this.chromeController,
     this.shaderService,
     this.onShaderChanged,
@@ -692,8 +754,7 @@ class PlexVideoControls extends StatefulWidget {
     this.liveChannelName,
     this.captureBuffer,
     this.isAtLiveEdge = true,
-    this.streamStartEpoch = 0,
-    this.currentPositionEpoch,
+    this.liveEpochForPosition,
     this.onLiveSeek,
     this.onLiveSeekBy,
     this.onJumpToLive,
@@ -706,7 +767,7 @@ class PlexVideoControls extends StatefulWidget {
 }
 
 class _PlexVideoControlsState extends State<PlexVideoControls>
-    with WindowListener, SettingsEffectMixin, MountedSetStateMixin {
+    with WindowListener, ListenableBindingsMixin, MountedSetStateMixin {
   bool get _showControls => widget.chromeController.controlsVisible;
   bool get _hasRenderedFirstFrame => widget.hasFirstFrame?.value ?? true;
 
@@ -720,9 +781,17 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   String? _extrasLoadKey;
   late List<MediaChapter> _chapters = widget.initialChapters ?? [];
   late bool _chaptersLoaded = widget.initialChapters != null;
-  bool _isFullscreen = false;
   bool _isAlwaysOnTop = false;
   late final FocusNode _focusNode;
+
+  /// The chrome's own [FocusScope] node, owned here so drift onto it can be
+  /// answered; see [_onChromeScopeFocusChanged].
+  late final FocusScopeNode _chromeScopeNode;
+
+  /// A chrome control held focus when the first-frame gate closed, so the
+  /// open's [FirstFrameGuard] took it away from the remote; see
+  /// [_restoreChromeFocusAfterOpen].
+  bool _chromeFocusLostToFirstFrameGate = false;
   KeyboardShortcutsService? _keyboardService;
   // Live settings — read through the service so a change anywhere in the app
   // reflects here without a manual reload. UI rebuilds are wired via
@@ -730,12 +799,14 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   SettingsService get _settings => SettingsService.instance;
   int get _seekTimeSmall => _settings.read(SettingsService.seekTimeSmall);
   int get _rewindOnResume => _settings.read(SettingsService.rewindOnResume);
-  int get _audioSyncOffset => _settings.read(SettingsService.audioSyncOffset);
-  int get _subtitleSyncOffset => _settings.read(SettingsService.subtitleSyncOffset);
+  // What the player applies, not the stored prefs: a "Don't save" change is
+  // never stored (#2069), and an item change resets to the new item's
+  // resolved value. The sheet rows, the tune indicator, and the sync-slider
+  // seed all read these.
+  int get _audioSyncOffset => PlayerSyncOffsets.of(widget.player).audioMs;
+  int get _subtitleSyncOffset => PlayerSyncOffsets.of(widget.player).subtitleMs;
   bool get _isRotationLocked => _settings.read(SettingsService.rotationLocked);
   bool _isScreenLocked = false; // Touch lock during playback
-  bool _showLockIcon = false; // Whether to show the lock overlay icon
-  Timer? _lockIconTimer;
   bool get _clickVideoTogglesPlayback => _settings.read(SettingsService.clickVideoTogglesPlayback);
   bool get _showChapterMarkersOnTimeline => _settings.read(SettingsService.showChapterMarkersOnTimeline);
   int _trafficLightVisibilityGeneration = 0;
@@ -748,7 +819,11 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   double _doubleTapFeedbackOpacity = 0.0;
   bool _lastDoubleTapWasForward = true;
   Timer? _feedbackTimer;
-  int _accumulatedSkipSeconds = 0; // Stacking skip: total skip during active feedback
+  // Exact distance the current readout has travelled; the notifier below is
+  // its whole-second rendering, rounded once so a burst of fractional steps
+  // cannot drift the label off the distance travelled (#2425).
+  Duration _accumulatedSkip = Duration.zero;
+  final ValueNotifier<int> _accumulatedSkipSeconds = ValueNotifier<int>(0);
   // Desktop double-click detection (more reliable than Flutter's onDoubleTap).
   // The mobile skip zones do not use this; they pair off _singleTapTimer.
   DateTime? _lastSkipTapTime;
@@ -769,6 +844,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   ));
   double? _edgeAdjustmentStartValue;
   bool _edgeAdjustmentWasActive = false;
+  MobileEdgeAdjustmentSide? _edgeAdjustmentActiveSide;
   MobileEdgeAdjustmentSide? _pendingEdgeAdjustmentSide;
   double _pendingEdgeAdjustmentDelta = 0.0;
   int? _pendingEdgeAdjustmentGeneration;
@@ -793,6 +869,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   int _hiddenSeekRepeatCount = 0;
   // Current marker state
   MediaMarker? _currentMarker;
+
+  /// Latched for the whole Back press; see [_handleLocalPlayerNavigationKeyEvent].
+  bool _skipMarkerOwnsBackPress = false;
   late List<MediaMarker> _markers = widget.initialMarkers ?? [];
   late bool _markersLoaded = widget.initialMarkers != null;
   // Playback state subscription for auto-hide timer
@@ -801,12 +880,13 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   StreamSubscription<bool>? _completedSubscription;
   // Position subscription for marker tracking
   StreamSubscription<Duration>? _positionSubscription;
-  // Auto-skip state
-  bool get _autoSkipIntro => _settings.read(SettingsService.autoSkipIntro);
-  bool get _autoSkipCredits => _settings.read(SettingsService.autoSkipCredits);
+  // Skip-marker state
+  SkipMarkerMode _skipModeFor(MediaMarker marker) =>
+      _settings.read(marker.isCredits ? SettingsService.skipCreditsMode : SettingsService.skipIntroMode);
   int get _autoSkipDelay => _settings.read(SettingsService.autoSkipDelay);
   Timer? _autoSkipTimer;
-  double _autoSkipProgress = 0.0;
+  final ValueNotifier<double> _autoSkipProgress = ValueNotifier<double>(0.0);
+  final ValueNotifier<bool> _autoSkipActive = ValueNotifier<bool>(false);
   // Skip button dismiss state
   bool _skipButtonDismissed = false;
   Timer? _skipButtonDismissTimer;
@@ -822,6 +902,14 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   // Skip marker button focus node (for TV D-pad navigation)
   late final FocusNode _skipMarkerFocusNode;
   final ValueNotifier<bool> _fallbackHasFirstFrame = ValueNotifier<bool>(true);
+
+  /// Releases the [PlayerChromeController] binding; rebound in
+  /// [didUpdateWidget] when the screen swaps controllers.
+  late VoidCallback _releaseChromeListener;
+
+  /// Releases the [PlayerSyncOffsets] binding; rebound in [didUpdateWidget]
+  /// when the screen swaps players.
+  late VoidCallback _releaseSyncOffsetsListener;
   double? _rateBeforeLongPress;
   bool _showSpeedIndicator = false;
   StreamSubscription<double>? _rateSubscription;
@@ -841,6 +929,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _lastControlsVisible = widget.chromeController.controlsVisible;
     _controlsMounted = _lastControlsVisible;
     _controlsOpaque = _lastControlsVisible;
+    if (_controlsOpaque) widget.chromeController.markControlsOpaque();
     // Horizontal arrows stay the player's even with navigation enabled: with
     // the chrome down they run a hidden seek (see parts/key_events.dart), so
     // they are not evidence of a focus session. Up/Down raises the chrome and
@@ -850,6 +939,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       alsoOwns: (key) => !_showControls && (key.isLeftKey || key.isRightKey),
     );
     _skipMarkerFocusNode = FocusNode(debugLabel: 'SkipMarkerButton');
+    _chromeScopeNode = FocusScopeNode(debugLabel: 'PlayerChrome');
     _seekThrottle = throttle(
       (Duration pos) {
         unawaited(_seekToTimelinePosition(pos));
@@ -882,11 +972,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     bindRebuild([
       SettingsService.seekTimeSmall,
       SettingsService.rewindOnResume,
-      SettingsService.audioSyncOffset,
-      SettingsService.subtitleSyncOffset,
       SettingsService.rotationLocked,
-      SettingsService.autoSkipIntro,
-      SettingsService.autoSkipCredits,
+      SettingsService.skipIntroMode,
+      SettingsService.skipCreditsMode,
       SettingsService.autoSkipDelay,
       SettingsService.videoPlayerNavigationEnabled,
       SettingsService.showPerformanceOverlay,
@@ -894,7 +982,13 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       SettingsService.clickVideoTogglesPlayback,
       SettingsService.showChapterMarkersOnTimeline,
     ]);
-    widget.chromeController.addListener(_onChromeChanged);
+    // A marker kind switched Off while inside one of its markers must drop the
+    // prompt now, not on the next position tick (paused playback never ticks).
+    bindEffect(SettingsService.skipIntroMode, (_) => _syncCurrentMarkerForCurrentPosition(), fireImmediately: false);
+    bindEffect(SettingsService.skipCreditsMode, (_) => _syncCurrentMarkerForCurrentPosition(), fireImmediately: false);
+    _releaseChromeListener = bindListenable(widget.chromeController, _onChromeChanged);
+    bindListenable(_chromeScopeNode, _onChromeScopeFocusChanged);
+    _releaseSyncOffsetsListener = bindListenable(PlayerSyncOffsets.of(widget.player), _onSyncOffsetsChanged);
     _configureChromeController();
     widget.chromeController.setPlaying(widget.player.state.playing);
     _initKeyboardService();
@@ -902,29 +996,35 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _listenToPlayingState();
     _listenToCompleted();
     _checkPipSupport();
-    _deviceAdjustmentService.onResume = _refreshDeviceAdjustmentValues;
+    _deviceAdjustmentService.onResume = _handleDeviceAdjustmentResume;
     _deviceAdjustmentService.setRestoreSuppressed(_pipService.isPipActive.value);
     _pipService.isPipActive.addListener(_onEdgeAdjustmentPipChanged);
     _edgeAdjustmentLifecycleListener = AppLifecycleListener(
-      onResume: _refreshDeviceAdjustmentValues,
-      onShow: _refreshDeviceAdjustmentValues,
+      onResume: _handleDeviceAdjustmentResume,
+      onShow: _handleDeviceAdjustmentResume,
       onHide: _cancelEdgeAdjustmentGesture,
       onPause: _cancelEdgeAdjustmentGesture,
     );
-    // Add window listener for tracking fullscreen state (for button icon)
     if (PlatformDetector.isDesktopOS()) {
-      if (Platform.isMacOS) {
-        _isFullscreen = FullscreenStateManager().isFullscreen;
-        FullscreenStateManager().addListener(_onFullscreenStateChanged);
-      }
+      // Fullscreen chrome (the button icon, the macOS traffic lights) follows
+      // the manager on every desktop OS: window_manager never sees the Windows
+      // transition, which goes through the native Win32 channel (#2267).
+      bindListenable(FullscreenStateManager(), _onFullscreenStateChanged);
       windowManager.addListener(this);
       _initAlwaysOnTopState();
     }
 
     // Register global key handler for focus-independent shortcuts (desktop only)
-    HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
-    // Listen for first frame to start auto-hide timer
-    widget.hasFirstFrame?.addListener(_onFirstFrameReady);
+    final globalKeyHandler = _handleGlobalKeyEvent;
+    HardwareKeyboard.instance.addHandler(globalKeyHandler);
+    ownDisposer(() => HardwareKeyboard.instance.removeHandler(globalKeyHandler));
+    // Listen for first frame to start auto-hide timer. The gate outlives this
+    // state — the screen's failure view unmounts the controls and Retry flips
+    // the gate again — so the binding must really come off in dispose; these
+    // listeners live in part-file extensions, whose tear-offs a bare
+    // removeListener never matches.
+    final hasFirstFrame = widget.hasFirstFrame;
+    if (hasFirstFrame != null) bindListenable(hasFirstFrame, _onFirstFrameReady);
     // Defer context-dependent initialization to after first build
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -943,15 +1043,21 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       // shortcut.
       if (!_focusPlayPauseIfKeyboardMode()) _claimPlayerSurfaceFocus();
       if (PlatformDetector.isMobile(context) && !PlatformDetector.isTV()) {
-        _refreshDeviceAdjustmentValues();
+        _handleDeviceAdjustmentResume();
       }
     });
   }
 
   void _setControlsState(VoidCallback fn) => setStateIfMounted(fn);
 
+  void _onSyncOffsetsChanged() => _setControlsState(() {});
+
   void _configureChromeController() {
-    widget.chromeController.configure(hideDelay: _hideDelay, hasFirstFrame: widget.hasFirstFrame?.value ?? true);
+    widget.chromeController.configure(
+      hideDelay: _hideDelay,
+      hasFirstFrame: widget.hasFirstFrame?.value ?? true,
+      directionalNavigation: playerDirectionalNavigationEnabled(),
+    );
   }
 
   @override
@@ -962,13 +1068,16 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       // Otherwise the accumulator keeps listening to the retired player and
       // never hears the new one move.
       _hiddenSeek.attachPlayheadJumps(widget.player.streams.playheadJump);
+      _releaseSyncOffsetsListener();
+      _releaseSyncOffsetsListener = bindListenable(PlayerSyncOffsets.of(widget.player), _onSyncOffsetsChanged);
     }
     if (oldWidget.chromeController != widget.chromeController) {
-      oldWidget.chromeController.removeListener(_onChromeChanged);
+      _releaseChromeListener();
       _lastControlsVisible = widget.chromeController.controlsVisible;
       _controlsMounted = _lastControlsVisible;
       _controlsOpaque = _lastControlsVisible;
-      widget.chromeController.addListener(_onChromeChanged);
+      if (_controlsOpaque) widget.chromeController.markControlsOpaque();
+      _releaseChromeListener = bindListenable(widget.chromeController, _onChromeChanged);
     }
     // The same controls instance survives in-place episode swaps — re-key
     // the per-item chapters/markers/skip state when the item changes.
@@ -992,23 +1101,27 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _clearCurrentMarker();
       _loadPlaybackExtras();
     }
+    // Whether credits that run to the end have anywhere to skip to.
+    if ((oldWidget.onNext == null && oldWidget.onReachedEnd == null) !=
+        (widget.onNext == null && widget.onReachedEnd == null)) {
+      _syncCurrentMarkerForCurrentPosition();
+    }
     _configureChromeController();
   }
 
   @override
   void dispose() {
     ++_subtitleVisibilityWriteGeneration;
-    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
-    widget.chromeController.removeListener(_onChromeChanged);
-    widget.hasFirstFrame?.removeListener(_onFirstFrameReady);
     _feedbackTimer?.cancel();
     _feedbackHideTimer?.cancel();
-    _lockIconTimer?.cancel();
+    _accumulatedSkipSeconds.dispose();
     _edgeAdjustmentIndicatorHideTimer?.cancel();
     _edgeAdjustmentIndicatorClearTimer?.cancel();
     _edgeAdjustmentLifecycleListener?.dispose();
     _edgeAdjustmentLifecycleListener = null;
     _autoSkipTimer?.cancel();
+    _autoSkipProgress.dispose();
+    _autoSkipActive.dispose();
     _skipButtonDismissTimer?.cancel();
     _singleTapTimer?.cancel();
     _seekThrottle.cancel();
@@ -1019,14 +1132,16 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _deviceAdjustmentService.onResume = null;
     _deviceAdjustmentService.setRestoreSuppressed(false);
     unawaited(_deviceAdjustmentService.restoreBrightness());
-    // A player exit mid-scrub must not leak the hold into the route teardown.
+    // A player exit mid-drag must not leak the hold into the route teardown.
     widget.chromeController.release(PlayerChromeHold.scrub, notify: false, restartAutoHide: false);
+    widget.chromeController.release(PlayerChromeHold.pointerPress, notify: false, restartAutoHide: false);
     _playingSubscription?.cancel();
     _completedSubscription?.cancel();
     _positionSubscription?.cancel();
     _rateSubscription?.cancel();
     _focusNode.dispose();
     _skipMarkerFocusNode.dispose();
+    _chromeScopeNode.dispose();
     _fallbackHasFirstFrame.dispose();
     // Restore original rate if long-press was active when disposed
     if (_isLongPressing && _rateBeforeLongPress != null) {
@@ -1040,20 +1155,20 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       }
     }
     if (Platform.isMacOS) {
-      FullscreenStateManager().removeListener(_onFullscreenStateChanged);
       _trafficLightVisibilityGeneration++;
       unawaited(MacOSWindowService.setTrafficLightsVisible(true));
     }
     super.dispose();
   }
 
+  /// [FullscreenStateManager] is the single source of desktop fullscreen truth
+  /// — macOS reports through its NSWindowDelegate, Windows through the native
+  /// Win32 channel, Linux through window_manager — and it only notifies on a
+  /// real change, so this just rebuilds the chrome that reads it.
   void _onFullscreenStateChanged() {
-    final isFullscreen = FullscreenStateManager().isFullscreen;
-    if (!mounted || _isFullscreen == isFullscreen) return;
-    setState(() {
-      _isFullscreen = isFullscreen;
-    });
-    _updateTrafficLightVisibility();
+    if (!mounted) return;
+    _setControlsState(() {});
+    if (Platform.isMacOS) _updateTrafficLightVisibility();
   }
 
   void _onEdgeAdjustmentPipChanged() {
@@ -1064,44 +1179,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _cancelEdgeAdjustmentGesture();
     } else {
       widget.chromeController.release(PlayerChromeHold.pip);
-    }
-  }
-
-  @override
-  void onWindowEnterFullScreen() {
-    if (mounted) {
-      setState(() {
-        _isFullscreen = true;
-      });
-    }
-  }
-
-  @override
-  void onWindowLeaveFullScreen() {
-    if (mounted) {
-      setState(() {
-        _isFullscreen = false;
-      });
-    }
-  }
-
-  @override
-  void onWindowMaximize() {
-    // On macOS, maximize is the same as fullscreen (green button)
-    if (mounted && Platform.isMacOS) {
-      setState(() {
-        _isFullscreen = true;
-      });
-    }
-  }
-
-  @override
-  void onWindowUnmaximize() {
-    // On macOS, unmaximize means exiting fullscreen
-    if (mounted && Platform.isMacOS) {
-      setState(() {
-        _isFullscreen = false;
-      });
     }
   }
 
@@ -1118,8 +1195,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // reclaim re-tests `hasFocus` when it runs, so once the surface holds the
     // remote the two no longer compete.
     if (!mounted || _focusNode.hasFocus) return;
-    // A route pushed above the player still leaves these controls mounted;
-    // re-activating the window must not pull the remote off the top route.
+    // A route pushed above the player on this navigator still leaves these
+    // controls mounted; re-activating the window must not pull the remote off
+    // the top route. (A root-navigator cover is handled for the whole session
+    // by CoveredRouteFocusBoundary, which makes the claim a no-op.)
     if (ModalRoute.of(context)?.isCurrent != true) return;
     _claimPlayerSurfaceFocus();
   }
@@ -1131,6 +1210,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   @override
   Widget build(BuildContext context) {
     final isMobile = PlatformDetector.isMobile(context) && !PlatformDetector.isTV();
+    // Auto-hide only fades the performance card out; the same flag also has to
+    // stop its 500 ms native stats poll, which would otherwise keep running
+    // behind a fully transparent widget.
+    final performanceOverlayVisible = !_autoHidePerformanceOverlay || _showControls;
 
     // Hide ALL controls when in PiP mode (except macOS where main window stays visible)
     return ValueListenableBuilder<bool>(
@@ -1202,8 +1285,15 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         : IgnorePointer(
                             ignoring: !_showControls,
                             child: FocusScope(
+                              node: _chromeScopeNode,
                               // Prevent focus from entering controls when hidden
                               canRequestFocus: _showControls,
+                              // Explicit: left null, the widget reads it back from
+                              // the supplied node, whose scope getter folds in
+                              // canRequestFocus, so a rebuild while hiding would
+                              // write `false` back and keep the controls
+                              // unfocusable after the chrome returns.
+                              descendantsAreFocusable: true,
                               child: AnimatedOpacity(
                                 opacity: _controlsOpaque ? 1.0 : 0.0,
                                 duration: const Duration(milliseconds: 200),
@@ -1213,12 +1303,18 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                     if (_controlsMounted) {
                                       setState(() => _controlsMounted = false);
                                     }
+                                  } else {
+                                    // The fade-in genuinely completed, so a later
+                                    // hide() can rely on a real fade-out retiring
+                                    // controlsPresented via markControlsHidden.
+                                    widget.chromeController.markControlsOpaque();
                                   }
                                 },
                                 child: Builder(
                                   builder: (context) {
                                     return GestureDetector(
-                                      onTapUp: (details) => _handleControlsOverlayTap(details, _sizeOf(context)),
+                                      onTapUp: (details) =>
+                                          _handleControlsOverlayTap(details, renderBoxSizeOf(context)),
                                       onLongPressStart: (_) => _handleLongPressStart(),
                                       onLongPressEnd: (_) => _handleLongPressEnd(),
                                       onLongPressCancel: _handleLongPressCancel,
@@ -1249,13 +1345,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                           );
                                         },
                                         child: isMobile
-                                            ? Listener(
-                                                behavior: HitTestBehavior.translucent,
-                                                onPointerDown: (_) {
-                                                  if (!widget.chromeController.contentStripVisible) {
-                                                    _restartHideTimerForCurrentPlaybackState();
-                                                  }
-                                                },
+                                            ? _holdChromeWhilePressed(
                                                 child: Builder(
                                                   builder: (context) {
                                                     final playbackState = context.watch<PlaybackStateProvider>();
@@ -1280,7 +1370,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                       onSeekCompleted: widget.onSeekCompleted,
                                                       onPlayPause: () => unawaited(_playOrPause()),
                                                       onCancelAutoHide: widget.chromeController.cancelAutoHide,
-                                                      onStartAutoHide: widget.chromeController.startAutoHide,
+                                                      onStartAutoHide: _startHideTimer,
                                                       onBack: widget.onBack,
                                                       onNext: _abandoningBurst(widget.onNext),
                                                       onPrevious: _abandoningBurst(widget.onPrevious),
@@ -1291,7 +1381,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                       liveChannelName: widget.liveChannelName,
                                                       captureBuffer: widget.captureBuffer,
                                                       isAtLiveEdge: widget.isAtLiveEdge,
-                                                      streamStartEpoch: widget.streamStartEpoch,
+                                                      liveEpochForPosition: widget.liveEpochForPosition,
                                                       onLiveSeek: _liveSeekAbandoningBurst(widget.onLiveSeek),
                                                       serverId: widget.metadata.serverId,
                                                       showQueueTab: canShowQueue,
@@ -1326,9 +1416,12 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         child: AnimatedOpacity(
                           opacity: _doubleTapFeedbackOpacity,
                           duration: tokens(context).slow,
-                          child: DoubleTapFeedback(
-                            isForward: _lastDoubleTapWasForward,
-                            seconds: _accumulatedSkipSeconds,
+                          child: RepaintBoundary(
+                            child: DoubleTapFeedback(
+                              isForward: _lastDoubleTapWasForward,
+                              seconds: _accumulatedSkipSeconds,
+                              animate: _doubleTapFeedbackOpacity > 0.0,
+                            ),
                           ),
                         ),
                       ),
@@ -1423,47 +1516,19 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                       child: Align(
                         alignment: Alignment.topLeft,
                         child: AnimatedOpacity(
-                          opacity: (!_autoHidePerformanceOverlay || _showControls) ? 1.0 : 0.0,
+                          opacity: performanceOverlayVisible ? 1.0 : 0.0,
                           duration: const Duration(milliseconds: 200),
-                          child: IgnorePointer(child: PlayerPerformanceOverlay(player: widget.player)),
-                        ),
-                      ),
-                    ),
-                  if (_isScreenLocked)
-                    Positioned.fill(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          setState(() => _showLockIcon = true);
-                          _startLockIconHideTimer();
-                        },
-                        onLongPress: _unlockScreen,
-                        child: AnimatedOpacity(
-                          opacity: _showLockIcon ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 200),
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.6),
-                                borderRadius: const BorderRadius.all(Radius.circular(28)),
-                              ),
-                              child: Row(
-                                mainAxisSize: .min,
-                                children: [
-                                  const AppIcon(Symbols.lock_rounded, fill: 1, color: Colors.white, size: 20),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    t.videoControls.longPressToUnlock,
-                                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: .w500),
-                                  ),
-                                ],
-                              ),
+                          child: IgnorePointer(
+                            child: PlayerPerformanceOverlay(
+                              player: widget.player,
+                              active: performanceOverlayVisible,
+                              isTranscoding: widget.isLive || widget.isOfflinePlayback ? null : widget.isTranscoding,
                             ),
                           ),
                         ),
                       ),
                     ),
+                  if (_isScreenLocked) Positioned.fill(child: ScreenLockOverlay(onUnlock: _unlockScreen)),
                 ],
               ),
             ),

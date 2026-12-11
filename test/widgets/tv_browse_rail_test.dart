@@ -1,14 +1,18 @@
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/focus/dpad_navigator.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
+import 'package:plezy/database/app_database.dart';
+import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/focus/locked_hub_controller.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_hub.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/services/multi_server_manager.dart';
@@ -23,6 +27,7 @@ import 'package:plezy/widgets/tv_browse_rail.dart';
 import 'package:provider/provider.dart';
 
 import '../test_helpers/prefs.dart';
+import '../test_helpers/profile_stack.dart';
 import '../test_helpers/media_items.dart';
 import '../test_helpers/multi_server_fixtures.dart';
 
@@ -30,27 +35,50 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('TvBrowseRailLayout', () {
-    test('density changes card width', () {
-      final item = testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie');
-      final hub = MediaHub(id: 'hub_1', title: 'Movies', type: 'movie', items: [item], size: 1);
-
-      final compact = TvBrowseRailLayout.metricsForHub(
-        hub: hub,
-        availableWidth: 1040,
-        density: LibraryDensity.min,
-        episodePosterMode: EpisodePosterMode.seriesPoster,
-        scale: 0.85,
+    test('every density step changes card width on the 960x540 TV canvas', () {
+      // Every mainstream TV lays Plezy out at 960x540 logical, so the rail
+      // gets the 0.85 scale floor and the width left beside the collapsed
+      // sidebar. A card-width floor above the fitted width collapses several
+      // densities onto one size, which made densities 1-3 look identical.
+      const size = Size(960, 540);
+      final scale = TvBrowseRailLayout.scaleForSize(size);
+      final availableWidth =
+          size.width - SideNavigationRailState.tvCollapsedWidth - TvBrowseRailLayout.horizontalInsetForScale(scale);
+      final movie = testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie');
+      final episode = testMediaItem(
+        id: 'episode_1',
+        backend: MediaBackend.plex,
+        kind: MediaKind.episode,
+        title: 'Episode 1',
+        thumbPath: '/episode-thumb',
       );
-      final comfortable = TvBrowseRailLayout.metricsForHub(
-        hub: hub,
-        availableWidth: 1040,
-        density: LibraryDensity.max,
-        episodePosterMode: EpisodePosterMode.seriesPoster,
-        scale: 0.85,
-      );
+      final hubs = [
+        MediaHub(id: 'movies', title: 'Movies', type: 'movie', items: [movie], size: 1),
+        MediaHub(id: 'episodes', title: 'Episodes', type: 'episode', items: [episode], size: 1),
+      ];
 
-      expect(comfortable.cardWidth, greaterThan(compact.cardWidth));
-      expect(comfortable.posterWidth, greaterThan(compact.posterWidth));
+      for (final hub in hubs) {
+        for (final spacing in GridSpacing.values) {
+          final widths = [
+            for (var density = LibraryDensity.min; density <= LibraryDensity.max; density++)
+              TvBrowseRailLayout.metricsForHub(
+                hub: hub,
+                availableWidth: availableWidth,
+                density: density,
+                episodePosterMode: EpisodePosterMode.episodeThumbnail,
+                scale: scale,
+                gridSpacing: spacing,
+              ).cardWidth,
+          ];
+          for (var i = 1; i < widths.length; i++) {
+            expect(
+              widths[i],
+              greaterThan(widths[i - 1]),
+              reason: '${hub.id} $spacing: density ${i + 1} must be wider than density $i ($widths)',
+            );
+          }
+        }
+      }
     });
 
     test('detail episode hubs can force episode thumbnails', () {
@@ -256,6 +284,58 @@ void main() {
       expect(full.posterHeight, closeTo(full.posterWidth * 9 / 16, 0.001));
     });
 
+    test('grid spacing widens the rail gap and narrows cards; full card rails keep their own gutter', () {
+      // #2226: the TV home rail follows the grid-spacing setting like the
+      // library grid. Full-card rails already carry a scale-derived gutter,
+      // mirroring how full-bleed grids ignore the setting.
+      final hub = MediaHub(
+        id: 'movies',
+        title: 'Movies',
+        type: 'movie',
+        items: [testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie')],
+        size: 1,
+      );
+      const scale = 0.85;
+      TvBrowseRailLayoutMetrics metrics(GridSpacing spacing, {bool fullCardLayout = false}) =>
+          TvBrowseRailLayout.metricsForHub(
+            hub: hub,
+            availableWidth: 1040,
+            density: LibraryDensity.defaultValue,
+            episodePosterMode: EpisodePosterMode.seriesPoster,
+            scale: scale,
+            fullCardLayout: fullCardLayout,
+            gridSpacing: spacing,
+          );
+
+      final tight = metrics(GridSpacing.tight);
+      final spacious = metrics(GridSpacing.spacious);
+      expect(tight.itemGap, 0);
+      expect(spacious.itemGap, closeTo(GridSpacing.spacious.gridGap * scale, 0.001));
+      expect(spacious.cardWidth, lessThan(tight.cardWidth));
+      expect(spacious.height, lessThan(tight.height));
+
+      final fullTight = metrics(GridSpacing.tight, fullCardLayout: true);
+      final fullSpacious = metrics(GridSpacing.spacious, fullCardLayout: true);
+      expect(fullSpacious.itemGap, fullTight.itemGap);
+      expect(fullSpacious.cardWidth, fullTight.cardWidth);
+
+      // Height reservations follow the same metrics.
+      final tightEstimate = TvBrowseRailLayout.estimateHeight(
+        size: const Size(1280, 720),
+        hubs: [hub],
+        density: LibraryDensity.defaultValue,
+        episodePosterMode: EpisodePosterMode.seriesPoster,
+      );
+      final spaciousEstimate = TvBrowseRailLayout.estimateHeight(
+        size: const Size(1280, 720),
+        hubs: [hub],
+        density: LibraryDensity.defaultValue,
+        episodePosterMode: EpisodePosterMode.seriesPoster,
+        gridSpacing: GridSpacing.spacious,
+      );
+      expect(spaciousEstimate, lessThan(tightEstimate));
+    });
+
     test('compact wide poster scale makes clips match compact episode thumbnails', () {
       final episode = testMediaItem(
         id: 'episode_1',
@@ -349,20 +429,27 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
-            home: Scaffold(
-              body: SizedBox(
-                width: 1280,
-                height: 720,
-                child: TvBrowseRail(
-                  focusMemory: focusMemory,
-                  hubs: [hub],
-                  autofocus: true,
-                  iconForHub: (_, _) => Icons.movie_rounded,
-                  onActivateItem: (_, item) {
-                    activatedItemId = item.id;
-                    return true;
-                  },
+            theme: monoTheme(MonoPalette.dark),
+            home: Builder(
+              // The semantic selection proxy is gated on accessibleNavigation:
+              // it only exists while an accessibility service is attached.
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 1280,
+                    height: 720,
+                    child: TvBrowseRail(
+                      focusMemory: focusMemory,
+                      hubs: [hub],
+                      autofocus: true,
+                      iconForHub: (_, _) => Icons.movie_rounded,
+                      onActivateItem: (_, item) {
+                        activatedItemId = item.id;
+                        return true;
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -421,16 +508,23 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
-            home: Scaffold(
-              body: SizedBox(
-                width: 1280,
-                height: 720,
-                child: TvBrowseRail(
-                  focusMemory: focusMemory,
-                  hubs: hubs,
-                  autofocus: true,
-                  iconForHub: (_, _) => Icons.movie_rounded,
+            theme: monoTheme(MonoPalette.dark),
+            home: Builder(
+              // The semantic selection proxy is gated on accessibleNavigation:
+              // it only exists while an accessibility service is attached.
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 1280,
+                    height: 720,
+                    child: TvBrowseRail(
+                      focusMemory: focusMemory,
+                      hubs: hubs,
+                      autofocus: true,
+                      iconForHub: (_, _) => Icons.movie_rounded,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -446,8 +540,8 @@ void main() {
     final initialOffset = position.pixels;
     tester.widget<Semantics>(find.byKey(const ValueKey('tv_browse_rail_semantic_proxy'))).properties.onScrollDown!();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
-    await tester.pump(const Duration(milliseconds: 80));
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(const Duration(milliseconds: 40)); // partway through the 150 ms D-pad glide
     final animatedOffset = position.pixels;
     expect(animatedOffset, greaterThan(initialOffset));
     expect(tester.hasRunningAnimations, isTrue);
@@ -462,7 +556,7 @@ void main() {
 
   testWidgets('active hub header uses theme foreground in light mode', (tester) async {
     final serverManager = MultiServerManager();
-    final theme = monoTheme(dark: false);
+    final theme = monoTheme(MonoPalette.light);
     final episode = testMediaItem(
       id: 'episode_1',
       backend: MediaBackend.plex,
@@ -515,7 +609,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -559,7 +653,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -602,7 +696,7 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -692,7 +786,7 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -739,6 +833,92 @@ void main() {
     expect(find.byType(CompositedTransformFollower), findsOneWidget);
   });
 
+  testWidgets('glow stays hidden while the rail animates an UP hub move, returns after settling', (tester) async {
+    await SettingsService.instanceOrNull!.write(SettingsService.tvFullCardLayout, true);
+
+    TvDetectionService.debugSetAppleTVOverride(true);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(() {
+      TvDetectionService.debugSetAppleTVOverride(null);
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPhysicalSize();
+    });
+
+    final serverManager = MultiServerManager();
+    final firstMovie = testMediaItem(
+      id: 'movie_1',
+      backend: MediaBackend.plex,
+      kind: MediaKind.movie,
+      title: 'Movie 1',
+    );
+    final secondMovie = testMediaItem(
+      id: 'movie_2',
+      backend: MediaBackend.plex,
+      kind: MediaKind.movie,
+      title: 'Movie 2',
+    );
+    final firstHub = MediaHub(id: 'movies_1', title: 'Movies 1', type: 'movie', items: [firstMovie], size: 1);
+    final secondHub = MediaHub(id: 'movies_2', title: 'Movies 2', type: 'movie', items: [secondMovie], size: 1);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MultiServerProvider>(
+        create: (_) => testMultiServerProvider(serverManager),
+        child: InputModeTracker(
+          child: MaterialApp(
+            theme: monoTheme(MonoPalette.dark),
+            home: Scaffold(
+              body: SizedBox(
+                width: 1280,
+                height: 720,
+                child: TvBrowseRail(
+                  focusMemory: focusMemory,
+                  hubs: [firstHub, secondHub],
+                  autofocus: true,
+                  iconForHub: (_, _) => Icons.movie_rounded,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Move DOWN and settle so the second hub's card carries a visible glow.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(find.byType(CompositedTransformFollower), findsOneWidget);
+
+    // Move UP: focus flips to the first hub's card immediately, but the glow
+    // must stay hidden for the whole vertical scroll — otherwise it paints
+    // (via the root overlay, unclipped by the rail viewport) over the artwork
+    // above while the target row is still offscreen.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 40)); // partway through the 150 ms D-pad glide
+
+    // Hidden means either the portal is gone or its fade opacity is held at 0
+    // (any surviving follower is the old card's overlay fading out to 0).
+    final midScrollOpacities = find
+        .descendant(of: find.byType(CompositedTransformFollower), matching: find.byType(AnimatedOpacity))
+        .evaluate()
+        .map((element) => (element.widget as AnimatedOpacity).opacity);
+    expect(midScrollOpacities.every((opacity) => opacity == 0.0), isTrue);
+
+    // Once the scroll settles the glow fades back in on the focused card.
+    await tester.pumpAndSettle();
+    final settledFollower = find.byType(CompositedTransformFollower);
+    expect(settledFollower, findsOneWidget);
+    final settledOpacity = tester.widget<AnimatedOpacity>(
+      find.descendant(of: settledFollower, matching: find.byType(AnimatedOpacity)),
+    );
+    expect(settledOpacity.opacity, 1.0);
+  });
+
   testWidgets('detailed card focus border hugs the poster, captions outside', (tester) async {
     await SettingsService.instanceOrNull!.write(SettingsService.tvFullCardLayout, false);
     TvDetectionService.debugSetAppleTVOverride(true);
@@ -765,7 +945,7 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -806,7 +986,7 @@ void main() {
     expect(focusRect.top, lessThan(titleRect.top));
   });
 
-  testWidgets('view all item uses compact pill focus style', (tester) async {
+  testWidgets('view all item renders as a full card matching the hub card footprint', (tester) async {
     TvDetectionService.debugSetAppleTVOverride(true);
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1280, 720);
@@ -825,7 +1005,7 @@ void main() {
         create: (_) => testMultiServerProvider(serverManager),
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -852,20 +1032,29 @@ void main() {
     await tester.pumpAndSettle();
 
     final viewAllText = find.text('View All');
-    final pill = find.ancestor(of: viewAllText, matching: find.byType(AnimatedContainer));
-    final scale = TvBrowseRailLayout.scaleForSize(tester.view.physicalSize / tester.view.devicePixelRatio);
+    final card = find.ancestor(of: viewAllText, matching: find.byType(AnimatedContainer));
+    final size = tester.view.physicalSize / tester.view.devicePixelRatio;
+    final scale = TvBrowseRailLayout.scaleForSize(size);
+    final metrics = TvBrowseRailLayout.metricsForHub(
+      hub: hub,
+      availableWidth: size.width - TvBrowseRailLayout.horizontalInsetForScale(scale),
+      density: LibraryDensity.defaultValue,
+      episodePosterMode: EpisodePosterMode.seriesPoster,
+      scale: scale,
+      gridSpacing: SettingsService.instance.read(SettingsService.gridSpacing),
+    );
 
     expect(viewAllText, findsOneWidget);
-    expect(pill, findsOneWidget);
-    final pillWidget = tester.widget<AnimatedContainer>(pill);
-    final decoration = pillWidget.decoration as BoxDecoration;
-    final pillSize = tester.getSize(pill);
+    expect(card, findsOneWidget);
+    final cardWidget = tester.widget<AnimatedContainer>(card);
+    final decoration = cardWidget.decoration as BoxDecoration;
+    final cardSize = tester.getSize(card);
 
-    expect(decoration.border, isNull);
+    // Focused action card: primary border and glow, sized like a media card.
+    expect(decoration.border, isNotNull);
     expect(decoration.boxShadow, isNotNull);
-    expect(pillSize.width, closeTo(TvBrowseRailLayout.viewAllItemWidthForScale(scale), 0.001));
-    expect(pillSize.width, lessThan(132 * scale));
-    expect(pillSize.height, closeTo(TvBrowseRailLayout.viewAllPillHeightForScale(scale), 0.001));
+    expect(cardSize.width, closeTo(metrics.cardWidth, 0.001));
+    expect(cardSize.height, closeTo(metrics.posterHeight, 0.001));
   });
 
   testWidgets('loading trailing item keeps visible focus style', (tester) async {
@@ -886,7 +1075,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -941,7 +1130,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setState) {
@@ -1003,7 +1192,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1055,7 +1244,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1097,7 +1286,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1173,7 +1362,7 @@ void main() {
         value: multiServerProvider,
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -1217,7 +1406,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1297,7 +1486,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setParentState) {
@@ -1370,7 +1559,6 @@ void main() {
       metrics: metrics,
       viewportWidth: position.viewportDimension,
       maxScrollExtent: position.maxScrollExtent,
-      scale: scale,
     );
 
     expect(activeHubIds.last, episodeHub.id);
@@ -1411,7 +1599,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1494,7 +1682,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1570,7 +1758,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setParentState) {
@@ -1672,7 +1860,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setParentState) {
@@ -1748,7 +1936,7 @@ void main() {
         ChangeNotifierProvider<MultiServerProvider>(
           create: (_) => testMultiServerProvider(serverManager),
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 700,
@@ -1837,7 +2025,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1886,9 +2074,83 @@ void main() {
       metrics: metrics,
       viewportWidth: position.viewportDimension,
       maxScrollExtent: position.maxScrollExtent,
-      scale: scale,
     );
     expect(position.pixels, closeTo(expectedOffset, 0.1));
+  });
+
+  group('D-pad step scroll glide', () {
+    Future<ScrollPosition> pumpRailAndPressRight(WidgetTester tester) async {
+      await SettingsService.instanceOrNull!.write(SettingsService.tvFullCardLayout, false);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(() {
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPhysicalSize();
+      });
+      final items = List.generate(
+        12,
+        (index) =>
+            testMediaItem(id: 'movie_$index', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie $index'),
+      );
+      final hub = MediaHub(id: 'hub', title: 'Hub', type: 'movie', items: items, size: items.length);
+      final serverManager = MultiServerManager();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<MultiServerProvider>(
+          create: (_) => testMultiServerProvider(serverManager),
+          child: MaterialApp(
+            theme: monoTheme(MonoPalette.dark),
+            home: Scaffold(
+              body: SizedBox(
+                width: 1280,
+                height: 720,
+                child: TvBrowseRail(
+                  focusMemory: focusMemory,
+                  hubs: [hub],
+                  autofocus: true,
+                  iconForHub: (_, _) => Icons.movie_rounded,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      tester.state<TvBrowseRailState>(find.byType(TvBrowseRail)).requestFocus();
+      await tester.pump();
+
+      // Step far enough for the row to have to scroll at all.
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+      }
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      return _activeRailPosition(tester);
+    }
+
+    testWidgets('settles within 150 ms on D-pad platforms', (tester) async {
+      final position = await pumpRailAndPressRight(tester);
+      final start = position.pixels;
+      await tester.pump(const Duration(milliseconds: 160));
+      final settled = position.pixels;
+      expect(settled, greaterThan(start));
+      await tester.pumpAndSettle();
+      expect(position.pixels, settled);
+    });
+
+    testWidgets('keeps the measured native glide on Apple TV', (tester) async {
+      TvDetectionService.debugSetAppleTVOverride(true);
+      addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
+      final position = await pumpRailAndPressRight(tester);
+      final start = position.pixels;
+      await tester.pump(const Duration(milliseconds: 160));
+      final midway = position.pixels;
+      expect(midway, greaterThan(start));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(midway));
+    });
   });
 
   testWidgets('keeps late episode thumbnails visible during rapid key repeat', (tester) async {
@@ -1928,7 +2190,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -1981,7 +2243,6 @@ void main() {
       metrics: metrics,
       viewportWidth: position.viewportDimension,
       maxScrollExtent: position.maxScrollExtent,
-      scale: scale,
     );
     expect(position.pixels, closeTo(expectedOffset, 0.1));
   });
@@ -2000,7 +2261,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: Stack(
               children: [
@@ -2065,7 +2326,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -2091,7 +2352,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv_browse_rail');
   });
 
-  testWidgets('lays out when bottom-positioned in a stack', (tester) async {
+  testWidgets('self-sizes and hugs the bottom edge when bottom-positioned in a stack', (tester) async {
     final serverManager = MultiServerManager();
     final item = testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie');
     final hub = MediaHub(id: 'hub_1', title: 'Hub', type: 'movie', items: [item], size: 1);
@@ -2100,12 +2361,13 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 896,
               height: 540,
               child: Stack(
+                key: const Key('rail_host'),
                 children: [
                   Positioned(
                     left: 0,
@@ -2126,7 +2388,15 @@ void main() {
     );
     await tester.pump();
 
-    expect(tester.takeException(), isNull);
+    // `Positioned(bottom: 0)` hands the rail unbounded height: it has to size
+    // itself from its layout metrics rather than expand or overflow.
+    final stackRect = tester.getRect(find.byKey(const Key('rail_host')));
+    final railRect = tester.getRect(find.byType(TvBrowseRail));
+    expect(railRect.height, allOf(greaterThan(0), lessThan(stackRect.height)));
+    expect(railRect.bottom, stackRect.bottom);
+    expect(railRect.width, stackRect.width);
+    expect(find.text('Movie'), findsOneWidget);
+    expect(tester.getRect(find.text('Movie')).bottom, lessThanOrEqualTo(railRect.bottom));
   });
 
   testWidgets('background gradient stays full bleed beside pushed foreground', (tester) async {
@@ -2145,7 +2415,7 @@ void main() {
       ChangeNotifierProvider<MultiServerProvider>(
         create: (_) => testMultiServerProvider(serverManager),
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1060,
@@ -2186,7 +2456,7 @@ void main() {
       return ChangeNotifierProvider<MultiServerProvider>.value(
         value: multiServerProvider,
         child: MaterialApp(
-          theme: monoTheme(dark: true),
+          theme: monoTheme(MonoPalette.dark),
           home: Scaffold(
             body: SizedBox(
               width: 1280,
@@ -2240,7 +2510,7 @@ void main() {
         value: multiServerProvider,
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -2318,7 +2588,7 @@ void main() {
         value: multiServerProvider,
         child: InputModeTracker(
           child: MaterialApp(
-            theme: monoTheme(dark: true),
+            theme: monoTheme(MonoPalette.dark),
             home: Scaffold(
               body: SizedBox(
                 width: 1280,
@@ -2360,6 +2630,639 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(focusedItemIds.last, episode2.id);
+  });
+
+  // Continue Watching evicts a finished episode at once and only a later
+  // refetch brings the next one in, so the row changes in two steps (#2814).
+  group('selection when a finished episode leaves before the next one arrives', () {
+    late MultiServerProvider multiServerProvider;
+    late List<String> focusedItemIds;
+    final movieA = testMediaItem(id: 'movie_a', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie A');
+    final movieC = testMediaItem(id: 'movie_c', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie C');
+    final movieD = testMediaItem(id: 'movie_d', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie D');
+    final episode1 = testMediaItem(
+      id: 'episode_1',
+      backend: MediaBackend.plex,
+      kind: MediaKind.episode,
+      grandparentId: 'show_1',
+      title: 'S01E01',
+    );
+    final episode2 = testMediaItem(
+      id: 'episode_2',
+      backend: MediaBackend.plex,
+      kind: MediaKind.episode,
+      grandparentId: 'show_1',
+      title: 'S01E02',
+    );
+
+    setUp(() {
+      multiServerProvider = testMultiServerProvider(MultiServerManager());
+      focusedItemIds = [];
+    });
+    tearDown(() => multiServerProvider.dispose());
+
+    Future<void> pumpRail(WidgetTester tester, List<MediaItem> items) async {
+      await tester.pumpWidget(
+        ChangeNotifierProvider<MultiServerProvider>.value(
+          value: multiServerProvider,
+          child: InputModeTracker(
+            child: MaterialApp(
+              theme: monoTheme(MonoPalette.dark),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 1280,
+                  height: 720,
+                  child: TvBrowseRail(
+                    focusMemory: focusMemory,
+                    key: const ValueKey('rail'),
+                    hubs: [
+                      MediaHub(
+                        id: 'continue_watching',
+                        title: 'Continue Watching',
+                        type: 'mixed',
+                        items: items,
+                        size: items.length,
+                      ),
+                    ],
+                    autofocus: true,
+                    iconForHub: (_, _) => Icons.tv_rounded,
+                    onFocusedItemChanged: (item) => focusedItemIds.add(item.id),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pressRight(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('lands on the next episode instead of the neighbour that slid into its slot', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await pumpRail(tester, [movieA, episode1, movieC, movieD]);
+      await pressRight(tester);
+      expect(focusedItemIds.last, episode1.id);
+
+      await pumpRail(tester, [movieA, movieC, movieD]);
+      await pumpRail(tester, [episode2, movieA, movieC, movieD]);
+
+      expect(focusedItemIds.last, episode2.id);
+    });
+
+    testWidgets('stops following the finished episode once the user moves', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await pumpRail(tester, [movieA, episode1, movieC, movieD]);
+      await pressRight(tester);
+      await pumpRail(tester, [movieA, movieC, movieD]);
+      await pressRight(tester);
+      expect(focusedItemIds.last, movieD.id);
+
+      await pumpRail(tester, [episode2, movieA, movieC, movieD]);
+
+      expect(focusedItemIds.last, movieD.id);
+    });
+  });
+
+  // The horizontal rail uses a constant `itemExtent` (SliverFixedExtentList),
+  // which is what makes sliver layout math O(1) per realized child instead of
+  // O(n). That only holds while the leading/trailing action slots occupy
+  // card-sized cells, so pin both halves of the contract.
+  test('rail layout uses one uniform extent for media and trailing cells', () {
+    final items = List.generate(
+      12,
+      (index) =>
+          testMediaItem(id: 'movie_$index', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie $index'),
+    );
+    final hub = MediaHub(id: 'movies', title: 'Movies', type: 'movie', items: items, size: items.length, more: true);
+    final metrics = TvBrowseRailLayout.metricsForHub(
+      hub: hub,
+      availableWidth: 1280,
+      density: LibraryDensity.defaultValue,
+      episodePosterMode: EpisodePosterMode.episodeThumbnail,
+      scale: 1.0,
+    );
+    final expectedExtent = metrics.cardWidth + metrics.itemGap;
+
+    // Every index, including the trailing "View All" cell at items.length.
+    for (var index = 0; index <= items.length; index++) {
+      expect(
+        TvBrowseRailLayout.itemExtentForIndex(index: index, metrics: metrics),
+        expectedExtent,
+        reason: 'index $index must use the uniform extent',
+      );
+    }
+
+    final expectedMax = ((metrics.railEdgePadding * 2) + ((items.length + 1) * expectedExtent) - 1280).clamp(
+      0.0,
+      double.infinity,
+    );
+    expect(
+      TvBrowseRailLayout.estimatedMaxScrollExtent(hub: hub, metrics: metrics, viewportWidth: 1280, hasTrailing: true),
+      closeTo(expectedMax, 0.001),
+    );
+  });
+
+  test('rail centers a mid-row cell and clamps the trailing cell to the end', () {
+    final items = List.generate(
+      12,
+      (index) =>
+          testMediaItem(id: 'movie_$index', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie $index'),
+    );
+    final hub = MediaHub(id: 'movies', title: 'Movies', type: 'movie', items: items, size: items.length, more: true);
+    final metrics = TvBrowseRailLayout.metricsForHub(
+      hub: hub,
+      availableWidth: 1280,
+      density: LibraryDensity.defaultValue,
+      episodePosterMode: EpisodePosterMode.episodeThumbnail,
+      scale: 1.0,
+    );
+    final extent = metrics.cardWidth + metrics.itemGap;
+    final maxScrollExtent = TvBrowseRailLayout.estimatedMaxScrollExtent(
+      hub: hub,
+      metrics: metrics,
+      viewportWidth: 1280,
+      hasTrailing: true,
+    );
+
+    expect(
+      TvBrowseRailLayout.scrollOffsetForIndex(
+        hub: hub,
+        index: 4,
+        metrics: metrics,
+        viewportWidth: 1280,
+        maxScrollExtent: maxScrollExtent,
+        hasTrailing: true,
+      ),
+      closeTo((metrics.railEdgePadding + (4.5 * extent) - 640).clamp(0.0, maxScrollExtent), 0.001),
+    );
+
+    // The trailing cell stays reachable and lands at the end of the row.
+    expect(
+      TvBrowseRailLayout.scrollOffsetForIndex(
+        hub: hub,
+        index: items.length,
+        metrics: metrics,
+        viewportWidth: 1280,
+        maxScrollExtent: maxScrollExtent,
+        hasTrailing: true,
+      ),
+      maxScrollExtent,
+    );
+
+    // An index past the end clamps instead of overscrolling.
+    expect(
+      TvBrowseRailLayout.scrollOffsetForIndex(
+        hub: hub,
+        index: 999,
+        metrics: metrics,
+        viewportWidth: 1280,
+        maxScrollExtent: maxScrollExtent,
+        hasTrailing: true,
+      ),
+      maxScrollExtent,
+    );
+  });
+
+  // Leading-slot geometry: the options card lives in the negative-offset
+  // region before the row's scroll anchor. Slot extents stay uniform, the
+  // scrollable [0, max] range is untouched, and media cells keep the exact
+  // offsets they have without a leading slot — the card never pushes content.
+  test('leading options card lives before the anchor without shifting media cells', () {
+    final items = List.generate(
+      8,
+      (index) => testMediaItem(
+        id: 'episode_$index',
+        backend: MediaBackend.plex,
+        kind: MediaKind.episode,
+        title: 'Episode $index',
+        thumbPath: '/episode-thumb',
+      ),
+    );
+    final hub = MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: items, size: items.length);
+    TvBrowseRailLayoutMetrics metricsFor({required bool hasLeading}) => TvBrowseRailLayout.metricsForHub(
+      hub: hub,
+      availableWidth: 1280,
+      density: LibraryDensity.defaultValue,
+      episodePosterMode: EpisodePosterMode.episodeThumbnail,
+      scale: 1.0,
+      hasLeading: hasLeading,
+    );
+    final base = metricsFor(hasLeading: false);
+    final leading = metricsFor(hasLeading: true);
+
+    expect(base.hasLeading, isFalse);
+    expect(leading.hasLeading, isTrue);
+    expect(leading.cardWidth, base.cardWidth);
+    expect(leading.height, base.height);
+
+    // Uniform slot extents for every hub, leading or not.
+    expect(TvBrowseRailLayout.itemExtentForIndex(index: 0, metrics: leading), leading.cardWidth + leading.itemGap);
+    expect(TvBrowseRailLayout.itemExtentForIndex(index: 0, metrics: base), base.cardWidth + base.itemGap);
+
+    // The card sits before the anchor: negative min extent, unchanged max.
+    expect(TvBrowseRailLayout.minScrollExtentFor(base), 0);
+    expect(
+      TvBrowseRailLayout.minScrollExtentFor(leading),
+      closeTo(-(leading.railEdgePadding + leading.cardWidth), 0.001),
+    );
+    final baseMax = TvBrowseRailLayout.estimatedMaxScrollExtent(
+      hub: hub,
+      metrics: base,
+      viewportWidth: 640,
+      hasTrailing: false,
+    );
+    final leadingMax = TvBrowseRailLayout.estimatedMaxScrollExtent(
+      hub: hub,
+      metrics: leading,
+      viewportWidth: 640,
+      hasTrailing: false,
+    );
+    expect(leadingMax, closeTo(baseMax, 0.001));
+
+    double offsetFor({required TvBrowseRailLayoutMetrics metrics, required int index}) =>
+        TvBrowseRailLayout.scrollOffsetForIndex(
+          hub: hub,
+          index: index,
+          metrics: metrics,
+          viewportWidth: 640,
+          maxScrollExtent: double.infinity,
+          hasTrailing: false,
+        );
+    // Slot i+1 with a leading card targets exactly what slot i targets
+    // without one, and the first media slot rests at offset 0.
+    expect(offsetFor(metrics: leading, index: 4), closeTo(offsetFor(metrics: base, index: 3), 0.001));
+    expect(offsetFor(metrics: leading, index: 1), 0);
+    // Focusing the options card scrolls to the negative region that reveals it.
+    expect(offsetFor(metrics: leading, index: 0), TvBrowseRailLayout.minScrollExtentFor(leading));
+  });
+
+  testWidgets('leading options slot keeps default focus on the first item and opens its context menu', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    LocaleSettings.setLocaleSync(AppLocale.en);
+    // Apple TV skips the download entries, keeping the menu free of the
+    // DownloadProvider dependency (same trick as media_context_menu_test).
+    TvDetectionService.debugSetAppleTVOverride(true);
+    addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
+
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final stack = await ProfileStack.create(db: db, withStorage: false);
+    final serverManager = MultiServerManager();
+    final multiServerProvider = testMultiServerProvider(serverManager);
+    addTearDown(() async {
+      await stack.dispose();
+      multiServerProvider.dispose();
+      await db.close();
+    });
+
+    final season = testMediaItem(
+      id: 'season_1',
+      backend: MediaBackend.plex,
+      kind: MediaKind.season,
+      title: 'Season 1',
+      parentId: 'show_1',
+    );
+    final episodes = [
+      for (var i = 1; i <= 2; i++)
+        testMediaItem(
+          id: 'episode_$i',
+          backend: MediaBackend.plex,
+          kind: MediaKind.episode,
+          title: 'Episode $i',
+          parentId: season.id,
+          grandparentId: 'show_1',
+        ),
+    ];
+    final hub = MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: episodes, size: 2);
+    final focusedItemIds = <String>[];
+    var sidebarRequests = 0;
+    String? activatedItemId;
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MultiProvider(
+          providers: [
+            ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
+            ChangeNotifierProvider<ActiveProfileProvider>.value(value: stack.active),
+          ],
+          child: MaterialApp(
+            theme: monoTheme(MonoPalette.dark),
+            home: Scaffold(
+              body: SizedBox(
+                width: 1280,
+                height: 720,
+                child: TvBrowseRail(
+                  focusMemory: focusMemory,
+                  hubs: [hub],
+                  autofocus: true,
+                  iconForHub: (_, _) => Icons.tv_rounded,
+                  leadingItemForHub: (h) => h.id == hub.id ? season : null,
+                  onFocusedItemChanged: (item) => focusedItemIds.add(item.id),
+                  onNavigateToSidebar: () => sidebarRequests++,
+                  onActivateItem: (_, item) {
+                    activatedItemId = item.id;
+                    return true;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Default focus is the first episode — the options slot adds no step to
+    // normal playback.
+    expect(focusedItemIds.last, 'episode_1');
+
+    // LEFT moves onto the options slot instead of exiting to the sidebar.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(sidebarRequests, 0);
+
+    // Select opens the season's context menu instead of activating an item.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(activatedItemId, isNull);
+    expect(find.text(t.mediaMenu.markAsWatched), findsOneWidget);
+
+    // Dismiss the menu; RIGHT returns to the first episode.
+    await tester.tapAt(const Offset(640, 20));
+    await tester.pumpAndSettle();
+    tester.state<TvBrowseRailState>(find.byType(TvBrowseRail)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(focusedItemIds.last, 'episode_1');
+
+    // From the options slot, LEFT exits to the sidebar as before.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(sidebarRequests, 1);
+  });
+
+  testWidgets('initial item id resolves past the leading slot', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final serverManager = MultiServerManager();
+    final multiServerProvider = testMultiServerProvider(serverManager);
+    addTearDown(multiServerProvider.dispose);
+
+    final season = testMediaItem(id: 'season_1', backend: MediaBackend.plex, kind: MediaKind.season, title: 'Season 1');
+    final episodes = [
+      for (var i = 1; i <= 3; i++)
+        testMediaItem(id: 'episode_$i', backend: MediaBackend.plex, kind: MediaKind.episode, title: 'Episode $i'),
+    ];
+    final hub = MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: episodes, size: 3);
+    final focusedItemIds = <String>[];
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MultiServerProvider>.value(
+        value: multiServerProvider,
+        child: MaterialApp(
+          theme: monoTheme(MonoPalette.dark),
+          home: Scaffold(
+            body: SizedBox(
+              width: 1280,
+              height: 720,
+              child: TvBrowseRail(
+                focusMemory: focusMemory,
+                hubs: [hub],
+                autofocus: true,
+                iconForHub: (_, _) => Icons.tv_rounded,
+                leadingItemForHub: (h) => h.id == hub.id ? season : null,
+                initialHubId: hub.id,
+                initialItemId: 'episode_2',
+                onFocusedItemChanged: (item) => focusedItemIds.add(item.id),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(focusedItemIds.last, 'episode_2');
+  });
+
+  testWidgets('empty hub leading focus advances to the first item when episodes arrive', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final serverManager = MultiServerManager();
+    final multiServerProvider = testMultiServerProvider(serverManager);
+    addTearDown(multiServerProvider.dispose);
+
+    final movie = testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie');
+    final season = testMediaItem(id: 'season_1', backend: MediaBackend.plex, kind: MediaKind.season, title: 'Season 1');
+    final episode = testMediaItem(
+      id: 'episode_1',
+      backend: MediaBackend.plex,
+      kind: MediaKind.episode,
+      title: 'Episode 1',
+    );
+    final movieHub = MediaHub(id: 'movies', title: 'Movies', type: 'movie', items: [movie], size: 1);
+    MediaHub seasonHub(List<MediaItem> items) =>
+        MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: items, size: 1);
+    final focusedItemIds = <String>[];
+
+    Widget buildRail(List<MediaHub> hubs) {
+      return ChangeNotifierProvider<MultiServerProvider>.value(
+        value: multiServerProvider,
+        child: MaterialApp(
+          theme: monoTheme(MonoPalette.dark),
+          home: Scaffold(
+            body: SizedBox(
+              width: 1280,
+              height: 720,
+              child: TvBrowseRail(
+                focusMemory: focusMemory,
+                hubs: hubs,
+                autofocus: true,
+                iconForHub: (_, _) => Icons.tv_rounded,
+                leadingItemForHub: (h) => h.id == 'detail_season_0' ? season : null,
+                onFocusedItemChanged: (item) => focusedItemIds.add(item.id),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(buildRail([movieHub, seasonHub(const [])]));
+    await tester.pump();
+    expect(focusedItemIds.last, 'movie_1');
+
+    // DOWN lands on the options slot only because the season hub has no
+    // episodes yet — nothing else is focusable there.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(focusedItemIds.last, 'movie_1');
+
+    // When the episodes load in, focus advances off the options slot so the
+    // hub behaves exactly like it does when its first page was already there.
+    await tester.pumpWidget(
+      buildRail([
+        movieHub,
+        seasonHub([episode]),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(focusedItemIds.last, 'episode_1');
+  });
+
+  testWidgets('leading options card stays off-screen until focused', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    LocaleSettings.setLocaleSync(AppLocale.en);
+
+    final serverManager = MultiServerManager();
+    final multiServerProvider = testMultiServerProvider(serverManager);
+    addTearDown(multiServerProvider.dispose);
+
+    final season = testMediaItem(id: 'season_1', backend: MediaBackend.plex, kind: MediaKind.season, title: 'Season 1');
+    // Deliberately few episodes: even a row too short to scroll right must
+    // hide the options card at rest and still be able to reveal it.
+    final episodes = [
+      for (var i = 1; i <= 2; i++)
+        testMediaItem(id: 'episode_$i', backend: MediaBackend.plex, kind: MediaKind.episode, title: 'Episode $i'),
+    ];
+    final hub = MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: episodes, size: 2);
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: ChangeNotifierProvider<MultiServerProvider>.value(
+          value: multiServerProvider,
+          child: MaterialApp(
+            theme: monoTheme(MonoPalette.dark),
+            home: Scaffold(
+              body: SizedBox(
+                width: 1280,
+                height: 720,
+                child: TvBrowseRail(
+                  focusMemory: focusMemory,
+                  hubs: [hub],
+                  autofocus: true,
+                  iconForHub: (_, _) => Icons.tv_rounded,
+                  leadingItemForHub: (h) => h.id == hub.id ? season : null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final rowPosition = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .map((state) => state.position)
+        .singleWhere(
+          (position) => axisDirectionToAxis(position.axisDirection) == Axis.horizontal && position.minScrollExtent < 0,
+        );
+
+    // At rest the row anchors on episode 1; the options card lives in the
+    // negative region left of the rail and never pushes content right.
+    expect(rowPosition.pixels, 0);
+    final railRect = tester.getRect(find.byType(TvBrowseRail));
+    final optionsFinder = find.text(t.common.options, skipOffstage: false);
+    expect(tester.getRect(optionsFinder).right, lessThanOrEqualTo(railRect.left + 1));
+
+    // LEFT focuses the options card and scrolls it into view.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(rowPosition.pixels, closeTo(rowPosition.minScrollExtent, 0.5));
+    expect(tester.getRect(optionsFinder).left, greaterThanOrEqualTo(railRect.left));
+
+    // RIGHT returns to episode 1 and the card slides back off-screen.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(rowPosition.pixels, 0);
+  });
+
+  testWidgets('inactive empty hub rests anchored instead of revealing its options card', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final serverManager = MultiServerManager();
+    final multiServerProvider = testMultiServerProvider(serverManager);
+    addTearDown(multiServerProvider.dispose);
+
+    final movie = testMediaItem(id: 'movie_1', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie');
+    final season = testMediaItem(id: 'season_1', backend: MediaBackend.plex, kind: MediaKind.season, title: 'Season 1');
+    final movieHub = MediaHub(id: 'movies', title: 'Movies', type: 'movie', items: [movie], size: 1);
+    // A not-yet-fetched season hub: its only slot is the options card, which
+    // is exactly the shape that used to seed the row's scroll position in the
+    // revealed (negative) region while the hub sat inactive below the fold.
+    const seasonHub = MediaHub(id: 'detail_season_0', title: 'Season 1', type: 'episode', items: <MediaItem>[]);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MultiServerProvider>.value(
+        value: multiServerProvider,
+        child: MaterialApp(
+          theme: monoTheme(MonoPalette.dark),
+          home: Scaffold(
+            body: SizedBox(
+              width: 1280,
+              height: 720,
+              child: TvBrowseRail(
+                focusMemory: focusMemory,
+                hubs: [movieHub, seasonHub],
+                autofocus: true,
+                iconForHub: (_, _) => Icons.tv_rounded,
+                leadingItemForHub: (h) => h.id == seasonHub.id ? season : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final inactiveRow = tester
+        .stateList<ScrollableState>(find.byType(Scrollable, skipOffstage: false))
+        .map((state) => state.position)
+        .singleWhere(
+          (position) => axisDirectionToAxis(position.axisDirection) == Axis.horizontal && position.minScrollExtent < 0,
+        );
+    expect(inactiveRow.pixels, 0);
   });
 }
 

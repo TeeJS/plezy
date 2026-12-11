@@ -62,6 +62,8 @@ void main() {
       expect(item.tagline, 'Your mind is the scene of the crime.');
       expect(item.year, 2010);
       expect(item.originallyAvailableAt, '2010-07-16');
+      // DateCreated is what list/hub rows request so recency sorts have a key.
+      expect(item.addedAt, DateTime.utc(2025, 1, 15, 10).millisecondsSinceEpoch ~/ 1000);
       expect(item.contentRating, 'PG-13');
       expect(item.studio, 'Warner Bros');
       expect(item.rating, 8.8);
@@ -299,6 +301,26 @@ void main() {
         '/Items/series-parent/Images/Backdrop/2?tag=parent-2',
       ]);
       expect(item.heroBackdropPaths, item.grandparentBackdropPaths);
+    });
+
+    test('season without its own backdrops heroes the inherited series backdrops (#2661)', () {
+      final item = JellyfinMappers.mediaItem(
+        {
+          'Id': 'season-parent-art',
+          'Type': 'Season',
+          'SeriesId': 'series-1',
+          'BackdropImageTags': <String>[],
+          'ParentBackdropItemId': 'series-1',
+          'ParentBackdropImageTags': ['parent-0', 'parent-1'],
+        },
+        serverId: ServerId(_serverId),
+        absolutizer: null,
+      )!;
+
+      expect(item.heroBackdropPaths, [
+        '/Items/series-1/Images/Backdrop/0?tag=parent-0',
+        '/Items/series-1/Images/Backdrop/1?tag=parent-1',
+      ]);
     });
 
     test('episode season poster falls back to series poster when season image tag is absent', () {

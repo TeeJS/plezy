@@ -9,11 +9,23 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     if (_suppressRateToastUntil != null && DateTime.now().isBefore(_suppressRateToastUntil!)) {
       return;
     }
+    // A Watch Together drift nudge moves the rate a few percent for a few
+    // seconds; that is the sync layer's business, not a speed change to
+    // announce. Keep the last reported rate so the nudge's exit is silent too.
+    if (_syncOwnsRate()) return;
     final prev = _lastReportedRate;
     if (prev != null && (prev - newRate).abs() < 0.005) return;
     _lastReportedRate = newRate;
     final icon = newRate >= 1.0 ? Symbols.fast_forward_rounded : Symbols.slow_motion_video_rounded;
     widget.toastController.show(icon, formatPlaybackRate(newRate));
+  }
+
+  bool _syncOwnsRate() {
+    try {
+      return context.read<WatchTogetherProvider>().syncOwnsRate;
+    } catch (_) {
+      return false; // No session provider above this surface.
+    }
   }
 
   void _seekToPreviousChapter() => unawaited(_seekToChapter(forward: false));
@@ -32,6 +44,10 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   /// so a burst of presses cannot rebase off a position a slow backend has not
   /// applied yet — without that the badge would report a total the player
   /// never actually seeks.
+  ///
+  /// The badge announces what the accumulator accepted, not what was asked:
+  /// once the target is pinned at the start, the end, or the live edge, a
+  /// press applies nothing and must not add a step to the readout (#2425).
   void _seekByWithFeedback(Duration delta) {
     if (!widget.canControl || delta == Duration.zero) return;
     final forward = !delta.isNegative;
@@ -40,16 +56,21 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     // an absolute target is meaningless against a moving live edge (#1253).
     if (widget.isLive && widget.onLiveSeekBy != null) {
       final stepSeconds = (delta.inMilliseconds.abs() / 1000).round().clamp(1, 300);
-      widget.onLiveSeekBy!(forward ? stepSeconds : -stepSeconds);
-      _registerSkipFeedback(isForward: forward, seconds: stepSeconds);
+      final applied = widget.onLiveSeekBy!(forward ? stepSeconds : -stepSeconds);
+      _registerSkipFeedback(
+        isForward: forward,
+        travelled: Duration(seconds: applied),
+      );
       return;
     }
 
     if (widget.player.state.duration.inMilliseconds <= 0) return;
 
-    _hiddenSeek.seekBy(delta);
-    _registerSkipFeedback(isForward: forward, seconds: (delta.inMilliseconds.abs() / 1000).round());
+    _registerSkipFeedback(isForward: forward, travelled: _hiddenSeek.seekBy(delta));
   }
+
+  /// Badge granularity: nearest whole second of a running total.
+  static int _wholeSeconds(Duration total) => (total.inMilliseconds / 1000).round();
 
   /// Seek requested by a configured keyboard shortcut (the default Left/Right
   /// and Shift+Left/Right bindings, plus any rebinding of them). Desktop never
@@ -279,13 +300,26 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     final hit = _edgeAdjustmentSurfaceHit(event.position);
     _handleEdgeAdjustmentEvent(
       _mobileTouchGesturesAllowed && hit != null
-          ? _edgeAdjustmentTracker.pointerDown(event.pointer, hit.position, hit.size)
+          ? _edgeAdjustmentTracker.pointerDown(
+              event.pointer,
+              hit.position,
+              hit.size,
+              isSideEnabled: _edgeAdjustmentGestureEnabled,
+            )
           : const MobileEdgeAdjustmentEvent.none(),
     );
   }
 
+  /// Move, up and cancel are delivered to the hit-test path captured at
+  /// pointer down, so they keep arriving after these controls unmount under a
+  /// held finger: the player screen swaps them out for its failure view or a
+  /// player re-init, or closes, mid-gesture. The context is gone
+  /// by then and the gesture trackers died with this State, so there is
+  /// nothing left to drive. A new pointer down is hit-tested against the live
+  /// tree and never reaches a disposed State, so the down handler needs no
+  /// such guard.
   void _handleTouchPointerMove(PointerMoveEvent event) {
-    if (event.kind != PointerDeviceKind.touch) return;
+    if (!mounted || event.kind != PointerDeviceKind.touch) return;
     _twoFingerTapTracker.pointerMove(event.pointer, event.position);
     if (_twoFingerTapTracker.isChordActive) {
       _suppressTouchTaps();
@@ -305,7 +339,8 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   }
 
   void _handleTouchPointerUp(PointerUpEvent event) {
-    if (event.kind != PointerDeviceKind.touch) return;
+    // Can arrive after unmount; see [_handleTouchPointerMove].
+    if (!mounted || event.kind != PointerDeviceKind.touch) return;
     final isTwoFingerTap = _twoFingerTapTracker.pointerUp(event.pointer, event.position);
     final hit = _edgeAdjustmentSurfaceHit(event.position);
     _handleEdgeAdjustmentEvent(_edgeAdjustmentTracker.pointerUp(event.pointer, hit?.position ?? event.localPosition));
@@ -327,7 +362,8 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   }
 
   void _handleTouchPointerCancel(PointerCancelEvent event) {
-    if (event.kind != PointerDeviceKind.touch) return;
+    // Can arrive after unmount; see [_handleTouchPointerMove].
+    if (!mounted || event.kind != PointerDeviceKind.touch) return;
     _twoFingerTapTracker.pointerCancel(event.pointer);
     _handleEdgeAdjustmentEvent(_edgeAdjustmentTracker.pointerCancel(event.pointer));
     if (_twoFingerTapTracker.isChordActive) _suppressTouchTaps();
@@ -347,15 +383,53 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     return (position: renderObject.globalToLocal(globalPosition), size: renderObject.size);
   }
 
+  /// Whether a global touch position sits in an edge zone that can actually
+  /// start a gesture — a disabled swipe (#1810) must not keep stealing the
+  /// content-strip drag.
   bool _isGlobalPositionInEdgeAdjustmentZone(Offset globalPosition) {
     final hit = _edgeAdjustmentSurfaceHit(globalPosition);
     if (hit == null) return false;
-    return mobileEdgeAdjustmentZoneForPosition(position: hit.position, size: hit.size) != null;
+    final side = mobileEdgeAdjustmentZoneForPosition(position: hit.position, size: hit.size);
+    return side != null && _edgeAdjustmentGestureEnabled(side);
   }
+
+  /// Left edge adjusts brightness, right edge volume — mirror that split for
+  /// the per-gesture prefs.
+  bool _edgeAdjustmentGestureEnabled(MobileEdgeAdjustmentSide side) => SettingsService.instance.read(
+    side == MobileEdgeAdjustmentSide.left ? SettingsService.gestureBrightnessSwipe : SettingsService.gestureVolumeSwipe,
+  );
 
   void _refreshDeviceAdjustmentValues() {
     unawaited(_readEdgeAdjustmentValue(MobileEdgeAdjustmentSide.left));
     unawaited(_readEdgeAdjustmentValue(MobileEdgeAdjustmentSide.right));
+  }
+
+  /// Player entry and resume both funnel here: reapply the remembered swipe
+  /// brightness (#2178) before re-reading the gesture baselines, so the next
+  /// swipe starts from the level actually on screen.
+  void _handleDeviceAdjustmentResume() => unawaited(_applyRememberedBrightnessThenRefresh());
+
+  Future<void> _applyRememberedBrightnessThenRefresh() async {
+    final settings = SettingsService.instance;
+    if (settings.read(SettingsService.rememberBrightnessLevel) &&
+        settings.read(SettingsService.gestureBrightnessSwipe)) {
+      final value = settings.read(SettingsService.rememberedBrightnessLevel);
+      // Negative means "never set"; the write below only stores 0.0-1.0.
+      if (value >= 0.0 && value <= 1.0) {
+        // Await the queued set so the baseline read cannot race past it.
+        await _deviceAdjustmentService.setBrightness(value);
+      }
+    }
+    if (mounted) _refreshDeviceAdjustmentValues();
+  }
+
+  /// Persist the level a finished brightness swipe settled on (#2178). Runs
+  /// once per gesture, not per write, to spare SharedPreferences the drag spam.
+  void _persistRememberedBrightness() {
+    if (!SettingsService.instance.read(SettingsService.rememberBrightnessLevel)) return;
+    final value = _lastKnownBrightness;
+    if (value == null) return;
+    unawaited(SettingsService.instance.write(SettingsService.rememberedBrightnessLevel, value));
   }
 
   Future<double?> _readEdgeAdjustmentValue(MobileEdgeAdjustmentSide side) {
@@ -481,6 +555,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     _edgeAdjustmentIndicatorHideTimer?.cancel();
     _edgeAdjustmentIndicatorClearTimer?.cancel();
     _edgeAdjustmentWasActive = true;
+    _edgeAdjustmentActiveSide = side;
     _edgeAdjustmentStartValue = startValue;
     _lastEdgeAdjustmentWriteAt = null;
     _lastEdgeAdjustmentWriteValue = null;
@@ -527,7 +602,11 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
   void _finishEdgeAdjustment({required bool suppressTap}) {
     if (suppressTap) _suppressTouchTaps();
+    if (_edgeAdjustmentWasActive && _edgeAdjustmentActiveSide == MobileEdgeAdjustmentSide.left) {
+      _persistRememberedBrightness();
+    }
     _edgeAdjustmentWasActive = false;
+    _edgeAdjustmentActiveSide = null;
     _edgeAdjustmentStartValue = null;
     _lastEdgeAdjustmentWriteAt = null;
     _lastEdgeAdjustmentWriteValue = null;
@@ -624,17 +703,34 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     });
   }
 
-  Size _sizeOf(BuildContext context) {
-    final renderObject = context.findRenderObject();
-    return renderObject is RenderBox ? renderObject.size : Size.zero;
-  }
-
   /// Accumulate skip feedback. Consecutive skips in the same direction stack
   /// into one running total; a direction flip restarts the count.
-  void _registerSkipFeedback({required bool isForward, required int seconds}) {
+  ///
+  /// [travelled] is the distance actually applied, so a press the clamp
+  /// swallowed whole arrives as zero. The exact total is kept and rounded once
+  /// for display, so a burst of fractional accelerated steps reads as the
+  /// distance travelled rather than as the sum of rounded steps (#2425).
+  ///
+  /// A press that leaves a same-direction readout up keeps it alive at its
+  /// current value even when it added nothing — there is nothing left to
+  /// travel through, and the number not moving says so. With nothing up, a
+  /// press whose total rounds to zero announces nothing: zero on the badge
+  /// means nothing worth reading, whether the seek was swallowed or moved the
+  /// playhead by less than half a second, and a `0s` readout looks like a
+  /// broken control either way.
+  void _registerSkipFeedback({required bool isForward, required Duration travelled}) {
     final stacking = _showDoubleTapFeedback && _lastDoubleTapWasForward == isForward;
-    _accumulatedSkipSeconds = stacking ? _accumulatedSkipSeconds + seconds : seconds;
+    final total = stacking ? _accumulatedSkip + travelled.abs() : travelled.abs();
+    if (_wholeSeconds(total) == 0 && !stacking) return;
+    _setSkipTotal(total);
     _showSkipFeedback(isForward: isForward);
+  }
+
+  /// The exact total and its whole-second rendering move together; the
+  /// notifier only rebuilds the label when the rounded value changes.
+  void _setSkipTotal(Duration total) {
+    _accumulatedSkip = total;
+    _accumulatedSkipSeconds.value = _wholeSeconds(total);
   }
 
   /// Wrap an absolute live action so it takes down the badge a pending live
@@ -674,6 +770,18 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   }
 
   /// Handle a completed skip-zone double tap.
+  ///
+  /// The travelled distance is resolved here, synchronously, rather than read
+  /// back from the seek: the badge must go up with the tap, not after a slow
+  /// backend or a live transcode reopen has answered.
+  ///
+  /// Measured from the clamped origin, the same rule as [_hiddenSeek]: the
+  /// duration is authoritative, so a position reported past it is already at
+  /// the end and a forward tap there travels nothing rather than clamping
+  /// backwards under a forward chevron. A tap that travels nothing dispatches
+  /// nothing — a seek to the position the playhead already occupies is not
+  /// worth a round trip, and on the screen's seek path it would also announce
+  /// a seek to a Watch Together room and re-poke the end-of-item trigger.
   void _handleDoubleTapSkip({required bool isForward}) {
     if (!widget.canControl) return;
 
@@ -682,10 +790,27 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     // triggered by this tap's own seek — would take down the readout this tap
     // is about to put up.
     _hiddenSeek.cancel();
-    _registerSkipFeedback(isForward: isForward, seconds: _seekTimeSmall);
 
     final delta = Duration(seconds: isForward ? _seekTimeSmall : -_seekTimeSmall);
-    unawaited(_seekByOffset(delta));
+    if (widget.isLive) {
+      // Without a capture buffer there is no window to move within: the
+      // stream is pinned to the live edge, and a raw player seek would only
+      // disturb it. Same rule as [_seekByWithFeedback].
+      if (widget.onLiveSeekBy == null) return;
+      final applied = widget.onLiveSeekBy!(delta.inSeconds);
+      _registerSkipFeedback(
+        isForward: isForward,
+        travelled: Duration(seconds: applied),
+      );
+      return;
+    }
+
+    final origin = clampSeekPosition(widget.player, widget.player.state.position);
+    final target = clampSeekPosition(widget.player, origin + delta);
+    final travelled = target - origin;
+    _registerSkipFeedback(isForward: isForward, travelled: travelled);
+    if (travelled == Duration.zero) return;
+    unawaited(_seekToPosition(target));
   }
 
   /// How long the skip badge stays at full opacity. 1200 ms gives time to read
@@ -707,11 +832,15 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     _feedbackTimer?.cancel();
     _feedbackHideTimer?.cancel();
 
-    _setControlsState(() {
-      _lastDoubleTapWasForward = isForward;
-      _showDoubleTapFeedback = true;
-      _doubleTapFeedbackOpacity = 1.0;
-    });
+    final feedbackAlreadyVisible =
+        _showDoubleTapFeedback && _lastDoubleTapWasForward == isForward && _doubleTapFeedbackOpacity == 1.0;
+    if (!feedbackAlreadyVisible) {
+      _setControlsState(() {
+        _lastDoubleTapWasForward = isForward;
+        _showDoubleTapFeedback = true;
+        _doubleTapFeedbackOpacity = 1.0;
+      });
+    }
 
     // Capture duration before timer to avoid context access in callback
     final slowDuration = tokens(context).slow;
@@ -726,8 +855,8 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
           if (mounted) {
             _setControlsState(() {
               _showDoubleTapFeedback = false;
-              _accumulatedSkipSeconds = 0; // Reset when feedback hides
             });
+            _setSkipTotal(Duration.zero);
           }
         });
       }
@@ -742,15 +871,14 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     _feedbackTimer = null;
     _feedbackHideTimer?.cancel();
     _feedbackHideTimer = null;
-    if (!_showDoubleTapFeedback && _accumulatedSkipSeconds == 0) return;
+    if (!mounted || (!_showDoubleTapFeedback && _accumulatedSkip == Duration.zero)) return;
     _setControlsState(() {
       _showDoubleTapFeedback = false;
       _doubleTapFeedbackOpacity = 0.0;
-      _accumulatedSkipSeconds = 0;
     });
+    _setSkipTotal(Duration.zero);
   }
 
-  /// Handle tap on controls overlay - route to skip zones or toggle controls
   void _handleControlsOverlayTap(TapUpDetails details, Size size) {
     if (!PlatformDetector.isMobile(context)) {
       _handleDesktopClickToggle();
@@ -769,6 +897,11 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     _toggleControls();
   }
 
+  /// Apply a user-requested playback rate through the owning screen when it
+  /// supplies a handler (Watch Together declares it to the room), else
+  /// directly on the player.
+  Future<void> _requestRate(double rate) => (widget.onRateRequested ?? widget.player.setRate)(rate);
+
   /// Handle long-press start - activate 2x speed
   void _handleLongPressStart() {
     if (!widget.canControl || widget.isLive) return;
@@ -778,7 +911,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
       _rateBeforeLongPress = widget.player.state.rate;
       _showSpeedIndicator = true;
     });
-    widget.player.setRate(2.0);
+    unawaited(_requestRate(2.0));
   }
 
   /// Handle long-press end - restore original speed
@@ -787,7 +920,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     // Swallow the rate-restore emission so the stream-driven toast doesn't
     // flash as the rate snaps back to the prior value.
     _suppressRateToastUntil = DateTime.now().add(const Duration(milliseconds: 250));
-    widget.player.setRate(_rateBeforeLongPress ?? 1.0);
+    unawaited(_requestRate(_rateBeforeLongPress ?? 1.0));
     _setControlsState(() {
       _isLongPressing = false;
       _rateBeforeLongPress = null;

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -16,6 +15,7 @@ import 'package:plezy/services/jellyfin_client.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 
 import '../test_helpers/backend_client_fixtures.dart';
+import '../test_helpers/bif_fixtures.dart';
 import '../test_helpers/http_fixtures.dart';
 import '../test_helpers/media_items.dart';
 
@@ -70,6 +70,8 @@ Map<String, Object?> _chapterItem({List<Map<String, Object?>>? chapters}) => {
 };
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('MediaBrowser user-scoped routes', () {
     test('Emby scopes current-user probes while Jellyfin keeps /Users/Me', () async {
       final embyRequests = _RequestCapture((_) => jsonResponse({'Configuration': <String, Object?>{}}));
@@ -80,14 +82,10 @@ void main() {
       addTearDown(jellyfin.close);
 
       expect(await emby.checkHealth(), HealthStatus.online);
-      expect(await emby.isHealthy(), isTrue);
-      expect(await emby.fetchUserProfile(), isNotNull);
       expect(await jellyfin.checkHealth(), HealthStatus.online);
-      expect(await jellyfin.isHealthy(), isTrue);
-      expect(await jellyfin.fetchUserProfile(), isNotNull);
 
-      expect(embyRequests.log, ['GET /Users/user-1?', 'GET /Users/user-1?', 'GET /Users/user-1?']);
-      expect(jellyfinRequests.log, ['GET /Users/Me?', 'GET /Users/Me?', 'GET /Users/Me?']);
+      expect(embyRequests.log, ['GET /Users/user-1?']);
+      expect(jellyfinRequests.log, ['GET /Users/Me?']);
       expect(embyRequests.log, isNot(contains('GET /Users/Me?')));
       expect(embyRequests.requests.every((request) => request.body.isEmpty), isTrue);
       expect(jellyfinRequests.requests.every((request) => request.body.isEmpty), isTrue);
@@ -158,11 +156,10 @@ void main() {
         ['GET /Users/user-1/Items/Resume'],
         reason: embyRequests.log.join('\n'),
       );
-      expect(
-        jellyfinRequests.requests.map((request) => '${request.method} ${request.url.path}').toList(),
-        ['GET /UserItems/Resume', 'GET /Shows/NextUp'],
-        reason: jellyfinRequests.log.join('\n'),
-      );
+      expect(jellyfinRequests.requests.map((request) => '${request.method} ${request.url.path}').toList(), [
+        'GET /UserItems/Resume',
+        'GET /Shows/NextUp',
+      ], reason: jellyfinRequests.log.join('\n'));
       final embyResume = embyRequests.requests.first;
       final jellyfinResume = jellyfinRequests.requests.first;
       expect(embyResume.url.queryParameters, {
@@ -172,7 +169,7 @@ void main() {
         'Limit': '300',
         // Emby withholds these from list rows unless asked, so the hub field set
         // is widened for it and only for it.
-        'Fields': 'Overview,ProductionYear,OfficialRating,PremiereDate,DateCreated,UserDataLastPlayedDate',
+        'Fields': 'Overview,DateCreated,ProductionYear,OfficialRating,PremiereDate,UserDataLastPlayedDate',
         'MediaTypes': 'Video',
         'Recursive': 'true',
         'EnableTotalRecordCount': 'false',
@@ -182,9 +179,9 @@ void main() {
       expect(jellyfinResume.url.queryParameters, {
         'userId': 'user-1',
         'Limit': '1',
-        // Jellyfin volunteers the row metadata and filters its own resume route,
-        // so its request string is unchanged from before Emby existed.
-        'Fields': 'Overview',
+        // Jellyfin volunteers year/rating and filters its own resume route,
+        // but withholds DateCreated (addedAt) unless Fields names it.
+        'Fields': 'Overview,DateCreated',
         'MediaTypes': 'Video',
         'Recursive': 'true',
         'EnableTotalRecordCount': 'false',
@@ -246,6 +243,9 @@ void main() {
       final jellyfinFields = jellyfinRequests.requests.last.url.queryParameters['Fields']!.split(',');
 
       expect(embyFields, containsAll(<String>['ProductionYear', 'OfficialRating', 'PremiereDate', 'DateCreated']));
+      // Jellyfin gates DateCreated behind ItemFields too, so the base set —
+      // not the Emby widening — must carry it or addedAt is null on every row.
+      expect(jellyfinFields, contains('DateCreated'));
       // Jellyfin's request string must not gain them.
       expect(jellyfinFields, isNot(contains('ProductionYear')));
       expect(jellyfinFields, isNot(contains('OfficialRating')));
@@ -269,6 +269,55 @@ void main() {
         fields,
         containsAll(<String>['UserData', 'PremiereDate', 'ProductionYear', 'OfficialRating', 'DateCreated']),
       );
+    });
+
+    test('Emby episode rows carry every merged version (#2474)', () async {
+      // Models the measured Emby 4.10 behavior: list routes answer
+      // Fields=MediaSources with the row item's own file only, and add the
+      // versions merged with it once AlternateMediaSources is named too.
+      final requests = _RequestCapture((request) {
+        // A season id is not a series: the Seasons probe finds nothing and the
+        // client falls through to its ParentId episode route.
+        if (request.url.path.endsWith('/Seasons')) return jsonResponse({'Items': <Object?>[], 'TotalRecordCount': 0});
+        final fields = (request.url.queryParameters['Fields'] ?? '').split(',');
+        return jsonResponse({
+          'Items': [
+            {
+              'Id': '9',
+              'Name': 'S01E01 [DropBox]',
+              'Type': 'Episode',
+              'MediaSources': [
+                if (fields.contains('AlternateMediaSources'))
+                  {'Id': 'mediasource_12', 'Name': 'S01E01 [Teldrive]', 'MediaStreams': <Object?>[]},
+                {'Id': 'mediasource_9', 'Name': 'S01E01 [DropBox]', 'MediaStreams': <Object?>[]},
+              ],
+            },
+          ],
+          'TotalRecordCount': 1,
+        });
+      });
+      final emby = testEmbyClient(handler: requests.handle);
+      addTearDown(emby.close);
+
+      final seasonPage = await emby.fetchSeasonEpisodesPage('series-1', 'season-1');
+      final parentPage = await emby.fetchChildrenPage('season-1');
+
+      for (final row in [seasonPage.items.single, parentPage.items.single]) {
+        expect(row.mediaVersions!.map((version) => version.id), ['mediasource_12', 'mediasource_9']);
+      }
+    });
+
+    test('Emby rows without MediaSources skip the per-row alternate lookup', () async {
+      final requests = _RequestCapture((_) => jsonResponse({'Items': <Object?>[], 'TotalRecordCount': 0}));
+      final emby = testEmbyClient(handler: requests.handle);
+      addTearDown(emby.close);
+
+      await emby.fetchLibraryPagedContent('lib-1', query: const LibraryQuery(limit: 5));
+      await emby.fetchContinueWatching(count: 5);
+
+      for (final request in requests.requests) {
+        expect(request.url.queryParameters['Fields'] ?? '', isNot(contains('AlternateMediaSources')));
+      }
     });
 
     test('Emby scopes trailers and special features while Jellyfin keeps item routes', () async {
@@ -323,16 +372,19 @@ void main() {
       }
     });
 
-    test('Jellyfin request strings stay free of the Emby-only token', () async {
+    test('Jellyfin request strings stay free of the Emby-only tokens', () async {
       final requests = _RequestCapture((_) => jsonResponse({'Items': <Object?>[]}));
       final client = testJellyfinClient(handler: requests.handle);
       addTearDown(client.close);
 
       await client.fetchLibraryPagedContent('lib-1', query: const LibraryQuery(limit: 5));
+      // The ParentId episode route names MediaSources; Jellyfin's rows already
+      // carry every version there.
       await client.fetchChildren('season-1');
 
       for (final request in requests.requests) {
         expect(request.url.query, isNot(contains('UserDataLastPlayedDate')));
+        expect(request.url.query, isNot(contains('AlternateMediaSources')));
       }
     });
   });
@@ -1077,11 +1129,9 @@ void main() {
       expect(result.filters.map((filter) => filter.filter), contains('contentRating'));
     });
 
-    test('Emby preserves successful filter facets when one facet fails', () async {
+    test('Emby keeps the facets that answered when one facet is unreachable', () async {
       final requests = _RequestCapture((request) {
-        if (request.url.path == '/Tags') {
-          return jsonResponse({'Error': 'tags failed'}, status: 500);
-        }
+        if (request.url.path == '/Tags') throw http.ClientException('connection reset', request.url);
         final names = switch (request.url.path) {
           '/Genres' => ['Action'],
           '/OfficialRatings' => ['PG'],
@@ -1097,11 +1147,32 @@ void main() {
 
       final result = await client.fetchLibraryFiltersWithValues('lib-1', libraryKind: MediaKind.movie);
 
-      expect(requests.requests, hasLength(4), reason: requests.log.join('\n'));
       expect(result.cachedValues['genre']!.map((value) => value.key).toList(), ['Action']);
       expect(result.cachedValues['contentRating']!.map((value) => value.key).toList(), ['PG']);
       expect(result.cachedValues['year']!.map((value) => value.key).toList(), ['2024']);
       expect(result.cachedValues['tag'] ?? const [], isEmpty);
+    });
+
+    // Swallowing a 5xx here left an Emby user with a sheet showing only the
+    // synthetic filters and no error — the same picture as a library with no
+    // genres. Jellyfin's aggregate route already rethrew; the dialects agree.
+    test('Emby surfaces a facet server error instead of hiding it as an empty facet', () async {
+      final requests = _RequestCapture((request) {
+        if (request.url.path == '/Tags') return jsonResponse({'Error': 'tags failed'}, status: 500);
+        return jsonResponse({
+          'Items': [
+            {'Name': 'Action'},
+          ],
+          'TotalRecordCount': 1,
+        });
+      });
+      final client = testEmbyClient(handler: requests.handle);
+      addTearDown(client.close);
+
+      await expectLater(
+        client.fetchLibraryFiltersWithValues('lib-1', libraryKind: MediaKind.movie),
+        throwsA(isA<MediaServerHttpException>().having((e) => e.statusCode, 'statusCode', 500)),
+      );
     });
 
     test('Jellyfin keeps the single aggregate filter request', () async {
@@ -1128,9 +1199,49 @@ void main() {
       );
       expect(result.cachedValues['contentRating']!.map((value) => value.key).toList(), ['PG']);
     });
+
+    // Unscoped, a Jellyfin 10.11 show library also lists genres no show
+    // carries; each of those tiles would open an empty Browse.
+    test('genres are scoped to the type Browse lists and select by name', () async {
+      final requests = _RequestCapture(
+        (_) => jsonResponse({
+          'Items': [
+            {
+              'Id': 'genre-1',
+              'Name': 'Action',
+              'ImageTags': {'Primary': 'tag 1'},
+            },
+            {'Id': 'genre-2', 'Name': 'Drama', 'ImageTags': <String, Object?>{}},
+          ],
+        }),
+      );
+      final client = testJellyfinClient(handler: requests.handle);
+      addTearDown(client.close);
+
+      final genres = await client.fetchLibraryGenres('lib-1', libraryKind: MediaKind.show);
+
+      final request = requests.requests.single.url;
+      expect(request.path, '/Genres');
+      expect(request.queryParameters, containsPair('ParentId', 'lib-1'));
+      expect(request.queryParameters, containsPair('Recursive', 'true'));
+      expect(request.queryParameters, containsPair('IncludeItemTypes', 'Series'));
+      expect(genres.map((genre) => (genre.title, genre.filterValue)), [('Action', 'Action'), ('Drama', 'Drama')]);
+      expect(genres.first.artPath, '/Items/genre-1/Images/Primary?tag=tag%201');
+      expect(genres.last.artPath, isNull);
+    });
   });
 
   group('MediaBrowser playback session identity', () {
+    test('Emby direct streams keep the lowercase api_key query parameter', () {
+      final client = testEmbyClient();
+      addTearDown(client.close);
+
+      final query = Uri.parse(client.buildDirectStreamUrl('item-1')).queryParameters;
+
+      expect(query['api_key'], 'token');
+      expect(query.containsKey('ApiKey'), isFalse);
+    });
+
     test('Emby synthesizes one item-derived PlaySessionId for a replay triple', () async {
       final requests = _RequestCapture((_) => http.Response('', 204));
       final client = testEmbyClient(handler: requests.handle);
@@ -1230,11 +1341,10 @@ void main() {
       final video = await client.fetchPlaylistsPage(playlistType: 'video');
       final audio = await client.fetchPlaylistsPage(playlistType: 'audio');
 
-      expect(
-        requests.requests.map((request) => '${request.method} ${request.url.path}').toList(),
-        ['GET /Items', 'GET /Items'],
-        reason: requests.log.join('\n'),
-      );
+      expect(requests.requests.map((request) => '${request.method} ${request.url.path}').toList(), [
+        'GET /Items',
+        'GET /Items',
+      ], reason: requests.log.join('\n'));
       for (final request in requests.requests) {
         expect(request.url.queryParameters, {
           'userId': 'user-1',
@@ -1301,11 +1411,10 @@ void main() {
       final video = await client.fetchPlaylistsPage(playlistType: 'video');
       final audio = await client.fetchPlaylistsPage(playlistType: 'audio');
 
-      expect(
-        requests.requests.map((request) => '${request.method} ${request.url.path}').toList(),
-        ['GET /Items', 'GET /Items'],
-        reason: requests.log.join('\n'),
-      );
+      expect(requests.requests.map((request) => '${request.method} ${request.url.path}').toList(), [
+        'GET /Items',
+        'GET /Items',
+      ], reason: requests.log.join('\n'));
       expect(requests.requests.map((request) => request.url.queryParameters['MediaTypes']).toList(), [
         'Video',
         'Audio',
@@ -1525,11 +1634,9 @@ void main() {
 
       final extras = await client.fetchPlaybackExtras('item-1');
 
-      expect(
-        requests.requests.map((request) => '${request.method} ${request.url.path}').toList(),
-        ['GET /Users/user-1/Items/item-1'],
-        reason: requests.log.join('\n'),
-      );
+      expect(requests.requests.map((request) => '${request.method} ${request.url.path}').toList(), [
+        'GET /Users/user-1/Items/item-1',
+      ], reason: requests.log.join('\n'));
       expect(requests.requests.where((request) => request.url.path == '/MediaSegments/item-1'), isEmpty);
       expect(extras.markers.map((marker) => marker.type).toList(), ['intro', 'credits']);
       expect(extras.markers.first.startTimeOffset, 10000);
@@ -1557,11 +1664,10 @@ void main() {
 
       final extras = await client.fetchPlaybackExtras('item-1');
 
-      expect(
-        requests.requests.map((request) => '${request.method} ${request.url.path}').toList(),
-        ['GET /Users/user-1/Items/item-1', 'GET /MediaSegments/item-1'],
-        reason: requests.log.join('\n'),
-      );
+      expect(requests.requests.map((request) => '${request.method} ${request.url.path}').toList(), [
+        'GET /Users/user-1/Items/item-1',
+        'GET /MediaSegments/item-1',
+      ], reason: requests.log.join('\n'));
       expect(requests.requests.last.url.query, isEmpty);
       expect(extras.markers.map((marker) => marker.type).toList(), ['intro']);
       expect(extras.markers.single.startTimeOffset, 5000);
@@ -1627,7 +1733,9 @@ void main() {
       chapters: <MediaChapter>[],
     );
     test('fetches /Videos/{id}/index.bif?Width=320 and parses Roku BIF bytes', () async {
-      final bif = _bifWith(imageBytes: const [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9]);
+      final bif = buildBif([
+        (timestamp: 0, bytes: [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9]),
+      ]);
       late http.Request sent;
       final client = testEmbyClient(
         handler: (request) async {
@@ -1655,7 +1763,7 @@ void main() {
     test('a header-only BIF (extraction never ran) keeps the service unavailable', () async {
       // Emby's measured 4.9.5 answer for an item without previews: 72 bytes,
       // valid magic, zero frames.
-      final client = testEmbyClient(handler: (_) async => http.Response.bytes(_bifWith(imageBytes: const []), 200));
+      final client = testEmbyClient(handler: (_) async => http.Response.bytes(buildBif(const []), 200));
       addTearDown(client.close);
 
       final service = await client.createScrubPreviewSource(item: _item(MediaBackend.emby), mediaSource: mediaInfo);
@@ -1677,28 +1785,4 @@ void main() {
       expect(service!.isAvailable, isFalse);
     });
   });
-}
-
-/// Minimal Roku BIF: 64-byte header, one index entry and sentinel, then
-/// [imageBytes] as the (optional) single frame. Timestamps are milliseconds.
-Uint8List _bifWith({required List<int> imageBytes}) {
-  final imageCount = imageBytes.isEmpty ? 0 : 1;
-  final indexBytes = (imageCount + 1) * 8;
-  final buf = Uint8List(64 + indexBytes + imageBytes.length);
-  final view = ByteData.sublistView(buf);
-  const magic = [0x89, 0x42, 0x49, 0x46, 0x0D, 0x0A, 0x1A, 0x0A];
-  for (var i = 0; i < magic.length; i++) {
-    buf[i] = magic[i];
-  }
-  view.setUint32(12, imageCount, Endian.little);
-  view.setUint32(16, 1000, Endian.little);
-  if (imageCount > 0) {
-    view.setUint32(64, 0, Endian.little);
-    view.setUint32(68, 64 + indexBytes, Endian.little);
-  }
-  // Sentinel entry: timestamp 0xFFFFFFFF, offset = end of data.
-  view.setUint32(64 + imageCount * 8, 0xFFFFFFFF, Endian.little);
-  view.setUint32(64 + imageCount * 8 + 4, 64 + indexBytes + imageBytes.length, Endian.little);
-  buf.setRange(64 + indexBytes, 64 + indexBytes + imageBytes.length, imageBytes);
-  return buf;
 }

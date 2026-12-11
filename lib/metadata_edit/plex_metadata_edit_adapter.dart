@@ -4,6 +4,7 @@ import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
 import '../services/plex_client.dart';
+import '../services/plex_constants.dart';
 import '../utils/app_logger.dart';
 import '../utils/language_codes.dart';
 import 'metadata_edit_models.dart';
@@ -22,9 +23,13 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
 
   @override
   Future<MetadataEditDraft> load(MediaItem item) async {
-    MediaItem fullItem = item;
-    if (item.summary == null || item.libraryId == null) {
-      fullItem = await client.fetchItem(item.id) ?? item;
+    // Always start from the item's own metadata: a list or hub row can carry
+    // a summary and library id yet omit genres, labels, credits and other
+    // fields, and save() diffs tag edits against these loaded originals, so a
+    // partial row would drop the tags it never showed.
+    final fullItem = await client.fetchEditableItem(item.id);
+    if (fullItem == null) {
+      throw StateError('Editable Plex metadata item is unavailable');
     }
 
     late final Map<String, String> preferences;
@@ -82,7 +87,8 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
     final success = await client.updateMetadata(
       sectionId: sectionId,
       ratingKey: draft.sourceItem.id,
-      typeNumber: _plexTypeNumberForKind(draft.sourceItem.kind),
+      // supportsKind restricts drafts to the four video kinds.
+      typeNumber: PlexMetadataType.forKind(draft.sourceItem.kind) ?? 0,
       title: _changedString(draft, 'title'),
       titleSort: _changedString(draft, 'titleSort'),
       originalTitle: _changedString(draft, 'originalTitle'),
@@ -105,6 +111,33 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
       draft.originalValues[field.id] = value;
     }
     return success;
+  }
+
+  @override
+  Future<List<String>> fetchTagSuggestions(MetadataEditDraft draft, MetadataEditField field) async {
+    // Plex advertises per-library tag facets under /library/sections/{id}/filters;
+    // 'label' is the Plex name for what Jellyfin calls Tags. Older PMS versions
+    // may not advertise it — return empty and let recents fill in.
+    final filterName = switch (field.id) {
+      'label' => 'label',
+      'genre' => 'genre',
+      _ => null,
+    };
+    final sectionId = int.tryParse(draft.currentItem.libraryId ?? draft.sourceItem.libraryId ?? '');
+    if (filterName == null || sectionId == null) return const [];
+    try {
+      final filters = await client.getLibraryFilters(sectionId.toString());
+      final filter = filters.where((f) => f.filter == filterName).firstOrNull;
+      if (filter == null || filter.key.isEmpty) return const [];
+      final values = await client.getFilterValues(filter.key);
+      return [
+        for (final value in values)
+          if (value.title.isNotEmpty) value.title,
+      ];
+    } catch (e, st) {
+      appLogger.w('Failed to load Plex tag suggestions', error: e, stackTrace: st);
+      return const [];
+    }
   }
 
   @override
@@ -328,14 +361,6 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
 
   String? _prefKey(String fieldId) => fieldId.startsWith('pref:') ? fieldId.substring(5) : null;
 }
-
-int _plexTypeNumberForKind(MediaKind kind) => switch (kind) {
-  MediaKind.movie => 1,
-  MediaKind.show => 2,
-  MediaKind.season => 3,
-  MediaKind.episode => 4,
-  _ => 0,
-};
 
 const _plexLocaleCodes = [
   'ar-SA',

@@ -2,12 +2,11 @@
   "originHash" : "c535d3cdb62bd4e11e67f3c9e68290fa7ee9306634c5f56d2b0396eb75ed41ee",
   "pins" : [
     {
-      "identity" : "mpvkit",
+      "identity" : "mpv-build",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/edde746/MPVKit",
+      "location" : "https://github.com/edde746/mpv-build",
       "state" : {
-        "revision" : "2d818406d8aaa5e2fb5d7901c516e8f6c97d6ee0",
-        "version" : "1.0.22"
+        "revision" : "6dbda06021b128b7adc30161bf7870977e575135"
       }
     }
   ],

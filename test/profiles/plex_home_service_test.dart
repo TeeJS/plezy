@@ -67,6 +67,32 @@ class _QueuedFetcher {
   }
 }
 
+/// Holds the next [list] call open, so a test can dispose the service while
+/// that registry query is in flight.
+class _GatedListConnectionRegistry extends ConnectionRegistry {
+  _GatedListConnectionRegistry(super.db);
+
+  Completer<void>? _entered;
+  Completer<void>? _release;
+
+  ({Future<void> entered, Completer<void> release}) gateNextList() {
+    final entered = _entered = Completer<void>();
+    final release = _release = Completer<void>();
+    return (entered: entered.future, release: release);
+  }
+
+  @override
+  Future<List<Connection>> list() async {
+    final release = _release;
+    if (release != null) {
+      _release = null;
+      _entered!.complete();
+      await release.future;
+    }
+    return super.list();
+  }
+}
+
 final class _BlockingPreferencesPlatform extends SharedPreferencesAsyncPlatform {
   _BlockingPreferencesPlatform(this.delegate);
 
@@ -246,6 +272,110 @@ void main() {
       // background fetch resolves.
       expect(service.current[acct.id], hasLength(1));
       expect(service.current[acct.id]!.first.uuid, 'seeded-uuid');
+    });
+
+    // `start()` used to be the only entry point, and it was called from a
+    // provider `create:` — so it began network refresh before SetupScreen had
+    // decided whether the app should go straight offline. `hydrate()` is the
+    // disk-only half, safe to call before that decision.
+    test('hydrate loads the cache without issuing any network fetch', () async {
+      await storage.savePlexHomeUsersCache('plex.hydrate', [_user('cached-uuid').toJson()]);
+      final acct = _account('plex.hydrate');
+      await connections.upsert(acct);
+
+      final fetcher = _QueuedFetcher();
+      addTearDown(fetcher.close);
+      service = PlexHomeService(
+        connections: connections,
+        profileConnections: profileConnections,
+        storage: storage,
+        plexHomeUserFetcher: fetcher.call,
+      );
+
+      await service.hydrate();
+      // Give any stray unawaited refresh a chance to reach the fetcher.
+      await Future<void>.delayed(Duration.zero);
+
+      expect(service.current[acct.id]!.single.uuid, 'cached-uuid');
+      expect(fetcher.requests, isEmpty, reason: 'hydration must not touch the network');
+    });
+
+    test('hydrate still satisfies the stream replay contract', () async {
+      // `stream` re-emits on listen so a late listener behind a combineLatest
+      // does not sit on ConnectionState.waiting forever. That has to hold even
+      // when the live/network side never starts.
+      await storage.savePlexHomeUsersCache('plex.replay', [_user('replay-uuid').toJson()]);
+      final acct = _account('plex.replay');
+      await connections.upsert(acct);
+
+      final fetcher = _QueuedFetcher();
+      addTearDown(fetcher.close);
+      service = PlexHomeService(
+        connections: connections,
+        profileConnections: profileConnections,
+        storage: storage,
+        plexHomeUserFetcher: fetcher.call,
+      );
+
+      await service.hydrate();
+
+      final first = await service.stream.first;
+      expect(first[acct.id]!.single.uuid, 'replay-uuid');
+      expect(fetcher.requests, isEmpty);
+    });
+
+    test('concurrent hydrate calls share one pass and start implies hydration', () async {
+      await storage.savePlexHomeUsersCache('plex.coalesce', [_user('coalesce-uuid').toJson()]);
+      final acct = _account('plex.coalesce');
+      await connections.upsert(acct);
+
+      final fetcher = _QueuedFetcher();
+      addTearDown(fetcher.close);
+      service = PlexHomeService(
+        connections: connections,
+        profileConnections: profileConnections,
+        storage: storage,
+        plexHomeUserFetcher: fetcher.call,
+      );
+
+      // Provider create and a picker opening at the same time.
+      await Future.wait([service.hydrate(), service.hydrate(), service.hydrate()]);
+      expect(service.current[acct.id]!.single.uuid, 'coalesce-uuid');
+      expect(fetcher.requests, isEmpty);
+
+      // start() is self-sufficient: it implies hydration and then goes live.
+      await service.start();
+      await fetcher.waitForCount(1);
+      expect(fetcher.requests, hasLength(1), reason: 'the live side does refresh');
+      expect(service.current[acct.id]!.single.uuid, 'coalesce-uuid');
+    });
+
+    // This is the invariant that actually protects the offline path: hydration
+    // must install no connection watch and no refresh timer, so a Plex account
+    // appearing while the app is still deciding whether it is offline cannot
+    // trigger a network fetch.
+    test('hydration installs no connection watch, so later writes do not refresh', () async {
+      final fetcher = _QueuedFetcher();
+      addTearDown(fetcher.close);
+      service = PlexHomeService(
+        connections: connections,
+        profileConnections: profileConnections,
+        storage: storage,
+        plexHomeUserFetcher: fetcher.call,
+      );
+
+      await service.hydrate();
+
+      // A connection row appears after hydration — exactly what the boot-time
+      // legacy migration does. Live mode would fetch here; hydrated must not.
+      await connections.upsert(_account('plex.late'));
+      await Future<void>.delayed(Duration.zero);
+      expect(fetcher.requests, isEmpty, reason: 'no watchConnections subscription while only hydrated');
+
+      // Going live picks the row up, proving the watch is installed by start().
+      await service.start();
+      await fetcher.waitForCount(1);
+      expect(fetcher.requests.single.token, 'tok-plex.late');
     });
 
     test('reloadFromStorage picks up caches written after startup', () async {
@@ -718,6 +848,33 @@ void main() {
       expect(service.current[acct.id]!.single.uuid, 'preserved-user');
       expect(decodePlexHomeUsersCache(storage.getPlexHomeUsersCacheJson(acct.id)!).single.uuid, 'preserved-user');
       expect(emissions, hasLength(2));
+    });
+
+    // #2651: exit teardown closes the database right after disposing the
+    // service, so dispose must settle a refresh tick's query still in flight.
+    test('dispose settles an in-flight registry query before the database closes', () async {
+      final gated = _GatedListConnectionRegistry(db);
+      service = PlexHomeService(
+        connections: gated,
+        profileConnections: profileConnections,
+        storage: storage,
+        plexHomeUserFetcher: (_) async => const [],
+      );
+      await service.hydrate();
+      final refreshList = gated.gateNextList();
+      // start() fires the first refresh tick, whose registry query stays open.
+      await service.start();
+      await refreshList.entered;
+
+      var disposed = false;
+      final disposal = service.dispose().then((_) => disposed = true);
+      await pumpEventQueue();
+      expect(disposed, isFalse, reason: 'the refresh tick still has a database query in flight');
+
+      refreshList.release.complete();
+      await disposal;
+      await db.close();
+      await pumpEventQueue();
     });
   });
 }

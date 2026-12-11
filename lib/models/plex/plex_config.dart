@@ -1,5 +1,4 @@
-import 'package:package_info_plus/package_info_plus.dart';
-
+import '../../utils/app_version.dart';
 import '../../utils/device_identity.dart';
 
 class PlexConfig {
@@ -14,7 +13,6 @@ class PlexConfig {
   /// Friendly device name — Plex dashboards and Tautulli show it as the
   /// session's "Player".
   final String? deviceName;
-  final bool acceptJson;
   final String? machineIdentifier;
   final String? languageCode;
 
@@ -27,7 +25,6 @@ class PlexConfig {
     this.platform = 'Flutter',
     this.device,
     this.deviceName,
-    this.acceptJson = true,
     this.machineIdentifier,
     this.languageCode,
   });
@@ -39,22 +36,20 @@ class PlexConfig {
     String? product,
     String? platform,
     String? device,
-    bool acceptJson = true,
     String? machineIdentifier,
     String? languageCode,
   }) async {
-    final packageInfo = await PackageInfo.fromPlatform();
+    final appVersion = await AppVersion.current();
     final identity = await DeviceIdentityService.resolve();
     return PlexConfig(
       baseUrl: baseUrl,
       token: token,
       clientIdentifier: clientIdentifier,
       product: product ?? 'Plezy',
-      version: packageInfo.version,
+      version: appVersion.versionOrUnknown,
       platform: platform ?? identity.platform,
       device: device ?? sanitizeHeaderValue(identity.deviceModel),
       deviceName: sanitizeHeaderValue(identity.deviceName),
-      acceptJson: acceptJson,
       machineIdentifier: machineIdentifier,
       languageCode: languageCode,
     );
@@ -69,7 +64,7 @@ class PlexConfig {
       'X-Plex-Client-Profile-Name': 'Generic',
       'X-Plex-Device': ?device,
       'X-Plex-Device-Name': ?deviceName,
-      if (acceptJson) 'Accept': 'application/json',
+      'Accept': 'application/json',
       'Accept-Charset': 'utf-8',
       'Accept-Language': ?_normalizedLanguageCode,
       'X-Plex-Language': ?_normalizedLanguageCode,
@@ -96,7 +91,6 @@ class PlexConfig {
     String? platform,
     String? device,
     String? deviceName,
-    bool? acceptJson,
     String? machineIdentifier,
     String? languageCode,
   }) {
@@ -109,7 +103,6 @@ class PlexConfig {
       platform: platform ?? this.platform,
       device: device ?? this.device,
       deviceName: deviceName ?? this.deviceName,
-      acceptJson: acceptJson ?? this.acceptJson,
       machineIdentifier: machineIdentifier ?? this.machineIdentifier,
       languageCode: languageCode ?? this.languageCode,
     );

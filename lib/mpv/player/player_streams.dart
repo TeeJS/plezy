@@ -1,14 +1,37 @@
 import '../models.dart';
 
+/// A native MPV source identified by its lifetime-unique playlist entry id.
+class PlayerSourceStarted {
+  const PlayerSourceStarted(this.sourceId);
+
+  final int sourceId;
+}
+
+/// The first rendered position for one native MPV source.
+///
+/// [position] is sampled when MPV emits the source's first playback-restart,
+/// after its playback clock has been updated from decoded audio/video PTS.
+class PlayerSourceReady {
+  const PlayerSourceReady({required this.sourceId, required this.position});
+
+  final int sourceId;
+  final Duration position;
+}
+
+/// A source-qualified MPV load failure.
+class PlayerSourceFailed {
+  const PlayerSourceFailed(this.sourceId);
+
+  final int sourceId;
+}
+
 /// Reactive streams for player state changes.
 ///
 /// Subscribe to these streams to receive updates when the player state changes.
 /// For synchronous state access, use [PlayerState].
 class PlayerStreams {
-  /// Stream of playing state changes.
   final Stream<bool> playing;
 
-  /// Stream of completion state changes.
   final Stream<bool> completed;
 
   /// Stream of buffering state changes.
@@ -51,7 +74,6 @@ class PlayerStreams {
   /// Stream of buffer position updates.
   final Stream<Duration> buffer;
 
-  /// Stream of volume changes.
   final Stream<double> volume;
 
   /// Stream of playback rate changes.
@@ -60,16 +82,12 @@ class PlayerStreams {
   /// Stream of available tracks updates.
   final Stream<Tracks> tracks;
 
-  /// Stream of track selection changes.
   final Stream<TrackSelection> track;
 
-  /// Stream of log messages from the player.
   final Stream<PlayerLog> log;
 
-  /// Stream of player errors.
   final Stream<PlayerError> error;
 
-  /// Stream of audio device changes.
   final Stream<AudioDevice> audioDevice;
 
   /// Stream of available audio devices.
@@ -90,10 +108,29 @@ class PlayerStreams {
   /// mistaken for a media-open failure.
   final Stream<void> fileLoadFailed;
 
+  /// Emits when MPV starts a source whose native identity is known.
+  ///
+  /// Unlike [fileStarted], this is source-qualified and can safely delimit
+  /// property updates that cross asynchronous native dispatch queues.
+  final Stream<PlayerSourceStarted> sourceStarted;
+
+  /// Emits the first rendered player-clock position for an MPV source.
+  final Stream<PlayerSourceReady> sourceReady;
+
+  /// Emits when the active MPV source fails to load or play.
+  final Stream<PlayerSourceFailed> sourceFailed;
+
   /// Emits once mpv has discovered a non-external audio or video track for
   /// the current file. Unlike [fileLoaded], this can fire before remote
   /// subtitle sidecars finish opening.
   final Stream<void> primaryMediaReady;
+
+  /// Emits when an mpv file moves toward its next frame: the decoders took
+  /// packets from the demuxer (`reader-pts` moved), or a demuxer that is
+  /// starving a decoder received data. Silence while a load is pending means
+  /// neither the network nor the decode pipeline is moving. Backends without
+  /// mpv's demuxer reader state (ExoPlayer) never emit.
+  final Stream<void> demuxerProgress;
 
   /// Emits when the compositor's preferred colour description for the video
   /// plane changes: the window moved to another output, or an output's HDR
@@ -137,7 +174,11 @@ class PlayerStreams {
     this.fileLoaded = const Stream<void>.empty(),
     this.fileStarted = const Stream<void>.empty(),
     this.fileLoadFailed = const Stream<void>.empty(),
+    this.sourceStarted = const Stream<PlayerSourceStarted>.empty(),
+    this.sourceReady = const Stream<PlayerSourceReady>.empty(),
+    this.sourceFailed = const Stream<PlayerSourceFailed>.empty(),
     this.primaryMediaReady = const Stream<void>.empty(),
+    this.demuxerProgress = const Stream<void>.empty(),
     this.hdrOutputChanged = const Stream<void>.empty(),
     required this.backendSwitched,
     this.trackTransition = const Stream<String>.empty(),

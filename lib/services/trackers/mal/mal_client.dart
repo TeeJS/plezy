@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../models/mal/mal_anime.dart';
 import '../../../models/mal/mal_character.dart';
+import '../../../models/trackers/anime_list_snapshot.dart';
 import '../../../utils/app_logger.dart';
 import '../../../utils/json_utils.dart';
 import '../future_coalescer.dart';
@@ -66,6 +67,22 @@ class MalClient implements DisposableTrackerClient {
     await _request('DELETE', '/anime/$animeId/my_list_status');
   }
 
+  /// The viewer's list status for an anime — `plan_to_watch`, `watching`,
+  /// `completed`, `on_hold` or `dropped` — or null when it is not on their list.
+  Future<String?> getMyListStatusName(int animeId) async {
+    try {
+      final res = await _request('GET', '/anime/$animeId?fields=my_list_status');
+      if (res is! Map) return null;
+      final myListStatus = res['my_list_status'];
+      if (myListStatus is! Map) return null;
+      final status = myListStatus['status'];
+      return status is String ? status : null;
+    } on TrackerApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
   Future<int?> getMyListScore(int animeId) async {
     try {
       final res = await _request('GET', '/anime/$animeId?fields=my_list_status');
@@ -74,6 +91,19 @@ class MalClient implements DisposableTrackerClient {
       if (myListStatus is! Map) return null;
       final score = flexibleInt(myListStatus['score']);
       return score != null && score > 0 ? score : null;
+    } on TrackerApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// An anime's community score (`GET /anime/{id}?fields=mean,num_scoring_users`): the 0-10 mean and how many
+  /// users scored it; null when MAL does not know the anime. An anime nobody scored has no `mean`.
+  Future<({double? mean, int? scoringUsers})?> getAnimeMeanScore(int animeId) async {
+    try {
+      final res = await _request('GET', '/anime/$animeId?fields=mean,num_scoring_users');
+      if (res is! Map) return null;
+      return (mean: flexibleDouble(res['mean']), scoringUsers: flexibleInt(res['num_scoring_users']));
     } on TrackerApiException catch (e) {
       if (e.statusCode == 404) return null;
       rethrow;
@@ -152,11 +182,20 @@ class MalClient implements DisposableTrackerClient {
     return MalPage.fromJson(res, MalAnime.fromJson);
   }
 
-  Future<int?> getAnimeEpisodeCount(int animeId) async {
-    final res = await _request('GET', '/anime/$animeId?fields=num_episodes');
+  /// Episode count plus the viewer's list status in one request, so the
+  /// rewatch-preserving scrobble path costs no extra call.
+  Future<AnimeListSnapshot?> getAnimeListSnapshot(int animeId) async {
+    final res = await _request('GET', '/anime/$animeId?fields=num_episodes,my_list_status');
     if (res is! Map) return null;
     final count = flexibleInt(res['num_episodes']);
-    return count != null && count > 0 ? count : null;
+    final list = res['my_list_status'];
+    return AnimeListSnapshot(
+      episodeCount: count != null && count > 0 ? count : null,
+      rewatching: list is Map && flexibleBool(list['is_rewatching']),
+      completed: list is Map && list['status'] == 'completed',
+      rewatchCount: list is Map ? (flexibleInt(list['num_times_rewatched']) ?? 0) : 0,
+      progress: list is Map ? (flexibleInt(list['num_watched_episodes']) ?? 0) : 0,
+    );
   }
 
   Future<TrackerSession> _refresh() => _refreshCoalescer.run(_doRefresh);
@@ -193,13 +232,7 @@ class MalClient implements DisposableTrackerClient {
     var res = await _send(method, path, body: body, formBody: formBody);
 
     if (res.statusCode == 401) {
-      try {
-        await _refresh();
-      } catch (_) {
-        // Reported as an API 401, not as the TrackerAuthException Trakt
-        // propagates from the same path.
-        throw const TrackerApiException(service: TrackerService.mal, statusCode: 401);
-      }
+      await _refresh();
       res = await _send(method, path, body: body, formBody: formBody);
     }
 

@@ -6,6 +6,7 @@ import '../media/media_item.dart';
 import '../media/media_rating.dart';
 import '../utils/formatters.dart';
 import '../utils/rating_utils.dart';
+import '../utils/text_measure_cache.dart';
 import 'app_icon.dart';
 
 /// Every attributed score for [item], falling back to [fallbackItem] as a
@@ -57,15 +58,13 @@ double inlineRatingBadgeWidth(
 }) {
   final size = iconSize ?? textStyle.fontSize ?? 13;
   final info = ratingInfoForSource(rating.source, rating.value);
-  final painter = TextPainter(
-    text: TextSpan(text: mediaRatingLabel(rating), style: textStyle),
-    textDirection: textDirection,
+  final labelWidth = cachedSingleLineTextSize(
+    mediaRatingLabel(rating),
+    style: textStyle,
     textScaler: textScaler,
-    maxLines: 1,
-  )..layout();
-  final width = size * (info?.iconAspect ?? 1) + (spacing ?? 4) + painter.width;
-  painter.dispose();
-  return width;
+    textDirection: textDirection,
+  ).width;
+  return size * (info?.iconAspect ?? 1) + (spacing ?? 4) + labelWidth;
 }
 
 /// The bare badge row for an explicit list of scores, for single-line
@@ -102,7 +101,9 @@ class InlineRatingBadges extends StatelessWidget {
     if (ratings.isEmpty) return const SizedBox.shrink();
 
     final foreground = foregroundColor ?? Theme.of(context).colorScheme.onSurface;
-    final style = _resolveTextStyle(textStyle, foreground, true);
+    final style = (textStyle ?? TextStyle(color: foreground, fontSize: 13, fontWeight: FontWeight.w700)).copyWith(
+      color: textStyle?.color ?? foreground,
+    );
     final gap = entrySpacing ?? 10;
 
     final children = <Widget>[];
@@ -131,76 +132,6 @@ class InlineRatingBadges extends StatelessWidget {
   }
 }
 
-/// Every attributed score an item carries, side by side in one pill, so a
-/// badge row's element count does not grow with the number of sources.
-///
-/// A Plex detail response yields up to four (Rotten Tomatoes critic and
-/// audience, IMDb, TMDB); a library listing yields the one or two the server
-/// sends with it; Jellyfin yields its community score and Tomatometer. The
-/// group renders whatever is there and collapses to a single badge when that
-/// is all the response carried — no extra requests are made to lengthen it.
-class MediaRatingBadgeGroup extends StatelessWidget {
-  const MediaRatingBadgeGroup.chip({
-    super.key,
-    required this.item,
-    this.fallbackItem,
-    this.textStyle,
-    this.foregroundColor,
-    this.backgroundColor,
-    this.iconSize,
-    this.padding,
-    this.spacing,
-    this.entrySpacing,
-  });
-
-  final MediaItem item;
-
-  /// Consulted only when [item] carries no ratings at all — an episode row
-  /// borrowing its show's scores.
-  final MediaItem? fallbackItem;
-  final TextStyle? textStyle;
-  final Color? foregroundColor;
-  final Color? backgroundColor;
-  final double? iconSize;
-  final EdgeInsetsGeometry? padding;
-
-  /// Gap between a badge's icon and its value.
-  final double? spacing;
-
-  /// Gap between adjacent scores.
-  final double? entrySpacing;
-
-  @override
-  Widget build(BuildContext context) {
-    final ratings = mediaRatingsFor(item, fallbackItem: fallbackItem);
-    if (ratings.isEmpty) return const SizedBox.shrink();
-
-    final colorScheme = Theme.of(context).colorScheme;
-    final foreground = foregroundColor ?? colorScheme.onSecondaryContainer;
-    return Container(
-      padding: padding ?? const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: backgroundColor ?? colorScheme.secondaryContainer.withValues(alpha: 0.8),
-        borderRadius: const BorderRadius.all(Radius.circular(100)),
-      ),
-      child: InlineRatingBadges(
-        ratings: ratings,
-        textStyle: _resolveTextStyle(textStyle, foreground, false),
-        foregroundColor: foreground,
-        iconSize: iconSize,
-        spacing: spacing,
-        entrySpacing: entrySpacing,
-      ),
-    );
-  }
-}
-
-TextStyle _resolveTextStyle(TextStyle? textStyle, Color foreground, bool isInline) {
-  return (textStyle ??
-          TextStyle(color: foreground, fontSize: 13, fontWeight: isInline ? FontWeight.w700 : FontWeight.w600))
-      .copyWith(color: textStyle?.color ?? foreground);
-}
-
 Widget _buildContent({
   required String? source,
   required double value,
@@ -219,7 +150,11 @@ Widget _buildContent({
         // A tight box at the viewBox's own aspect: identical to the svg's
         // natural fit at this height, but with a width that is known before
         // layout so fitted lines can measure a badge exactly (#1893).
-        SizedBox(width: size * info.iconAspect, height: size, child: SvgPicture.asset(info.assetPath))
+        SizedBox(
+          width: size * info.iconAspect,
+          height: size,
+          child: SvgPicture.asset(info.assetPath, theme: SvgTheme(currentColor: foreground)),
+        )
       else
         AppIcon(fallbackIcon, fill: 1, color: foreground, size: size),
       SizedBox(width: spacing ?? 4),

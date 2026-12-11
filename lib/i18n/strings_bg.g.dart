@@ -40,11 +40,14 @@ class TranslationsBg extends Translations with BaseTranslations<AppLocale, Trans
 
 	// Translations
 	@override late final _Translations$app$bg app = _Translations$app$bg._(_root);
+	@override late final _Translations$appIcon$bg appIcon = _Translations$appIcon$bg._(_root);
 	@override late final _Translations$auth$bg auth = _Translations$auth$bg._(_root);
 	@override late final _Translations$common$bg common = _Translations$common$bg._(_root);
 	@override late final _Translations$screens$bg screens = _Translations$screens$bg._(_root);
 	@override late final _Translations$update$bg update = _Translations$update$bg._(_root);
+	@override late final _Translations$supporter$bg supporter = _Translations$supporter$bg._(_root);
 	@override late final _Translations$settings$bg settings = _Translations$settings$bg._(_root);
+	@override late final _Translations$themeEditor$bg themeEditor = _Translations$themeEditor$bg._(_root);
 	@override late final _Translations$search$bg search = _Translations$search$bg._(_root);
 	@override late final _Translations$hotkeys$bg hotkeys = _Translations$hotkeys$bg._(_root);
 	@override late final _Translations$fileInfo$bg fileInfo = _Translations$fileInfo$bg._(_root);
@@ -60,6 +63,7 @@ class TranslationsBg extends Translations with BaseTranslations<AppLocale, Trans
 	@override late final _Translations$dialog$bg dialog = _Translations$dialog$bg._(_root);
 	@override late final _Translations$profiles$bg profiles = _Translations$profiles$bg._(_root);
 	@override late final _Translations$connections$bg connections = _Translations$connections$bg._(_root);
+	@override late final _Translations$accountPreferences$bg accountPreferences = _Translations$accountPreferences$bg._(_root);
 	@override late final _Translations$discover$bg discover = _Translations$discover$bg._(_root);
 	@override late final _Translations$errors$bg errors = _Translations$errors$bg._(_root);
 	@override late final _Translations$libraries$bg libraries = _Translations$libraries$bg._(_root);
@@ -101,6 +105,24 @@ class _Translations$app$bg extends Translations$app$en {
 	@override String get title => 'Plezy';
 }
 
+// Path: appIcon
+class _Translations$appIcon$bg extends Translations$appIcon$en {
+	_Translations$appIcon$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'Икона на приложението';
+	@override String get defaultIcon => 'По подразбиране';
+	@override String get current => 'Текуща икона';
+	@override String get locked => 'Част от пакета с теми и икони';
+	@override String get lockedHint => 'Алтернативните икони са част от пакета с теми и икони.';
+	@override String get changeFailed => 'Иконата на приложението не можа да бъде сменена';
+	@override String get launcherHint => 'Новата икона ще се появи на началния ви екран, след като излезете от Plezy.';
+	@override String get tvLauncherHint => 'Новият банер ще се появи, след като излезете от Plezy. Android TV може да продължи да показва стария, докато телевизорът не бъде рестартиран.';
+	@override late final _Translations$appIcon$names$bg names = _Translations$appIcon$names$bg._(_root);
+}
+
 // Path: auth
 class _Translations$auth$bg extends Translations$auth$en {
 	_Translations$auth$bg._(TranslationsBg root) : this._root = root, super.internal(root);
@@ -117,6 +139,7 @@ class _Translations$auth$bg extends Translations$auth$en {
 	@override String get useBrowser => 'Използвай браузър';
 	@override String get or => 'или';
 	@override String connectToMediaBrowser({required Object product}) => 'Свържи се с ${product}';
+	@override String get quickConnect => 'Quick Connect';
 	@override String get useQuickConnect => 'Използвай Quick Connect';
 	@override String get quickConnectInstructions => 'Отворете Quick Connect в Jellyfin и въведете този код.';
 	@override String get quickConnectWaiting => 'Изчакване на одобрение…';
@@ -165,6 +188,7 @@ class _Translations$common$bg extends Translations$common$en {
 	@override String get mute => 'Заглуши';
 	@override String get ok => 'OK';
 	@override String get off => 'Изкл.';
+	@override String get options => 'Опции';
 	@override String seasonNumber({required Object number}) => 'Сезон ${number}';
 	@override String episodeNumberTitle({required Object number, required Object title}) => 'Епизод ${number} - ${title}';
 	@override String chapterNumber({required Object number}) => 'Глава ${number}';
@@ -182,6 +206,7 @@ class _Translations$common$bg extends Translations$common$en {
 	@override String get notAvailable => 'Н/Д';
 	@override String get url => 'URL';
 	@override String get letterKeys => 'АБВ';
+	@override late final _Translations$common$mediaKind$bg mediaKind = _Translations$common$mediaKind$bg._(_root);
 }
 
 // Path: screens
@@ -214,6 +239,33 @@ class _Translations$update$bg extends Translations$update$en {
 	@override String get checkFailed => 'Неуспешна проверка за актуализации';
 }
 
+// Path: supporter
+class _Translations$supporter$bg extends Translations$supporter$en {
+	_Translations$supporter$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'Пакет с теми и икони';
+	@override String get intro => 'Незадължителна еднократна покупка, която добавя козметични екстри:';
+	@override String get presetThemes => 'Готови теми';
+	@override String get presetThemesDescription => 'Жарава, Ледник, Гора, Слива и Хартия';
+	@override String get customTheme => 'Персонализирана тема';
+	@override String get customThemeDescription => 'Изберете всеки цвят сами';
+	@override String get appIcons => 'Икони на приложението';
+	@override String get appIconsDescription => 'Изберете алтернативна икона на Plezy';
+	@override String buy({required Object price}) => 'Купи за ${price}';
+	@override String get loadingPrice => 'Зареждане на цената...';
+	@override String get restore => 'Възстанови покупките';
+	@override String get pending => 'Покупката ви очаква плащане или одобрение. Екстрите ще се отключат веднага щом магазинът я обработи.';
+	@override String get thankYouTitle => 'Благодарим ви за покупката';
+	@override String get thankYouBody => 'Пакетът с теми и икони е отключен.';
+	@override String get tileSubtitle => 'Отключете теми и икони на приложението с еднократна покупка';
+	@override String get tileSubtitleThemesOnly => 'Отключете теми с еднократна покупка';
+	@override String get tileUnlocked => 'Отключен — благодарим ви за покупката';
+	@override late final _Translations$supporter$errors$bg errors = _Translations$supporter$errors$bg._(_root);
+}
+
 // Path: settings
 class _Translations$settings$bg extends Translations$settings$en {
 	_Translations$settings$bg._(TranslationsBg root) : this._root = root, super.internal(root);
@@ -244,10 +296,19 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get lightTheme => 'Светла';
 	@override String get darkTheme => 'Тъмна';
 	@override String get oledTheme => 'OLED';
+	@override String get emberTheme => 'Жарава';
+	@override String get glacierTheme => 'Ледник';
+	@override String get forestTheme => 'Гора';
+	@override String get plumTheme => 'Слива';
+	@override String get paperTheme => 'Хартия';
 	@override String get libraryDensity => 'Плътност на библиотеката';
 	@override String get displayScale => 'Мащаб на дисплея';
 	@override String get compact => 'Компактна';
 	@override String get comfortable => 'Удобна';
+	@override String get gridSpacing => 'Разстояние на мрежата';
+	@override String get gridSpacingTight => 'Плътно';
+	@override String get gridSpacingNormal => 'Нормално';
+	@override String get gridSpacingSpacious => 'Просторно';
 	@override String get tvCornerSpotlightBackdrop => 'Фон с акцент в ъгъла';
 	@override String get tvCornerSpotlightBackdropDescription => 'Показвай акцентното изображение в горния десен ъгъл, вместо на целия екран';
 	@override String get viewMode => 'Режим на изглед';
@@ -270,6 +331,8 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get alwaysKeepSidebarOpenDescription => 'Страничната лента остава разгъната и зоната със съдържание се наглася да пасне';
 	@override String get showUnwatchedCount => 'Показвай броя негледани';
 	@override String get showUnwatchedCountDescription => 'Показвай броя негледани епизоди при сериали и сезони';
+	@override String get showWatchedIndicators => 'Показвай индикатори за гледано';
+	@override String get showWatchedIndicatorsDescription => 'Показвай отметка върху гледани филми, сериали и епизоди';
 	@override String get showEpisodeNumberOnCards => 'Показвай номера на епизода върху картите';
 	@override String get showEpisodeNumberOnCardsDescription => 'Показвай сезон и номер на епизод върху картите на епизодите';
 	@override String get showSeasonPostersOnTabs => 'Показвай постери на сезоните в табовете';
@@ -291,16 +354,19 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get mpv => 'mpv';
 	@override String get hardwareDecoding => 'Хардуерно декодиране';
 	@override String get hardwareDecodingDescription => 'Използвай хардуерно ускорение, когато е налично';
-	@override String get bufferSize => 'Размер на буфера';
-	@override String bufferSizeMB({required Object size}) => '${size} MB';
-	@override String get bufferSizeAuto => 'Автоматично (препоръчително)';
-	@override String bufferSizeWarning({required Object heap, required Object size}) => 'Налична памет: ${heap} MB. Буфер от ${size} MB може да повлияе на възпроизвеждането.';
 	@override String get playbackBuffer => 'Буфер за възпроизвеждане';
 	@override String get playbackBufferAuto => 'Автоматично (препоръчително)';
 	@override String get playbackBufferLarge => 'Голям';
 	@override String get playbackBufferExtraLarge => 'Изключително голям';
 	@override String get playbackBufferDescription => 'Буферира повече при нестабилни връзки. Също ограничен от размера на буфера.';
 	@override String get defaultQualityTitle => 'Качество по подразбиране';
+	@override String get cellularQualityTitle => 'Качество по подразбиране при мобилни данни';
+	@override String get cellularQualitySameAsDefault => 'Същото като качеството по подразбиране';
+	@override String get directPlayCoveredQuality => 'Пускай по-малките видеа в оригинално качество';
+	@override String get directPlayCoveredQualityDescription => 'Възпроизвеждай директно видеата, които вече са в рамките на лимита за качество, вместо да ги транскодираш';
+	@override String get videoCodecs => 'Видео кодеци';
+	@override String get videoCodecsDescription => 'Сървърът транскодира кодеците без отметка';
+	@override String get videoCodecsAlwaysAccepted => 'Винаги се приема';
 	@override String get musicQualityTitle => 'Качество на музиката';
 	@override String get subtitleStyling => 'Стил на субтитрите';
 	@override String get subtitleStylingDescription => 'Настройване на вида на субтитрите';
@@ -312,8 +378,11 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String minutesUnit({required Object minutes}) => '${minutes} минути';
 	@override String get rememberTrackSelections => 'Запомняй избора на аудио и субтитри за всеки сериал или филм';
 	@override String get rememberTrackSelectionsDescription => 'Запомняй избора на аудиопътечка и субтитри за всяко заглавие';
+	@override String get rememberTrackSelectionsBackendRule => 'Plex записва всеки избор на сървъра за всеки файл; Jellyfin също включва „Запомняне на изборите“ за акаунта; Emby не се поддържа';
 	@override String get followServerTrackSelections => 'Използвай избора на пътечки от сървъра за всеки епизод';
 	@override String get followServerTrackSelectionsDescription => 'При смяна на епизода прилагай избраните на сървъра аудио и субтитри, вместо да се пренася текущият избор';
+	@override String get resumeMusicOnLaunch => 'Запомняне на музикалната сесия';
+	@override String get resumeMusicOnLaunchDescription => 'При стартиране на приложението отваряй последната песен на пауза от мястото, докъдето е стигнала';
 	@override String get showChapterMarkersOnTimeline => 'Показвай маркери на глави върху времевата линия';
 	@override String get showChapterMarkersOnTimelineDescription => 'Разделяй времевата линия на сегменти по границите на главите';
 	@override String get specialsOrdering => 'Специални епизоди в реда на епизодите';
@@ -329,7 +398,7 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get videoPlayerNavigation => 'Навигация във видео плейъра';
 	@override String get videoPlayerNavigationDescription => 'Използвай стрелките за навигация в контролите на видео плейъра';
 	@override String get watchTogetherRelay => 'Релеен сървър за гледане заедно';
-	@override String get watchTogetherRelayDescription => 'Задай собствен релеен сървър. Всички трябва да използват един и същ сървър.';
+	@override String get watchTogetherRelayDescription => 'Публичните релейни сървъри на Open Watch Party, освен ако не зададете свой';
 	@override String get watchTogetherRelayHint => 'https://my-relay.example.com';
 	@override String get watchTogetherRelayInvalid => 'Въведете валиден основен HTTP или HTTPS URL адрес на релейния сървър.';
 	@override String get crashReporting => 'Докладване на сривове';
@@ -355,6 +424,7 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get importSettingsInvalidFile => 'Този файл не е валиден експорт на настройки от Plezy';
 	@override String get importSettingsNoUser => 'Влезте, преди да импортирате настройки';
 	@override String get shortcutsReset => 'Клавишните комбинации са нулирани до подразбиране';
+	@override String get resetShortcutsConfirm => 'Това ще замени персонализираните ви клавишни комбинации с тези по подразбиране. Искате ли да продължите?';
 	@override String get about => 'Относно';
 	@override String get aboutDescription => 'Информация за приложението и лицензи';
 	@override String get updates => 'Актуализации';
@@ -367,11 +437,24 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String shortcutAlreadyAssigned({required Object action}) => 'Клавишната комбинация вече е назначена за ${action}';
 	@override String shortcutUpdated({required Object action}) => 'Клавишната комбинация е обновена за ${action}';
 	@override String get saveFailed => 'Промените не можаха да бъдат запазени. Опитайте отново.';
-	@override String get autoSkip => 'Автоматично прескачане';
-	@override String get autoSkipIntro => 'Автоматично прескачане на интро';
-	@override String get autoSkipIntroDescription => 'Автоматично прескачай интро маркери след няколко секунди';
-	@override String get autoSkipCredits => 'Автоматично прескачане на финални надписи';
-	@override String get autoSkipCreditsDescription => 'Автоматично прескачай финалните надписи и пускай следващия епизод';
+	@override String get autoPlayAndSkip => 'Автоматично пускане и прескачане';
+	@override String get autoPlayNextEpisode => 'Автоматично пускане на следващия епизод';
+	@override String get autoPlayNextEpisodeDescription => 'Пускай следващия епизод автоматично, когато текущият свърши';
+	@override String get shuffleStartsFromBeginning => 'Разбъркано възпроизвеждане отначало';
+	@override String get shuffleStartsFromBeginningDescription => 'При разбъркано възпроизвеждане започвай всеки епизод отначало, вместо да продължаваш';
+	@override String get playNextCountdown => 'Отброяване до следващия епизод';
+	@override String get playNextCountdownImmediate => 'Пусни веднага';
+	@override String get skipIntroMode => 'Прескачане на интрото';
+	@override String get skipIntroModeOffDescription => 'Пускай интротата нормално, без бутон за прескачане';
+	@override String get skipIntroModeButtonDescription => 'Показвай бутон за прескачане, когато започне интро';
+	@override String get skipIntroModeAutoDescription => 'Прескачай интротата автоматично след забавянето по-долу';
+	@override String get skipCreditsMode => 'Прескачане на финалните надписи';
+	@override String get skipCreditsModeOffDescription => 'Пускай финалните надписи нормално, без бутон за прескачане';
+	@override String get skipCreditsModeButtonDescription => 'Показвай бутон за прескачане, когато започнат финалните надписи';
+	@override String get skipCreditsModeAutoDescription => 'Прескачай финалните надписи автоматично и пускай следващия епизод';
+	@override String get skipMarkerModeOff => 'Изключено';
+	@override String get skipMarkerModeButton => 'Показвай бутон';
+	@override String get skipMarkerModeAuto => 'Автоматично';
 	@override String get forceSkipMarkerFallback => 'Принуди резервни маркери';
 	@override String get forceSkipMarkerFallbackDescription => 'Използвай шаблони в заглавията на главите дори когато Plex има маркери';
 	@override String get autoSkipDelay => 'Забавяне за автоматично прескачане';
@@ -408,22 +491,34 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get manageLibrariesDescription => 'Пренареждай и скривай библиотеки';
 	@override String get companionRemoteServer => 'Сървър за дистанционно управление';
 	@override String get companionRemoteServerDescription => 'Позволи на мобилни устройства във вашата мрежа да управляват това приложение';
+	@override String get companionRemoteServerStartFailed => 'Сървърът за дистанционно управление не можа да бъде стартиран';
+	@override String get companionRemoteServerStopFailed => 'Сървърът за дистанционно управление не можа да бъде спрян';
 	@override String get autoPip => 'Автоматичен режим картина в картината';
 	@override String get autoPipDescription => 'Автоматично включвай режима картина в картината при излизане от приложението по време на възпроизвеждане';
 	@override String get matchContentFrameRate => 'Напасване към кадровата честота на съдържанието';
 	@override String get matchContentFrameRateDescription => 'Напасни честотата на опресняване на дисплея към видео съдържанието';
+	@override String get matchContentResolution => 'Съобразяване с разделителната способност на съдържанието';
+	@override String get matchContentResolutionDescription => 'Превключва дисплея към собствената разделителна способност на видеото, за да се погрижи телевизорът за мащабирането. По време на възпроизвеждане менютата и субтитрите също се мащабират';
 	@override String get matchRefreshRate => 'Напасване на честотата на опресняване';
 	@override String get matchRefreshRateDescription => 'Напасни честотата на опресняване на дисплея при цял екран';
 	@override String get matchDynamicRange => 'Напасване на динамичния диапазон';
 	@override String get matchDynamicRangeDescription => 'Включи HDR за HDR съдържание, после върни към SDR';
 	@override String get displaySwitchDelay => 'Забавяне при смяна на дисплея';
 	@override String get tunneledPlayback => 'Тунелно възпроизвеждане';
-	@override String get tunneledPlaybackDescription => 'Използвай видео тунелиране. Изключете, ако HDR възпроизвеждането показва черен екран.';
+	@override String get tunneledPlaybackDescription => 'Използвай видео тунелиране. Изключете, ако HDR възпроизвеждането показва черен екран или движението прекъсва.';
 	@override String get audioPassthrough => 'Директно предаване на аудио';
 	@override String get audioPassthroughDescription => 'Изпращай Dolby/DTS звук към приемника или телевизора без прекодиране, за да запазиш съраунд звука. Изключи настройката, ако няма звук.';
-	@override String get audioPassthroughDescriptionAppleTv => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. DTS и TrueHD продължават да се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.';
-	@override String get audioDownmix => 'Смесване до стерео';
-	@override String get audioDownmixDescription => 'Смесва съраунд звука до два канала за стерео тонколони или слушалки';
+	@override String get audioPassthroughDescriptionApple => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. DTS и TrueHD продължават да се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.';
+	@override String get audioPassthroughDescriptionAppleSpatial => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. На iOS, iPadOS и tvOS 26 или по-нова версия TrueHD Atmos и DTS:X се възпроизвеждат като пространствено аудио. Останалите DTS и TrueHD пътечки се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.';
+	@override String get audioPassthroughOverriddenByNormalization => 'Изключено, докато е включено нормализирането на силата на звука';
+	@override String get audioChannelLimit => 'Аудио канали';
+	@override String get audioChannelLimitDescription => 'Смесва декодираното аудио до по-малко канали за тонколони, слушалки или HDMI системи, които не могат да възпроизвеждат всички канали';
+	@override String get audioChannelLimitOriginal => 'Оригинални';
+	@override String get audioChannelLimitOriginalDescription => 'Възпроизвежда всички канали от пътечката';
+	@override String get audioChannelLimitSurround51 => 'До 5.1';
+	@override String get audioChannelLimitSurround51Description => 'Смесва 7.1 до 5.1 за телевизори и приемници, които приемат само 5.1 PCM. Директното предаване не се засяга.';
+	@override String get audioChannelLimitStereo => 'Стерео';
+	@override String get audioChannelLimitStereoDescription => 'Смесва до два канала за стерео тонколони или слушалки. Изключва директното предаване.';
 	@override String get downmixCenterBoost => 'Усилване на централния канал';
 	@override String downmixCenterBoostValue({required Object db}) => '${db} дБ';
 	@override String get downmixCenterBoostLabel => 'Усилване (дБ)';
@@ -431,7 +526,7 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get audioDownmixNormalize => 'Нормализиране на звука при смесване';
 	@override String get audioDownmixNormalizeDescription => 'Понижава микса, за да се предотврати клипинг. Изключете, за да запазите оригиналната сила на звука (възможни изкривявания при силни сцени).';
 	@override String get dvConversionMode => 'Преобразуване на Dolby Vision';
-	@override String get dvConversionModeDescription => 'Изберете как ExoPlayer обработва файлове с Dolby Vision Profile 7.';
+	@override String get dvConversionModeDescription => 'Изберете как да се обработват файлове с Dolby Vision Profile 7.';
 	@override String get dvConversionAuto => 'Автоматично';
 	@override String get dvConversionNative => 'Директно / изключено';
 	@override String get dvConversionDv81 => 'P7 → P8.1';
@@ -440,6 +535,24 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get dvConversionNativeDescription => 'Принуждава директно възпроизвеждане на DV7 и изключва повторния опит за преобразуване';
 	@override String get dvConversionDv81Description => 'Принуждава директно преобразуване на RPU към Dolby Vision Profile 8.1';
 	@override String get dvConversionHevcStripDescription => 'Премахва слоевете Dolby Vision RPU/EL и подава обикновен HEVC поток';
+	@override String get disableDolbyVision => 'Изключване на Dolby Vision';
+	@override String get disableDolbyVisionDescription => 'Възпроизвежда слоя HDR10 или HLG на файла вместо Dolby Vision, когато има такъв';
+	@override String get hdrSdrConversion => 'Преобразуване от HDR към SDR';
+	@override String get hdrSdrConversionDescription => 'Изберете какво да преобразува HDR видеото, когато дисплеят не поддържа HDR.';
+	@override String get hdrSdrConversionAuto => 'Автоматично';
+	@override String get hdrSdrConversionAutoDescription => 'Устройство при Android 9 и по-нови, плейър при по-стари версии';
+	@override String get hdrSdrConversionDevice => 'Устройство';
+	@override String get hdrSdrConversionDeviceDescription => 'Видеохардуерът на устройството извършва преобразуването. Най-бързо, но цветовете зависят от устройството';
+	@override String get hdrSdrConversionPlayer => 'Плейър';
+	@override String get hdrSdrConversionPlayerDescription => 'Плейърът извършва преобразуването. Еднакви цветове, но 4K може да накъсва на слаби ТВ приставки';
+	@override String get deinterlace => 'Деинтерлейсинг';
+	@override String get deinterlaceDescription => 'Премахва гребеновидните артефакти от интерлейсирано видео (само за mpv плейъра)';
+	@override String get deinterlaceOff => 'Изключено';
+	@override String get deinterlaceOffDescription => 'Показва интерлейсираното видео така, както е декодирано';
+	@override String get deinterlaceVideo => 'Видео';
+	@override String get deinterlaceVideoDescription => 'Превръща всяко поле в пълен кадър. За видео, заснето за телевизия, като спорт, новини и концерти';
+	@override String get deinterlaceFilm => 'Филм';
+	@override String get deinterlaceFilmDescription => 'Възстановява оригиналните кадри на филми и анимация, преобразувани чрез телесине до 29,97 кадъра/с, което е често при NTSC DVD дисковете. Видео, заснето за телевизия, ще насича. Телевизията на живо използва „Видео“';
 	@override String get requireProfileSelectionOnOpen => 'Питай за профил при отваряне на приложението';
 	@override String get requireProfileSelectionOnOpenDescription => 'Показвай избор на профил всеки път при отваряне на приложението';
 	@override String get forceTvMode => 'Принуди TV режим';
@@ -457,26 +570,81 @@ class _Translations$settings$bg extends Translations$settings$en {
 	@override String get showExploreTabDescription => 'Показва раздела „Открий“ със съдържание от Plex Discover и свързаните тракери';
 	@override String get liveTvDefaultFavorites => 'По подразбиране към любими канали';
 	@override String get liveTvDefaultFavoritesDescription => 'Показвай само любими канали при отваряне на телевизия на живо';
+	@override String get general => 'Общи';
+	@override String get generalDescription => 'Език, стартиране и поведение на прозореца';
+	@override String get languageAndRegion => 'Език и регион';
+	@override String get startup => 'Стартиране';
 	@override String get display => 'Дисплей';
+	@override String get libraryAndCards => 'Библиотека и карти';
 	@override String get homeScreen => 'Начален екран';
 	@override String get navigation => 'Навигация';
 	@override String get window => 'Прозорец';
-	@override String get content => 'Съдържание';
+	@override String get liveTv => 'Телевизия на живо';
 	@override String get player => 'Плейър';
-	@override String get subtitlesAndConfig => 'Субтитри и конфигурация';
+	@override String get videoAndDisplay => 'Видео и дисплей';
+	@override String get audio => 'Аудио';
+	@override String get quality => 'Качество';
+	@override String get subtitles => 'Субтитри';
 	@override String get seekAndTiming => 'Търсене и време';
 	@override String get behavior => 'Поведение';
+	@override String get gestures => 'Жестове';
+	@override String get gestureBrightnessSwipe => 'Плъзгане за яркост';
+	@override String get gestureBrightnessSwipeDescription => 'Плъзни нагоре или надолу по левия ръб, за да регулираш яркостта';
+	@override String get gestureVolumeSwipe => 'Плъзгане за сила на звука';
+	@override String get gestureVolumeSwipeDescription => 'Плъзни нагоре или надолу по десния ръб, за да регулираш силата на звука';
+	@override String get gesturePinchToZoom => 'Стискане за мащабиране';
+	@override String get gesturePinchToZoomDescription => 'Стисни видеото, за да увеличиш или намалиш мащаба';
+	@override String get rememberBrightnessLevel => 'Запомняй нивото на яркостта';
+	@override String get rememberBrightnessLevelDescription => 'Започвай възпроизвеждането с яркостта, зададена от последното плъзгане';
+	@override String get controls => 'Контроли';
 	@override String get rememberPlayerChanges => 'Запомняне на промените в плейъра';
 	@override String get rememberPlayerChangesDescription => 'Къде се записва и откъде се прилага отново промяна, направена по време на възпроизвеждане';
 	@override String get scopePlaybackSpeed => 'Скорост на възпроизвеждане';
 	@override String get scopeShaderPreset => 'Предварителна настройка на шейдъра';
 	@override String get scopeAspectRatio => 'Съотношение на страните';
+	@override String get scopeZoom => 'Мащаб';
 	@override String get scopeSyncOffsets => 'Синхронизация на аудио и субтитри';
 	@override String get playerScopeOff => 'Не запазвай';
 	@override String get playerScopeGlobal => 'Навсякъде';
 	@override String get playerScopeLibrary => 'По библиотека';
 	@override String get playerScopeTitle => 'По сериал или филм';
 	@override String get exportDialogTitle => 'Експортиране на настройките на Plezy';
+}
+
+// Path: themeEditor
+class _Translations$themeEditor$bg extends Translations$themeEditor$en {
+	_Translations$themeEditor$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get builtIn => 'Вградени';
+	@override String get presets => 'Готови теми';
+	@override String get custom => 'Персонализирана';
+	@override String get customEmpty => 'Все още не е създадена';
+	@override String get editCustom => 'Редактирай персонализираната тема';
+	@override String get editCustomDescription => 'Изберете всеки цвят сами';
+	@override String get locked => 'Отключва се с пакета с теми и икони';
+	@override String get savedLocked => 'Запазена — отключва се с пакета с теми и икони';
+	@override String get title => 'Персонализирана тема';
+	@override String get startFrom => 'Започни от';
+	@override String get startFromDescription => 'Копирай всички цветове от друга тема';
+	@override String get colors => 'Цветове';
+	@override String get preview => 'Визуализация';
+	@override late final _Translations$themeEditor$slots$bg slots = _Translations$themeEditor$slots$bg._(_root);
+	@override String get opacity => 'Непрозрачност';
+	@override String get hexHint => '#RRGGBB или #AARRGGBB';
+	@override String get fromOtherThemes => 'От други теми';
+	@override String swatchLabel({required Object color, required Object theme}) => '${color} (${theme})';
+	@override late final _Translations$themeEditor$contrast$bg contrast = _Translations$themeEditor$contrast$bg._(_root);
+	@override String lowContrast({required Object pair, required Object ratio, required Object minimum}) => '${pair}: ${ratio}:1, под препоръчителното ${minimum}:1';
+	@override String get discardTitle => 'Да се отхвърлят ли промените?';
+	@override String get discardMessage => 'Незапазените промени в цветовете ще бъдат загубени.';
+	@override String get discard => 'Отхвърли';
+	@override String previewCardTitle({required Object number}) => 'Епизод ${number}';
+	@override String previewCardSubtitle({required Object minutes}) => 'Остават ${minutes} мин';
+	@override String get previewSwitch => 'Автоматично пускане';
+	@override String get previewMutedText => 'Вторичният текст изглежда така';
 }
 
 // Path: search
@@ -490,6 +658,7 @@ class _Translations$search$bg extends Translations$search$en {
 	@override String get tryDifferentTerm => 'Опитайте с различна дума за търсене';
 	@override String get searchYourMedia => 'Търсете в медийното си съдържание';
 	@override String get enterTitleActorOrKeyword => 'Въведете заглавие, актьор или ключова дума';
+	@override String get people => 'Хора';
 }
 
 // Path: hotkeys
@@ -818,14 +987,15 @@ class _Translations$videoControls$bg extends Translations$videoControls$en {
 	@override String get rotationLockButton => 'Заключване на завъртането';
 	@override String get lockScreen => 'Заключи екрана';
 	@override String get screenLockButton => 'Заключване на екрана';
-	@override String get longPressToUnlock => 'Задръж продължително за отключване';
 	@override String get timelineSlider => 'Видео времева линия';
 	@override String get volumeSlider => 'Ниво на звука';
 	@override String endsAt({required Object time}) => 'Свършва в ${time}';
 	@override String get pipActive => 'Възпроизвеждане в режим картина в картината';
 	@override String get pipFailed => 'Режимът картина в картината не успя да стартира';
 	@override String get screenshotSaved => 'Екранната снимка е запазена';
+	@override String get screenshotFailed => 'Екранната снимка не можа да бъде направена';
 	@override String zoomPercent({required Object percent}) => 'Мащаб ${percent}%';
+	@override String volumePercent({required Object percent}) => 'Звук ${percent}%';
 	@override late final _Translations$videoControls$pipErrors$bg pipErrors = _Translations$videoControls$pipErrors$bg._(_root);
 	@override String get chapters => 'Глави';
 	@override String get noChaptersAvailable => 'Няма налични глави';
@@ -838,6 +1008,7 @@ class _Translations$videoControls$bg extends Translations$videoControls$en {
 	@override String get subtitleDownloaded => 'Субтитърът е изтеглен';
 	@override String get subtitleDownloadedNotApplied => 'Субтитрите са изтеглени, но не можаха да бъдат избрани';
 	@override String get subtitleDownloadFailed => 'Неуспешно изтегляне на субтитър';
+	@override String get subtitleDownloadTimedOut => 'Субтитърът не се появи навреме. Изтеглянето може да е неуспешно';
 	@override String get searchLanguages => 'Търсене на езици...';
 	@override String get skipIntro => 'Пропусни интрото';
 	@override String get skipCredits => 'Пропусни надписите';
@@ -877,6 +1048,9 @@ class _Translations$messages$bg extends Translations$messages$en {
 	@override String get playbackDataInvalid => 'Сървърът върна невалидна информация за възпроизвеждането.';
 	@override String get playbackCancelled => 'Възпроизвеждането беше отменено.';
 	@override String get playbackFailed => 'Възпроизвеждането не можа да бъде стартирано.';
+	@override String playbackFailedDetail({required Object error}) => 'Възпроизвеждането не можа да бъде стартирано: ${error}';
+	@override String get audioOutputFailed => 'Аудио изходът спря да отговаря. Проверете аудио връзката на телевизора или приемника; ако и други приложения нямат звук, рестартирайте устройството.';
+	@override String get mediaUnavailable => 'Това съдържание вече не е налично.';
 	@override String errorLoadingFileInfo({required Object error}) => 'Грешка при зареждане на информация за файла: ${error}';
 	@override String get errorLoadingSeries => 'Грешка при зареждане на сериала';
 	@override String get musicNotSupported => 'Възпроизвеждането на музика все още не се поддържа';
@@ -911,6 +1085,8 @@ class _Translations$messages$bg extends Translations$messages$en {
 	@override String get mediaUnreadableBody => 'Сървърът намери този елемент, но не можа да прочете файла му (HTTP 404). Файлът вероятно е бил преместен, изтрит или хранилището му е офлайн. Помолете собственика на сървъра да провери файла и да сканира отново библиотеката.';
 	@override String get serverBusyTitle => 'Потокът не е наличен';
 	@override String get serverBusyBody => 'Сървърът многократно отказа да предава този файл поточно (HTTP 503). Възможно е да се рестартира, да е зает или хранилището на файла да е офлайн. Опитайте отново след малко — ако проблемът продължи, помолете собственика на сървъра да провери сървъра и хранилището на файла.';
+	@override String get playbackNotAllowedTitle => 'Възпроизвеждането не е разрешено';
+	@override String get playbackNotAllowedBody => 'Сървърът отказа да предава този елемент поточно (HTTP 403). Възможно е профилът ви да няма разрешение да го възпроизвежда или сървърът да позволява възпроизвеждане само в локалната си мрежа.';
 	@override String get logsUploaded => 'Логовете са качени';
 	@override String get logsUploadFailed => 'Неуспешно качване на логовете';
 	@override String get logId => 'ID на лога';
@@ -920,6 +1096,7 @@ class _Translations$messages$bg extends Translations$messages$en {
 	@override String get playbackDataNotPrepared => 'Възпроизвеждането беше стартирано, преди данните за него да са готови';
 	@override String get streamSelectionUnavailable => 'Изборът на потоци не е наличен за този източник';
 	@override String get streamSelectionFailed => 'Избраните потоци не можаха да бъдат приложени';
+	@override String get trackSelectionNotRemembered => 'Този избор на пътечка важи само за текущото възпроизвеждане.';
 	@override String get serverUnavailableForProfile => 'Няма наличен сървър за активния профил';
 }
 
@@ -946,6 +1123,8 @@ class _Translations$subtitlingStyling$bg extends Translations$subtitlingStyling$
 	@override String get overrideStrip => 'Премахване на стиловете';
 	@override String get positionTop => 'Горе';
 	@override String get positionBottom => 'Долу';
+	@override String get useMargins => 'Използвай полетата';
+	@override String get useMarginsDescription => 'Позволява текстовите субтитри да се показват в пространството извън видеото. Стилизираните субтитри могат да запазят оригиналното си разположение.';
 	@override String get anchorToScreen => 'Закрепване към екрана';
 	@override String get anchorToScreenDescription => 'Показва текстовите субтитри в черните ленти под широкоекранното видео';
 	@override String get bold => 'Получер';
@@ -976,6 +1155,9 @@ class _Translations$mpvConfig$bg extends Translations$mpvConfig$en {
 	@override String get presetDeleted => 'Пресетът е изтрит';
 	@override String get confirmDeletePreset => 'Сигурни ли сте, че искате да изтриете този пресет?';
 	@override String get configPlaceholder => 'gpu-api=vulkan\nhwdec=auto\n# comment';
+	@override String get lineHint => 'option=value';
+	@override String get addLine => 'Добави ред';
+	@override String get removeLine => 'Премахни ред';
 	@override String get embeddedVoHint => 'vo, gpu-context и gpu-api се игнорират на Linux: вграденото видео винаги се рендерира през vo=libmpv върху видео равнината, а gpu-next (който е нужен за compute шейдъри като ArtCNN) не може да работи вградено.';
 }
 
@@ -1006,6 +1188,8 @@ class _Translations$profiles$bg extends Translations$profiles$en {
 	@override String get signOut => 'Изход';
 	@override String get signOutPlexTitle => 'Изход от Plex?';
 	@override String signOutPlexMessage({required Object displayName}) => 'Премахване на ${displayName} и всички Plex Home потребители? Можете да влезете отново по всяко време.';
+	@override String get signOutPlexDeleteDownloads => 'Изтрий и изтеглянията';
+	@override String get signOutPlexDeleteDownloadsDescription => 'Иначе те остават на това устройство и ще се появят отново, когато влезете пак в този акаунт.';
 	@override String get signedOutPlex => 'Излязохте от Plex.';
 	@override String get signOutFailed => 'Изходът е неуспешен.';
 	@override String get sectionTitle => 'Профили';
@@ -1042,7 +1226,7 @@ class _Translations$profiles$bg extends Translations$profiles$en {
 	@override String borrowAddTo({required Object displayName}) => 'Добави към ${displayName}';
 	@override String get borrowExplain => 'Използвай връзка от друг профил. PIN-защитените профили изискват PIN.';
 	@override String get borrowEmpty => 'Все още няма какво да се използва.';
-	@override String get borrowEmptySubtitle => 'Първо свържете Plex или Jellyfin към друг профил.';
+	@override String get borrowEmptySubtitle => 'Първо свържете Plex, Jellyfin или Emby към друг профил.';
 	@override String get borrowLoadFailed => 'Наличните връзки не можаха да бъдат заредени. Опитайте отново.';
 	@override String borrowFromProfile({required Object displayName}) => 'От ${displayName}';
 	@override String get borrowConnectionBorrowed => 'Връзката е използвана.';
@@ -1070,13 +1254,58 @@ class _Translations$connections$bg extends Translations$connections$en {
 	// Translations
 	@override String get sectionTitle => 'Връзки';
 	@override String get addConnection => 'Добави връзка';
-	@override String get addConnectionSubtitleNoProfile => 'Влезте с Plex или свържете Jellyfin сървър';
-	@override String addConnectionSubtitleScoped({required Object displayName}) => 'Добави към ${displayName}: Plex, Jellyfin или връзка от друг профил';
+	@override String get addConnectionSubtitleNoProfile => 'Влезте с Plex или свържете Jellyfin или Emby сървър';
+	@override String addConnectionSubtitleScoped({required Object displayName}) => 'Добави към ${displayName}: Plex, Jellyfin, Emby или връзка от друг профил';
 	@override String sessionExpiredOne({required Object name}) => 'Сесията за ${name} е изтекла';
 	@override String sessionExpiredMany({required Object count}) => 'Сесиите за ${count} сървъра са изтекли';
+	@override String accessDeniedOne({required Object name}) => '${name} отказа достъп за този профил';
+	@override String accessDeniedMany({required Object count}) => '${count} сървъра отказаха достъп за този профил';
 	@override String get signInAgain => 'Влез отново';
 	@override String editMediaBrowserTitle({required Object product}) => 'Редактирай връзката с ${product}';
 	@override String editMediaBrowserIntro({required Object serverName}) => 'Добавете или премахнете URL адреси за ${serverName}. Plezy ще използва достъпния URL адрес с най-ниска латентност.';
+}
+
+// Path: accountPreferences
+class _Translations$accountPreferences$bg extends Translations$accountPreferences$en {
+	_Translations$accountPreferences$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get sectionTitle => 'Предпочитания на акаунта';
+	@override String hubSubtitleSingle({required Object account}) => 'Опции за аудио, субтитри и библиотека, запазени на ${account}';
+	@override String hubSubtitleMultiple({required Object count}) => 'Опции за аудио, субтитри и библиотека, запазени на ${count} акаунта';
+	@override String get pickAccount => 'Всеки акаунт съхранява собствени предпочитания. Изберете кой да редактирате.';
+	@override String get storedOnAccount => 'Тези опции се запазват на самия акаунт, така че всяко приложение, вписано в него, ги използва — включително Plezy на другите ви устройства.';
+	@override String get noAccounts => 'Няма акаунти за настройка';
+	@override String get noAccountsHint => 'Влезте в Plex или свържете Jellyfin или Emby сървър и предпочитанията, запазени на този акаунт, ще се появят тук.';
+	@override String get unavailable => 'Акаунтът не може да бъде достигнат';
+	@override String get loadFailed => 'Предпочитанията не можаха да бъдат заредени';
+	@override String get noPreference => 'Без предпочитание';
+	@override String get notSet => 'Не е зададено';
+	@override late final _Translations$accountPreferences$groups$bg groups = _Translations$accountPreferences$groups$bg._(_root);
+	@override String get preferredAudioLanguage => 'Предпочитан аудио език';
+	@override String get autoSelectAudio => 'Избирай аудио по език';
+	@override String get autoSelectAudioDescription => 'При изключено се запазва аудиопътечката, която файлът маркира като подразбираща се.';
+	@override String get preferredSubtitleLanguage => 'Предпочитан език за субтитри';
+	@override String get subtitleMode => 'Включване на субтитри';
+	@override late final _Translations$accountPreferences$subtitleModes$bg subtitleModes = _Translations$accountPreferences$subtitleModes$bg._(_root);
+	@override String get subtitleAccessibility => 'SDH субтитри';
+	@override late final _Translations$accountPreferences$subtitleAccessibilityOptions$bg subtitleAccessibilityOptions = _Translations$accountPreferences$subtitleAccessibilityOptions$bg._(_root);
+	@override String get forcedSubtitles => 'Принудителни субтитри';
+	@override late final _Translations$accountPreferences$forcedSubtitleOptions$bg forcedSubtitleOptions = _Translations$accountPreferences$forcedSubtitleOptions$bg._(_root);
+	@override String get displayMissingEpisodes => 'Показвай липсващи епизоди';
+	@override String get displayMissingEpisodesDescription => 'Изброявай епизоди, за които сървърът знае, но няма файл.';
+	@override String get hidePlayedInLatest => 'Скривай изгледаните елементи в „Последни“';
+	@override String get hidePlayedInLatestDescription => 'Не включвай вече изгледаните елементи в редовете „Последни“ на сървъра.';
+	@override String get displayCollectionsView => 'Показвай изгледа „Колекции“';
+	@override String get displayCollectionsViewDescription => 'Предлагай изгледа „Колекции“ на сървъра редом с библиотеките ви.';
+	@override String get rewatchingInNextUp => 'Запазвай повторно гледаните сериали в „Следва“';
+	@override String get rewatchingInNextUpDescription => 'Когато завършите сериал и го пуснете отново, „Следва“ проследява повторното гледане, вместо да премахва сериала.';
+	@override String get watchedIndicator => 'Индикатори за изгледано';
+	@override late final _Translations$accountPreferences$watchedIndicatorOptions$bg watchedIndicatorOptions = _Translations$accountPreferences$watchedIndicatorOptions$bg._(_root);
+	@override String get mediaReviewsVisibility => 'Оценки и ревюта';
+	@override late final _Translations$accountPreferences$mediaReviewsOptions$bg mediaReviewsOptions = _Translations$accountPreferences$mediaReviewsOptions$bg._(_root);
 }
 
 // Path: discover
@@ -1114,6 +1343,7 @@ class _Translations$discover$bg extends Translations$discover$en {
 		one: '${n} заглавие',
 		other: '${n} заглавия',
 	);
+	@override late final _Translations$discover$person$bg person = _Translations$discover$person$bg._(_root);
 }
 
 // Path: errors
@@ -1135,6 +1365,13 @@ class _Translations$errors$bg extends Translations$errors$en {
 	@override String failedToSwitchProfile({required Object displayName}) => 'Неуспешна смяна към ${displayName}';
 	@override String failedToDeleteProfile({required Object displayName}) => 'Неуспешно изтриване на ${displayName}';
 	@override String get failedToRate => 'Оценката не можа да бъде обновена';
+	@override String get reasonTimedOut => 'времето за връзка изтече';
+	@override String get reasonUnreachable => 'сървърът не може да бъде достигнат';
+	@override String get reasonRefused => 'сървърът отхвърли заявката';
+	@override String get reasonNotFound => 'елементът вече не е на сървъра';
+	@override String get reasonServerError => 'сървърът докладва грешка';
+	@override String get reasonCancelled => 'заявката беше отменена';
+	@override String get reasonUnexpected => 'възникна неочаквана грешка';
 }
 
 // Path: libraries
@@ -1189,6 +1426,7 @@ class _Translations$libraries$bg extends Translations$libraries$en {
 	@override late final _Translations$libraries$groupings$bg groupings = _Translations$libraries$groupings$bg._(_root);
 	@override late final _Translations$libraries$filterCategories$bg filterCategories = _Translations$libraries$filterCategories$bg._(_root);
 	@override late final _Translations$libraries$sortLabels$bg sortLabels = _Translations$libraries$sortLabels$bg._(_root);
+	@override late final _Translations$libraries$advancedFilters$bg advancedFilters = _Translations$libraries$advancedFilters$bg._(_root);
 }
 
 // Path: about
@@ -1201,7 +1439,7 @@ class _Translations$about$bg extends Translations$about$en {
 	@override String get title => 'Относно';
 	@override String get openSourceLicenses => 'Лицензи с отворен код';
 	@override String versionLabel({required Object version}) => 'Версия ${version}';
-	@override String get appDescription => 'Красив клиент за Plex и Jellyfin, създаден с Flutter';
+	@override String get appDescription => 'Красив клиент за Plex, Jellyfin и Emby, създаден с Flutter';
 	@override String get viewLicensesDescription => 'Виж лицензите на библиотеки на трети страни';
 }
 
@@ -1214,6 +1452,7 @@ class _Translations$serverSelection$bg extends Translations$serverSelection$en {
 	// Translations
 	@override String noServersFoundForAccount({required Object username, required Object email}) => 'Не са намерени сървъри за ${username} (${email})';
 	@override String failedToLoadServers({required Object error}) => 'Неуспешно зареждане на сървъри: ${error}';
+	@override String get noValidServers => 'Не бяха намерени използваеми сървъри в този акаунт';
 }
 
 // Path: hubDetail
@@ -1333,6 +1572,10 @@ class _Translations$explore$bg extends Translations$explore$en {
 	@override String get notInLibrary => 'Не е в твоята библиотека';
 	@override String get inTheseLibraries => 'В тези библиотеки';
 	@override String get checkingLibrary => 'Проверка на твоята библиотека...';
+	@override String libraryCheckFailed({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('bg'))(n,
+		one: 'Неуспешна проверка на ${n} сървър',
+		other: 'Неуспешна проверка на ${n} сървъра',
+	);
 	@override String get emptyTitle => 'Тук все още няма нищо';
 	@override String emptyMessage({required Object source}) => 'Редовете от ${source} ще се появят тук, когато има съдържание.';
 	@override String searchHint({required Object source}) => 'Търсене в ${source}';
@@ -1377,6 +1620,11 @@ class _Translations$liveTv$bg extends Translations$liveTv$en {
 	@override String get unknownChannel => 'Неизвестен канал';
 	@override String get live => 'НА ЖИВО';
 	@override String get reloadGuide => 'Презареди ТВ програмата';
+	@override String get searchGuide => 'Търсене в програмата';
+	@override String get searchHint => 'Търсене на канали и предавания';
+	@override String searchNoResults({required Object query}) => 'Няма съвпадения за "${query}"';
+	@override String get channelsSection => 'Канали';
+	@override String get programsSection => 'Предавания';
 	@override String get now => 'Сега';
 	@override String get today => 'Днес';
 	@override String get tomorrow => 'Утре';
@@ -1430,13 +1678,18 @@ class _Translations$liveTv$bg extends Translations$liveTv$en {
 	@override String get editRuleAction => 'Редактирай';
 	@override String get recordingRuleUpdated => 'Правилото за запис е обновено';
 	@override String get guideReloadRequested => 'Заявено е опресняване на ТВ програмата';
+	@override String get guideReloadFailed => 'ТВ програмата не можа да бъде презаредена';
 	@override String get rulesProcessRequested => 'Заявена е преоценка на правилата';
+	@override String get rulesProcessFailed => 'Правилата за записване не можаха да бъдат обработени отново';
 	@override String get recordShow => 'Запиши предаването';
+	@override late final _Translations$liveTv$recordSettings$bg recordSettings = _Translations$liveTv$recordSettings$bg._(_root);
 	@override String startingInMinutes({required Object minutes}) => 'Започва след ${minutes} мин';
 	@override String dayAtTime({required Object day, required Object time}) => '${day} в ${time}';
 	@override String invalidPlaybackData({required Object product}) => '${product} върна невалидни данни за възпроизвеждане на телевизия на живо';
 	@override String get failedToStartChannel => 'Каналът на живо не можа да бъде пуснат';
 	@override String get failedToBuildStreamUrl => 'URL за потока не можа да бъде създаден';
+	@override String playbackStartFailed({required Object reason}) => 'Каналът не можа да бъде стартиран: ${reason}';
+	@override String channelSwitchFailed({required Object reason}) => 'Каналът не можа да бъде сменен: ${reason}';
 }
 
 // Path: collections
@@ -1536,6 +1789,8 @@ class _Translations$music$bg extends Translations$music$en {
 	@override String get repeatAll => 'Повтаряне на всички';
 	@override String get repeatOne => 'Повтаряне на една';
 	@override String get instantMixNoServer => 'Няма наличен сървър за незабавен микс';
+	@override String get instantMixFailed => 'Мигновеният микс не можа да бъде зареден';
+	@override String get instantMixEmpty => 'Мигновеният микс не върна песни';
 	@override String noAudioUrl({required Object track}) => 'Няма наличен URL за аудиото на ${track}';
 	@override late final _Translations$music$discography$bg discography = _Translations$music$discography$bg._(_root);
 }
@@ -1549,70 +1804,113 @@ class _Translations$watchTogether$bg extends Translations$watchTogether$en {
 	// Translations
 	@override String get title => 'Гледане заедно';
 	@override String get description => 'Гледайте съдържание синхронизирано с приятели и семейство';
-	@override String get createSession => 'Създай сесия';
-	@override String get creating => 'Създаване...';
-	@override String get joinSession => 'Присъедини се към сесия';
-	@override String get joining => 'Присъединяване...';
-	@override String get controlMode => 'Режим на управление';
-	@override String get controlModeQuestion => 'Кой може да управлява възпроизвеждането?';
-	@override String get hostOnly => 'Само организаторът';
-	@override String get anyone => 'Всеки';
-	@override String get hostingSession => 'Организирана сесия';
-	@override String get inSession => 'В сесия';
-	@override String get sessionCode => 'Код на сесията';
-	@override String get openSessionControls => 'Отвори контролите за сесията „Гледане заедно“';
-	@override String get copySessionCode => 'Копирай кода на сесията';
-	@override String get hostControlsPlayback => 'Организаторът управлява възпроизвеждането';
-	@override String get anyoneCanControl => 'Всеки може да управлява възпроизвеждането';
-	@override String get hostControls => 'Контроли на организатора';
-	@override String get anyoneControls => 'Всеки управлява';
-	@override String get participants => 'Участници';
-	@override String get host => 'Организатор';
-	@override String get hostBadge => 'ОРГАНИЗАТОР';
-	@override String get youAreHost => 'Вие сте организаторът';
-	@override String get watchingWithOthers => 'Гледате с други';
-	@override String get endSession => 'Край на сесията';
-	@override String get leaveSession => 'Напусни сесията';
-	@override String get endSessionQuestion => 'Край на сесията?';
-	@override String get leaveSessionQuestion => 'Напускане на сесията?';
-	@override String get endSessionConfirm => 'Това ще прекрати сесията за всички участници.';
-	@override String get leaveSessionConfirm => 'Ще бъдете премахнати от сесията.';
-	@override String get endSessionConfirmOverlay => 'Това ще прекрати сесията за гледане за всички участници.';
-	@override String get leaveSessionConfirmOverlay => 'Ще бъдете изключени от сесията за гледане.';
-	@override String get end => 'Край';
-	@override String get leave => 'Напусни';
-	@override String get syncing => 'Синхронизиране...';
-	@override String get joinWatchSession => 'Присъедини се към сесия за гледане';
-	@override String get enterCodeHint => 'Въведете 5-символен код';
-	@override String get pasteFromClipboard => 'Постави от клипборда';
-	@override String get pleaseEnterCode => 'Моля, въведете код на сесия';
-	@override String get codeMustBe5Chars => 'Кодът на сесията трябва да е 5 символа';
-	@override String get joinInstructions => 'Въведете кода на сесията от организатора, за да се присъедините.';
-	@override String get failedToCreate => 'Неуспешно създаване на сесия';
-	@override String get failedToJoin => 'Неуспешно присъединяване към сесия';
-	@override String get sessionCodeCopied => 'Кодът на сесията е копиран в клипборда';
-	@override String get relayUnreachable => 'Релейният сървър е недостъпен. Възможно е интернет доставчикът да блокира гледането заедно.';
-	@override String get reconnectingToHost => 'Повторно свързване с организатора...';
-	@override String get currentPlayback => 'Текущо възпроизвеждане';
-	@override String get joinCurrentPlayback => 'Присъедини се към текущото възпроизвеждане';
-	@override String get joinCurrentPlaybackDescription => 'Върнете се към това, което организаторът гледа в момента';
-	@override String get failedToOpenCurrentPlayback => 'Неуспешно отваряне на текущото възпроизвеждане';
-	@override String participantJoined({required Object name}) => '${name} се присъедини';
-	@override String participantLeft({required Object name}) => '${name} напусна';
-	@override String participantPaused({required Object name}) => '${name} постави на пауза';
-	@override String participantResumed({required Object name}) => '${name} продължи';
-	@override String participantSeeked({required Object name}) => '${name} промени позицията на възпроизвеждане';
-	@override String participantBuffering({required Object name}) => '${name} буферира';
-	@override String participantNeedsUpdate({required Object name}) => '${name} е с по-стара версия на приложението — синхронизирането не е налично';
-	@override String resumingWithout({required Object name}) => 'Продължаване без ${name}';
-	@override String get waitingForParticipants => 'Изчакване другите да заредят...';
-	@override String waitingForName({required Object name}) => 'Изчакване на ${name}...';
+	@override String get createRoom => 'Създай стая';
+	@override String get creatingRoom => 'Създаване на стая...';
+	@override String get joinRoom => 'Присъедини се към стая';
+	@override String get joiningRoom => 'Присъединяване към стаята...';
+	@override String get connecting => 'Свързване...';
+	@override String get relayPublic => 'Стаите използват публичните релейни сървъри на Open Watch Party.';
+	@override String relayCustom({required Object url}) => 'Стаите използват вашия релеен сървър на ${url}.';
 	@override String get recentRooms => 'Скорошни стаи';
+	@override String get roomActions => 'Действия за стаята';
 	@override String get renameRoom => 'Преименувай стая';
 	@override String get removeRoom => 'Премахни';
-	@override String get guestSwitchUnavailable => 'Превключването не е възможно — сървърът е недостъпен за синхронизация';
-	@override String get guestSwitchFailed => 'Превключването не е възможно — съдържанието не е намерено на този сървър';
-	@override String get defaultDisplayName => 'Потребител';
+	@override String get enterRoomCode => 'Въведете 6-символния код от организатора.';
+	@override String get roomCode => 'Код на стаята';
+	@override String get paste => 'Постави';
+	@override String get noCodeInClipboard => 'В клипборда няма код на стая';
+	@override String get copyCode => 'Копирай кода';
+	@override String get codeCopied => 'Кодът на стаята е копиран';
+	@override String get shareInvite => 'Сподели покана';
+	@override String get inviteCopied => 'Поканата е копирана. Поставете я в съобщение.';
+	@override String inviteMessage({required Object code}) => 'Присъедини се към моята стая в Plezy: отвори „Гледане заедно“, избери „Присъедини се към стая“ и въведи ${code}.';
+	@override String get openSessionControls => 'Отвори контролите за сесията „Гледане заедно“';
+	@override String get reconnecting => 'Повторно свързване...';
+	@override String get reconnectingDescription => 'Връзката прекъсна. Ще се присъедините отново към стаята автоматично.';
+	@override String get connected => 'Свързано';
+	@override String get disconnected => 'Връзката е прекъсната';
+	@override String get youAreHost => 'Вие сте организаторът';
+	@override String hostedBy({required Object name}) => 'Организатор: ${name}';
+	@override String get hostControlsPlayback => 'Организаторът управлява възпроизвеждането';
+	@override String get anyoneCanControl => 'Всеки може да управлява възпроизвеждането';
+	@override String get roomLocked => 'Стаята е заключена';
+	@override String get nowPlaying => 'Сега се възпроизвежда';
+	@override String get nothingPlaying => 'Нищо не се възпроизвежда';
+	@override String get nothingPlayingHost => 'Пуснете нещо от която и да е библиотека, за да го споделите със стаята.';
+	@override String get nothingPlayingGuest => 'Когато организаторът пусне нещо, то ще се отвори тук.';
+	@override String get notShareable => 'Това видео няма съответствие в каталога, затова могат да го пуснат само хора с достъп до същия сървър.';
+	@override String get searching => 'Търсене на видеото в библиотеките ви...';
+	@override String get yourCopy => 'Вашето копие';
+	@override String get sharingYourCopy => 'Споделяте своето копие';
+	@override String playingOtherLength({required Object difference}) => 'Пуска се вашето копие: ${difference}';
+	@override String get mismatchTitle => 'Вашето копие е с различна дължина';
+	@override String mismatchDescription({required Object difference}) => 'Най-близкото ви копие е ${difference} от видеото на стаята. Може да е друга версия или монтаж.';
+	@override String get playAnyway => 'Пусни въпреки това';
+	@override String get chooseAnotherCopy => 'Избери друго копие';
+	@override String get dontPlay => 'Не пускай';
+	@override String get unavailableTitle => 'Нямате това видео';
+	@override String get unavailableDescription => 'Plezy не можа да го намери в библиотеките ви. Изберете копие сами или потърсете отново.';
+	@override String get chooseCopy => 'Избери копие';
+	@override String get searchAgain => 'Търси отново';
+	@override String get noCandidates => 'В библиотеките ви не са намерени копия.';
+	@override String get choiceFailed => 'Това копие не можа да бъде пуснато за стаята';
+	@override String lengthLonger({required Object duration}) => 'с ${duration} по-дълго';
+	@override String lengthShorter({required Object duration}) => 'с ${duration} по-късо';
+	@override String get lengthSame => 'същата дължина';
+	@override String get lengthUnknown => 'неизвестна дължина';
+	@override String get joinCurrentPlayback => 'Присъедини се към текущото възпроизвеждане';
+	@override String get joinCurrentPlaybackDescription => 'Върнете се към това, което организаторът гледа в момента';
+	@override String get stopMedia => 'Спри видеото за всички';
+	@override String get syncOffset => 'Отместване на синхронизацията';
+	@override String get syncOffsetDescription => 'Отместете видеото си, ако избързва или изостава спрямо стаята.';
+	@override String offsetHint({required Object difference}) => 'Вашето копие е ${difference} от видеото на стаята.';
+	@override String applyDifference({required Object offset}) => 'Приложи ${offset}';
+	@override String get offsetMinusSecond => '-1 с';
+	@override String get offsetMinusTenth => '-100 мс';
+	@override String get offsetPlusTenth => '+100 мс';
+	@override String get offsetPlusSecond => '+1 с';
+	@override String get participants => 'Участници';
+	@override String participantCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('bg'))(n,
+		one: '${n} участник',
+		other: '${n} участници',
+	);
+	@override String get hostBadge => 'ОРГАНИЗАТОР';
+	@override String nameYou({required Object name}) => '${name} (Вие)';
+	@override String get playerIdle => 'Неактивен';
+	@override String get playerLoading => 'Зареждане';
+	@override String get playerReady => 'Готов';
+	@override String get playerBuffering => 'Буфериране';
+	@override String get matchSearching => 'Търсене';
+	@override String get matchMatched => 'Има видеото';
+	@override String get matchMismatched => 'Различна дължина';
+	@override String get matchUnavailable => 'Няма видеото';
+	@override String participantOffset({required Object offset}) => 'Отместване ${offset}';
+	@override String get makeHost => 'Направи организатор';
+	@override String get makeHostQuestion => 'Предаване на ролята на организатор?';
+	@override String makeHostConfirm({required Object name}) => '${name} ще управлява възпроизвеждането и ще води сесията за всички.';
+	@override String get transfer => 'Предай';
+	@override String get removeParticipant => 'Премахни от стаята';
+	@override String removeParticipantQuestion({required Object name}) => 'Да се премахне ли ${name}?';
+	@override String removeParticipantConfirm({required Object name}) => '${name} ще напусне стаята. Може да се присъедини отново с кода, освен ако не заключите стаята.';
+	@override String get remove => 'Премахни';
+	@override String get roomSettings => 'Настройки на стаята';
+	@override String get letEveryoneControl => 'Разреши на всички да управляват възпроизвеждането';
+	@override String get lockRoom => 'Заключи стаята';
+	@override String get lockRoomDescription => 'Никой нов не може да се присъедини';
+	@override String get leaveRoom => 'Напусни стаята';
+	@override String get leaveRoomQuestion => 'Да напуснете ли стаята?';
+	@override String get leaveRoomConfirm => 'Можете да се присъедините отново с кода на стаята.';
+	@override String get leave => 'Напусни';
+	@override String get endRoom => 'Закрий стаята';
+	@override String get endRoomQuestion => 'Да закриете ли стаята?';
+	@override String get endRoomConfirm => 'Това ще закрие стаята за всички.';
+	@override String get end => 'Край';
+	@override String get playBlockedTitle => 'Възпроизвеждането не започна';
+	@override String get playBlockedDescription => 'Натиснете „Пусни“, за да започнете да гледате заедно със стаята.';
+	@override late final _Translations$watchTogether$notices$bg notices = _Translations$watchTogether$notices$bg._(_root);
+	@override late final _Translations$watchTogether$ended$bg ended = _Translations$watchTogether$ended$bg._(_root);
+	@override late final _Translations$watchTogether$errors$bg errors = _Translations$watchTogether$errors$bg._(_root);
+	@override String untitledEpisode({required Object number}) => 'Епизод ${number}';
 }
 
 // Path: downloads
@@ -1636,10 +1934,14 @@ class _Translations$downloads$bg extends Translations$downloads$en {
 	@override String get downloadQueued => 'Изтеглянето е добавено в опашката';
 	@override String get downloadResumed => 'Изтеглянето е възобновено';
 	@override String get serverErrorBitrate => 'Грешка на сървъра: файлът може да надвишава лимита за отдалечен битрейт';
-	@override String get storageFull => 'Изтеглянията бяха спрени, защото паметта на устройството е пълна. Освободете място и опитайте отново.';
+	@override String get storageFull => 'Изтеглянията бяха спрени, за да се запази свободното място. Освободете място или изберете друго място за изтегляне и опитайте отново.';
+	@override String get storageUnavailable => 'Изтеглянията бяха спрени, защото наличното място не можа да бъде проверено. Проверете местоположението за изтегляне и опитайте отново.';
 	@override String episodesQueued({required Object count}) => '${count} епизода са добавени в опашката за изтегляне';
 	@override String get downloadDeleted => 'Изтеглянето е изтрито';
 	@override String deleteConfirm({required Object title}) => 'Да се изтрие ли "${title}" от това устройство?';
+	@override String get deleteCollectionDownloads => 'Изтрий изтеглянията';
+	@override String deleteCollectionDownloadsConfirm({required Object title}) => 'Да се изтрият ли всички изтегляния от „${title}“ от това устройство?';
+	@override String get collectionDownloadsDeleted => 'Изтеглянията са изтрити';
 	@override String get cancelledDownloadTitle => 'Отменено изтегляне';
 	@override String get cancelledDownloadMessage => 'Това изтегляне беше отменено. Какво искате да направите?';
 	@override String get allEpisodesAlreadyDownloaded => 'Всички епизоди вече са изтеглени';
@@ -1657,6 +1959,8 @@ class _Translations$downloads$bg extends Translations$downloads$en {
 	@override String get noDownloadsTree => 'Няма изтегляния';
 	@override String get pauseAll => 'Пауза на всички';
 	@override String get resumeAll => 'Продължи всички';
+	@override String get retryAll => 'Опитай всички отново';
+	@override String get retryFailed => 'Опитай отново неуспешните изтегляния';
 	@override String get deleteAll => 'Изтрий всички';
 	@override String get selectVersion => 'Избери версия';
 	@override String get allEpisodes => 'Всички епизоди';
@@ -1693,17 +1997,27 @@ class _Translations$downloads$bg extends Translations$downloads$en {
 	@override String get syncRuleAvailable => 'Налично';
 	@override String get syncRuleOffline => 'Офлайн';
 	@override String get syncRuleSignInRequired => 'Изисква се вход';
+	@override String get syncRuleAccessDenied => 'Достъпът е отказан';
 	@override String get syncRuleNotAvailableForProfile => 'Не е налично за текущия профил';
 	@override String get syncRuleUnknownServer => 'Неизвестен сървър';
 	@override String get syncRuleListCreated => 'Правилото за синхронизация е създадено';
 	@override late final _Translations$downloads$backgroundWarning$bg backgroundWarning = _Translations$downloads$backgroundWarning$bg._(_root);
+	@override String get options => 'Опции за изтеглянията';
+	@override late final _Translations$downloads$groupings$bg groupings = _Translations$downloads$groupings$bg._(_root);
+	@override String get unknownLibrary => 'Неизвестна библиотека';
 	@override String get unknownShow => 'Неизвестен сериал';
 	@override String get unknownSeason => 'Неизвестен сезон';
 	@override String get unknownAlbum => 'Неизвестен албум';
 	@override String completedOfTotal({required Object completed, required Object total}) => 'Завършени: ${completed}/${total}';
 	@override String get errorFileNotFound => 'Файлът не е намерен (404)';
+	@override String get errorDownloadNotAllowed => 'Сървърът не разрешава изтеглянето (403)';
 	@override String get errorDownloadFailed => 'Изтеглянето е неуспешно';
-	@override String errorPostProcessing({required Object error}) => 'Последващата обработка е неуспешна: ${error}';
+	@override String errorDownloadFailedWithReason({required Object reason}) => 'Изтеглянето е неуспешно: ${reason}';
+	@override String errorHttpStatus({required Object status}) => 'Изтеглянето е неуспешно (HTTP ${status})';
+	@override String errorPostProcessing({required Object reason}) => 'Последващата обработка е неуспешна: ${reason}';
+	@override String get reasonFileNotSaved => 'файлът не можа да бъде запазен на това устройство';
+	@override String get reasonCannotResume => 'частичното изтегляне не можа да бъде продължено';
+	@override String get reasonDeviceStorageFull => 'на това устройство няма свободно място';
 	@override String get notificationDownloading => 'Изтегляне...';
 	@override String get notificationComplete => 'Изтеглянето завърши';
 	@override String get notificationPaused => 'Изтеглянето е на пауза';
@@ -1780,7 +2094,7 @@ class _Translations$videoSettings$bg extends Translations$videoSettings$en {
 	@override String get audioOutputSpatial => 'Пространствено аудио';
 	@override String get audioOutputStereo => 'Стерео';
 	@override String get audioNormalization => 'Нормализиране на силата на звука';
-	@override String get audioDownmix => 'Смесване до стерео';
+	@override String get audioNormalizationDisablesPassthrough => 'Декодира аудиото до PCM; директното предаване е изключено, докато това е включено';
 }
 
 // Path: performanceOverlay
@@ -1797,10 +2111,18 @@ class _Translations$performanceOverlay$bg extends Translations$performanceOverla
 	@override String get decoder => 'Декодер';
 	@override String get rawDecoder => 'Суров декодер';
 	@override String get tunneling => 'Тунелиране';
+	@override String get passthrough => 'Директно предаване';
 	@override String get aspect => 'Съотношение';
 	@override String get rotation => 'Завъртане';
 	@override String get dvSource => 'DV източник';
 	@override String get dvPath => 'DV път';
+	@override String get dvRouteDecoder => 'Dolby Vision декодер';
+	@override String get dvRouteDecoderP81 => 'Dolby Vision декодер (P7→8.1)';
+	@override String get dvRouteBaseLayer => 'Базов слой';
+	@override String get dvRouteBaseLayerHdr10 => 'Базов слой HDR10';
+	@override String get dvRouteBaseLayerHlg => 'Базов слой HLG';
+	@override String get dvRouteBaseLayerSdr => 'Базов слой SDR';
+	@override String get dvRouteReshaped => 'Преоформено с RPU (gpu-next)';
 	@override String get p7Conversion => 'P7 конв.';
 	@override String get sampleRate => 'Честота';
 	@override String get pixelFormat => 'Пикселен формат';
@@ -1943,6 +2265,7 @@ class _Translations$metadataEdit$bg extends Translations$metadataEdit$en {
 	@override String get country => 'Държава';
 	@override String get collection => 'Колекция';
 	@override String get label => 'Етикет';
+	@override String get quickTag => 'Бърз таг...';
 }
 
 // Path: matchScreen
@@ -2025,6 +2348,10 @@ class _Translations$seerr$bg extends Translations$seerr$en {
 	@override String get qualityProfile => 'Профил за качество';
 	@override String get rootFolder => 'Основна папка';
 	@override String get languageProfile => 'Езиков профил';
+	@override String get tags => 'Етикети';
+	@override String get noTags => 'Няма етикети';
+	@override String defaultOption({required Object name}) => '${name} (по подразбиране)';
+	@override String get animeNote => 'Този сериал е аниме.';
 	@override String get requestSubmitted => 'Заявката е изпратена';
 	@override String requestFailed({required Object error}) => 'Заявката се провали: ${error}';
 	@override String get requestsLoadFailed => 'Неуспешно зареждане на опциите за заявка';
@@ -2033,8 +2360,12 @@ class _Translations$seerr$bg extends Translations$seerr$en {
 	@override String get statusPartiallyAvailable => 'Частично налично';
 	@override String get statusRequested => 'Заявено';
 	@override String get statusProcessing => 'Обработва се';
+	@override String get statusBlocklisted => 'В списъка с блокирани';
 	@override String couldNotReach({required Object url, required Object error}) => 'Неуспешна връзка с ${url}: ${error}';
 	@override String noInstanceAtUrl({required Object url, required Object status}) => 'На ${url} няма инстанция на Seerr (HTTP ${status})';
+	@override String get behindAuthProxy => 'Вместо Seerr отговори удостоверяващ обратен прокси (SSO или HTTP удостоверяване). Plezy не може да влезе през него: настройте пътя /api/v1 на Seerr да заобикаля проксито за това приложение или използвайте адрес, който достига Seerr директно.';
+	@override String get invalidUrl => 'Въведете адрес на сървър като https://seerr.example.com';
+	@override String get quickConnectUnsupported => 'Тази Seerr инстанция не поддържа Quick Connect. Изисква се Seerr 3.4 или по-нова версия.';
 	@override String get notInitialized => 'Тази инстанция на Seerr не е завършила първоначалната настройка';
 	@override String get noPlexTokenForReauth => 'Няма наличен Plex токен за повторен вход';
 	@override String get noStoredCredentials => 'Няма запазени данни за повторен вход';
@@ -2043,6 +2374,8 @@ class _Translations$seerr$bg extends Translations$seerr$en {
 	@override String get freshCookieRejected => 'Seerr отхвърли новата бисквитка за сесията';
 	@override String get noUserInformation => 'Seerr не върна информация за потребителя';
 	@override String get sessionRejectedAfterReauth => 'Сесията беше отхвърлена след повторния вход';
+	@override String get permissionDenied => 'Seerr отказа това действие: акаунтът ви вече няма необходимото разрешение';
+	@override String get permissionRevoked => 'Вече нямате разрешение да заявявате това';
 }
 
 // Path: services
@@ -2054,6 +2387,7 @@ class _Translations$services$bg extends Translations$services$en {
 	// Translations
 	@override String get title => 'Услуги';
 	@override String get hubSubtitle => 'Синхронизирай прогреса на гледане и заявявай нови заглавия.';
+	@override String get integrations => 'Интеграции';
 	@override String get notConnected => 'Няма връзка';
 	@override String connectedAs({required Object username}) => 'Свързан като @${username}';
 	@override String get scrobble => 'Проследявай прогреса автоматично';
@@ -2062,6 +2396,7 @@ class _Translations$services$bg extends Translations$services$en {
 	@override String disconnectConfirmBody({required Object service}) => 'Plezy ще спре да обновява ${service}. Можете да се свържете отново по всяко време.';
 	@override String connectFailed({required Object service}) => 'Неуспешно свързване с ${service}. Опитайте отново.';
 	@override late final _Translations$services$names$bg names = _Translations$services$names$bg._(_root);
+	@override late final _Translations$services$simklReconnect$bg simklReconnect = _Translations$services$simklReconnect$bg._(_root);
 	@override late final _Translations$services$deviceCode$bg deviceCode = _Translations$services$deviceCode$bg._(_root);
 	@override late final _Translations$services$oauthProxy$bg oauthProxy = _Translations$services$oauthProxy$bg._(_root);
 	@override late final _Translations$services$pendingAuth$bg pendingAuth = _Translations$services$pendingAuth$bg._(_root);
@@ -2105,6 +2440,7 @@ class _Translations$addServer$bg extends Translations$addServer$en {
 	@override String get borrowFromAnotherProfileSubtitle => 'Използвай връзка от друг профил. PIN-защитените профили изискват PIN.';
 	@override String get invalidCredentials => 'Невалидно потребителско име или парола';
 	@override String get authResponseNotJson => 'Отговорът при удостоверяване не беше валиден JSON';
+	@override String get authResponseIncomplete => 'Отговорът за вход от сървъра беше непълен';
 	@override String get quickConnectRejected => 'Quick Connect беше отхвърлен от сървъра';
 	@override String get quickConnectNotJson => 'Отговорът на Quick Connect не беше валиден JSON';
 	@override String get quickConnectMissingFields => 'В отговора на Quick Connect липсва код или таен ключ';
@@ -2121,6 +2457,38 @@ class _Translations$addServer$bg extends Translations$addServer$en {
 	@override String redirectDifferentHost({required Object product}) => 'Сървърът пренасочи към друг хост. Въведете директно крайния URL на ${product}.';
 	@override String get redirectInsecure => 'Сървърът пренасочи от HTTPS към незащитен URL';
 	@override String redirectUnsupportedEnterFinal({required Object product}) => 'Сървърът пренасочи към неподдържан URL. Въведете директно крайния URL на ${product}.';
+}
+
+// Path: appIcon.names
+class _Translations$appIcon$names$bg extends Translations$appIcon$names$en {
+	_Translations$appIcon$names$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get midnight => 'Полунощ';
+	@override String get ember => 'Жарава';
+	@override String get paper => 'Хартия';
+	@override String get oled => 'OLED';
+	@override String get line => 'Линия';
+	@override String get ocean => 'Океан';
+	@override String get ultraviolet => 'Ултравиолет';
+	@override String get matcha => 'Матча';
+	@override String get sunset => 'Залез';
+	@override String get gold => 'Злато';
+	@override String get titanium => 'Титан';
+	@override String get glass => 'Стъкло';
+	@override String get crt => 'CRT';
+	@override String get vhs => 'VHS';
+	@override String get synthwave => 'Synthwave';
+	@override String get pixel => 'Пиксел';
+	@override String get neon => 'Неон';
+	@override String get sticker => 'Стикер';
+	@override String get ticket => 'Билет';
+	@override String get pop => 'Поп';
+	@override String get strata => 'Пластове';
+	@override String get facet => 'Фасета';
+	@override String get tilde => 'Тилда';
 }
 
 // Path: common.ratingSource
@@ -2141,6 +2509,75 @@ class _Translations$common$ratingSource$bg extends Translations$common$ratingSou
 	@override String get trakt => 'Trakt';
 	@override String get rottenTomatoesCritic => 'Критиците на Rotten Tomatoes';
 	@override String get rottenTomatoesAudience => 'Публиката на Rotten Tomatoes';
+	@override String get metacritic => 'Metacritic';
+	@override String get letterboxd => 'Letterboxd';
+}
+
+// Path: common.mediaKind
+class _Translations$common$mediaKind$bg extends Translations$common$mediaKind$en {
+	_Translations$common$mediaKind$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get movie => 'Филм';
+	@override String get show => 'Сериал';
+	@override String get season => 'Сезон';
+	@override String get episode => 'Епизод';
+	@override String get artist => 'Изпълнител';
+	@override String get album => 'Албум';
+	@override String get track => 'Песен';
+	@override String get collection => 'Колекция';
+	@override String get playlist => 'Плейлист';
+	@override String get clip => 'Клип';
+	@override String get photo => 'Снимка';
+	@override String get folder => 'Папка';
+}
+
+// Path: supporter.errors
+class _Translations$supporter$errors$bg extends Translations$supporter$errors$en {
+	_Translations$supporter$errors$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get storeUnavailable => 'Покупките не са налични. Проверете дали сте влезли в магазина и дали покупките са разрешени на това устройство.';
+	@override String get productNotFound => 'Пакетът с теми и икони в момента не е наличен във вашия магазин.';
+	@override String get productQueryFailed => 'Цената не можа да бъде заредена. Проверете връзката си и опитайте отново.';
+	@override String get purchaseFailed => 'Покупката не беше осъществена. Опитайте отново.';
+	@override String get restoreFailed => 'Няма връзка с магазина и покупката ви не можа да бъде възстановена. Опитайте отново.';
+	@override String get nothingToRestore => 'Не е намерена покупка на пакета с теми и икони за този акаунт в магазина.';
+}
+
+// Path: themeEditor.slots
+class _Translations$themeEditor$slots$bg extends Translations$themeEditor$slots$en {
+	_Translations$themeEditor$slots$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get bg => 'Фон';
+	@override String get surface => 'Повърхност';
+	@override String get outline => 'Контур';
+	@override String get text => 'Текст';
+	@override String get textMuted => 'Вторичен текст';
+	@override String get accent => 'Акцент';
+}
+
+// Path: themeEditor.contrast
+class _Translations$themeEditor$contrast$bg extends Translations$themeEditor$contrast$en {
+	_Translations$themeEditor$contrast$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get textOnBg => 'Текст върху фона';
+	@override String get textOnSurface => 'Текст върху повърхността';
+	@override String get textMutedOnBg => 'Вторичен текст върху фона';
+	@override String get textMutedOnSurface => 'Вторичен текст върху повърхността';
+	@override String get accentOnBg => 'Акцент върху фона';
+	@override String get accentOnSurface => 'Акцент върху повърхността';
+	@override String get labelOnAccent => 'Надпис на бутон върху акцента';
 }
 
 // Path: hotkeys.actions
@@ -2190,7 +2627,105 @@ class _Translations$videoControls$pipErrors$bg extends Translations$videoControl
 	@override String get notSupported => 'Устройството не поддържа режим картина в картината';
 	@override String get voSwitchFailed => 'Неуспешна смяна на видео изхода за режим картина в картината';
 	@override String get failed => 'Режимът картина в картината не успя да стартира';
+	@override String get prepareFailed => 'Режимът картина в картината не можа да бъде подготвен';
 	@override String unknown({required Object error}) => 'Възникна грешка: ${error}';
+}
+
+// Path: accountPreferences.groups
+class _Translations$accountPreferences$groups$bg extends Translations$accountPreferences$groups$en {
+	_Translations$accountPreferences$groups$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get audioAndSubtitles => 'Аудио и субтитри';
+	@override String get libraryDisplay => 'Библиотека';
+	@override String get personalMedia => 'Лична медия';
+}
+
+// Path: accountPreferences.subtitleModes
+class _Translations$accountPreferences$subtitleModes$bg extends Translations$accountPreferences$subtitleModes$en {
+	_Translations$accountPreferences$subtitleModes$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get none => 'Ръчно избрани';
+	@override String get noneDescription => 'Никога не включвай субтитри автоматично.';
+	@override String get defaultMode => 'Следвай флаговете на пътечката';
+	@override String get defaultModeDescription => 'Използвай флаговете по подразбиране и принудителните, съхранени на всяка пътечка със субтитри.';
+	@override String get always => 'Винаги включени';
+	@override String get alwaysDescription => 'Включвай пътечка със субтитри на предпочитания език, когато има такава.';
+	@override String get onlyForced => 'Само принудителни субтитри';
+	@override String get onlyForcedDescription => 'Зареждай само пътечките, маркирани като принудителни.';
+	@override String get smart => 'Показване при чуждоезично аудио';
+	@override String get smartDescription => 'Включвай субтитри само когато аудиото е на друг език.';
+}
+
+// Path: accountPreferences.subtitleAccessibilityOptions
+class _Translations$accountPreferences$subtitleAccessibilityOptions$bg extends Translations$accountPreferences$subtitleAccessibilityOptions$en {
+	_Translations$accountPreferences$subtitleAccessibilityOptions$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get preferNonSdh => 'Предпочитай субтитри без SDH';
+	@override String get preferSdh => 'Предпочитай SDH субтитри';
+	@override String get onlySdh => 'Само SDH субтитри';
+	@override String get onlyNonSdh => 'Само субтитри без SDH';
+}
+
+// Path: accountPreferences.forcedSubtitleOptions
+class _Translations$accountPreferences$forcedSubtitleOptions$bg extends Translations$accountPreferences$forcedSubtitleOptions$en {
+	_Translations$accountPreferences$forcedSubtitleOptions$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get preferNonForced => 'Предпочитай субтитри без принудителни';
+	@override String get preferForced => 'Предпочитай принудителни субтитри';
+	@override String get onlyForced => 'Само принудителни субтитри';
+	@override String get onlyNonForced => 'Само субтитри без принудителни';
+}
+
+// Path: accountPreferences.watchedIndicatorOptions
+class _Translations$accountPreferences$watchedIndicatorOptions$bg extends Translations$accountPreferences$watchedIndicatorOptions$en {
+	_Translations$accountPreferences$watchedIndicatorOptions$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get none => 'Никога';
+	@override String get moviesAndShows => 'Филми и ТВ сериали';
+	@override String get movies => 'Само филми';
+	@override String get shows => 'Само ТВ сериали';
+}
+
+// Path: accountPreferences.mediaReviewsOptions
+class _Translations$accountPreferences$mediaReviewsOptions$bg extends Translations$accountPreferences$mediaReviewsOptions$en {
+	_Translations$accountPreferences$mediaReviewsOptions$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get usersAndCritics => 'Потребители и критици';
+	@override String get usersOnly => 'Само потребители';
+	@override String get criticsOnly => 'Само критици';
+	@override String get nobody => 'Скрити';
+}
+
+// Path: discover.person
+class _Translations$discover$person$bg extends Translations$discover$person$en {
+	_Translations$discover$person$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get born => 'Дата на раждане';
+	@override String get died => 'Дата на смърт';
+	@override String get birthplace => 'Място на раждане';
+	@override String dateWithAge({required Object date, required Object age}) => '${date} (на ${age} г.)';
+	@override String dateWithAgeAtDeath({required Object date, required Object age}) => '${date} (на ${age} г.)';
 }
 
 // Path: libraries.tabs
@@ -2239,6 +2774,7 @@ class _Translations$libraries$filterCategories$bg extends Translations$libraries
 	@override String get unwatched => 'Негледани';
 	@override String get unplayed => 'Непускани';
 	@override String get favorites => 'Любими';
+	@override String get filePath => 'Път до файла';
 }
 
 // Path: libraries.sortLabels
@@ -2268,6 +2804,44 @@ class _Translations$libraries$sortLabels$bg extends Translations$libraries$sortL
 	@override String get dateShared => 'Дата на споделяне';
 	@override String get latestEpisodeAirDate => 'Дата на излъчване на последния епизод';
 	@override String get lastEpisodeDateAdded => 'Дата на добавяне на последния епизод';
+	@override String get dateDownloaded => 'Дата на изтегляне';
+	@override String get size => 'Размер';
+	@override String get library => 'Библиотека';
+}
+
+// Path: libraries.advancedFilters
+class _Translations$libraries$advancedFilters$bg extends Translations$libraries$advancedFilters$en {
+	_Translations$libraries$advancedFilters$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get include => 'Включи';
+	@override String get exclude => 'Изключи';
+	@override String get any => 'Без значение';
+	@override String get yes => 'Да';
+	@override String get no => 'Не';
+	@override String not({required Object value}) => 'Без ${value}';
+	@override String valueCount({required Object count}) => '${count} избрани';
+	@override String valueCountExcluded({required Object count}) => '${count} изключени';
+	@override String get searchValues => 'Търсене на стойности';
+	@override String get noValues => 'Няма стойности';
+	@override String get matchContains => 'Съдържа';
+	@override String get matchNotContains => 'Не съдържа';
+	@override String get matchIs => 'Е';
+	@override String get matchIsNot => 'Не е';
+	@override String get matchBeginsWith => 'Започва с';
+	@override String get matchEndsWith => 'Завършва на';
+	@override String get textHint => 'Въведете текст за съвпадение';
+	@override String get from => 'От';
+	@override String get to => 'До';
+	@override String range({required Object from, required Object to}) => '${from} – ${to}';
+	@override String atLeast({required Object value}) => '${value} и повече';
+	@override String atMost({required Object value}) => 'До ${value}';
+	@override String dateLastDays({required Object count}) => 'Последните ${count} дни';
+	@override String get dateLastYear => 'Последната година';
+	@override String dateOlderThanDays({required Object count}) => 'Преди повече от ${count} дни';
+	@override String get dateOlderThanYear => 'Преди повече от година';
 }
 
 // Path: explore.rows
@@ -2419,6 +2993,7 @@ class _Translations$explore$creditRole$bg extends Translations$explore$creditRol
 	final TranslationsBg _root; // ignore: unused_field
 
 	// Translations
+	@override String get actor => 'Актьор';
 	@override String get director => 'Режисьор';
 	@override String get writer => 'Сценарист';
 	@override String get producer => 'Продуцент';
@@ -2470,6 +3045,8 @@ class _Translations$explore$detail$bg extends Translations$explore$detail$en {
 	@override String get watchOn => 'Гледай в';
 	@override String get watchTrailer => 'Гледай трейлъра';
 	@override String openOn({required Object site}) => 'Отвори в ${site}';
+	@override String get trailerUnavailable => 'Трейлърът не можа да се отвори на това устройство';
+	@override String get linkUnavailable => 'Връзката не можа да се отвори на това устройство';
 	@override String get crew => 'Екип';
 	@override String get ratings => 'Оценки';
 	@override String get schedule => 'Програма';
@@ -2485,6 +3062,23 @@ class _Translations$explore$detail$bg extends Translations$explore$detail$en {
 	@override String get background => 'Фон';
 }
 
+// Path: liveTv.recordSettings
+class _Translations$liveTv$recordSettings$bg extends Translations$liveTv$recordSettings$en {
+	_Translations$liveTv$recordSettings$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get startEarly => 'Започване по-рано (секунди)';
+	@override String get endLate => 'Приключване по-късно (секунди)';
+	@override String get newOnly => 'Само нови епизоди';
+	@override String get anyChannel => 'Записване от всеки канал';
+	@override String get anyTime => 'Записване по всяко време';
+	@override String get skipInLibrary => 'Пропускане на епизоди, които вече са в библиотеката';
+	@override String get keepUpTo => 'Епизоди за запазване';
+	@override String get keepUpToHint => '0 запазва всички епизоди';
+}
+
 // Path: music.discography
 class _Translations$music$discography$bg extends Translations$music$discography$en {
 	_Translations$music$discography$bg._(TranslationsBg root) : this._root = root, super.internal(root);
@@ -2495,6 +3089,77 @@ class _Translations$music$discography$bg extends Translations$music$discography$
 	@override String get singlesAndEps => 'Сингли и EP';
 	@override String get live => 'Концертни';
 	@override String get compilations => 'Компилации';
+}
+
+// Path: watchTogether.notices
+class _Translations$watchTogether$notices$bg extends Translations$watchTogether$notices$en {
+	_Translations$watchTogether$notices$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String pressedPlay({required Object name}) => '${name} пусна възпроизвеждането';
+	@override String get playbackStarted => 'Възпроизвеждането започна';
+	@override String paused({required Object name}) => '${name} постави на пауза';
+	@override String get playbackPaused => 'Възпроизвеждането е на пауза';
+	@override String jumpedTo({required Object name, required Object position}) => '${name} превъртя до ${position}';
+	@override String roomJumpedTo({required Object position}) => 'Превъртяно до ${position}';
+	@override String changedSpeed({required Object name, required Object speed}) => '${name} промени скоростта на ${speed}';
+	@override String speedChanged({required Object speed}) => 'Скоростта е зададена на ${speed}';
+	@override String startedMedia({required Object name, required Object title}) => '${name} пусна ${title}';
+	@override String mediaStarted({required Object title}) => 'Сега се възпроизвежда: ${title}';
+	@override String stoppedMedia({required Object name}) => '${name} спря видеото';
+	@override String get mediaStopped => 'Видеото спря';
+	@override String waitingFor({required Object name}) => 'Изчакване на ${name}...';
+	@override String get waitingForSomeone => 'Изчакване някой да навакса...';
+	@override String get finished => 'Завършено';
+	@override String hostChangedTo({required Object name}) => '${name} вече е организатор';
+	@override String get youAreNowHost => 'Вече сте организаторът';
+	@override String joined({required Object name}) => '${name} се присъедини';
+	@override String left({required Object name}) => '${name} напусна';
+	@override String get controlRefused => 'Само организаторът може да управлява възпроизвеждането';
+	@override String get searchFailed => 'Видеото на стаята не можа да бъде потърсено в някои сървъри';
+	@override String get playBlocked => 'Натиснете „Пусни“, за да започнете';
+	@override String get shareFailed => 'Това видео не можа да бъде споделено със стаята';
+	@override String get downloadNotShared => 'Изтеглянията не се споделят със стаята, докато сървърът им е офлайн';
+	@override String get openFailed => 'Видеото на стаята не можа да бъде отворено';
+}
+
+// Path: watchTogether.ended
+class _Translations$watchTogether$ended$bg extends Translations$watchTogether$ended$en {
+	_Translations$watchTogether$ended$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get ended => 'Организаторът закри стаята';
+	@override String get kicked => 'Бяхте премахнати от стаята';
+	@override String get expired => 'Срокът на стаята изтече';
+	@override String get replaced => 'Присъединихте се към тази стая от друго устройство';
+	@override String get lost => 'Връзката със стаята беше загубена';
+}
+
+// Path: watchTogether.errors
+class _Translations$watchTogether$errors$bg extends Translations$watchTogether$errors$en {
+	_Translations$watchTogether$errors$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get invalidCode => 'Това не е код на стая. Кодовете се състоят от 6 букви и цифри, без 0, 1, I, L или O.';
+	@override String get roomNotFound => 'Няма стая с този код. Може вече да е закрита.';
+	@override String get roomFull => 'Тази стая е пълна.';
+	@override String get roomLocked => 'Организаторът е заключил тази стая.';
+	@override String get relayFull => 'Услугата „Гледане заедно“ в момента е претоварена. Опитайте отново по-късно.';
+	@override String get unreachable => 'Релейният сървър за „Гледане заедно“ не е достъпен. Проверете връзката си.';
+	@override String get rateLimited => 'Твърде много опити. Изчакайте малко и опитайте отново.';
+	@override String get clientBlocked => 'Тази версия на Plezy не може да използва релейния сървър. Актуализирайте приложението.';
+	@override String get forbidden => 'Само организаторът може да направи това.';
+	@override String get notInRoom => 'Не сте в стая.';
+	@override String get alreadyInRoom => 'Вече сте в стая.';
+	@override String get resumeFailed => 'Повторното присъединяване към стаята е неуспешно.';
+	@override String get unsupported => 'Релейният сървър не поддържа това.';
+	@override String get generic => 'Нещо се обърка. Опитайте отново.';
 }
 
 // Path: downloads.backgroundWarning
@@ -2532,6 +3197,17 @@ class _Translations$downloads$backgroundWarning$bg extends Translations$download
 	@override String get linkUnavailable => 'dontkillmyapp.com не можа да се отвори на това устройство';
 }
 
+// Path: downloads.groupings
+class _Translations$downloads$groupings$bg extends Translations$downloads$groupings$en {
+	_Translations$downloads$groupings$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get library => 'Библиотека';
+	@override String get collections => 'Колекции';
+}
+
 // Path: companionRemote.session
 class _Translations$companionRemote$session$bg extends Translations$companionRemote$session$en {
 	_Translations$companionRemote$session$bg._(TranslationsBg root) : this._root = root, super.internal(root);
@@ -2550,6 +3226,7 @@ class _Translations$companionRemote$session$bg extends Translations$companionRem
 	@override String get startServer => 'Стартирай сървър';
 	@override String get stopServer => 'Спри сървър';
 	@override String get minimize => 'Минимизирай';
+	@override String get manualAddressHint => 'Ръчен адрес за връзка:';
 }
 
 // Path: companionRemote.pairing
@@ -2643,6 +3320,17 @@ class _Translations$services$names$bg extends Translations$services$names$en {
 	@override String get mdblist => 'MDBList';
 }
 
+// Path: services.simklReconnect
+class _Translations$services$simklReconnect$bg extends Translations$services$simklReconnect$en {
+	_Translations$services$simklReconnect$bg._(TranslationsBg root) : this._root = root, super.internal(root);
+
+	final TranslationsBg _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => 'Свържи отново Simkl';
+	@override String get subtitle => 'Simkl спира поддръжката на метода за вход, който използва тази връзка. Повторното свързване отваря simkl.com, за да одобрите Plezy — Plezy никога не вижда паролата ви. Историята ви на гледане остава в Simkl.';
+}
+
 // Path: services.deviceCode
 class _Translations$services$deviceCode$bg extends Translations$services$deviceCode$en {
 	_Translations$services$deviceCode$bg._(TranslationsBg root) : this._root = root, super.internal(root);
@@ -2711,6 +3399,37 @@ extension on TranslationsBg {
 	dynamic _flatMapFunction(String path) {
 		return switch (path) {
 			'app.title' => 'Plezy',
+			'appIcon.title' => 'Икона на приложението',
+			'appIcon.defaultIcon' => 'По подразбиране',
+			'appIcon.current' => 'Текуща икона',
+			'appIcon.locked' => 'Част от пакета с теми и икони',
+			'appIcon.lockedHint' => 'Алтернативните икони са част от пакета с теми и икони.',
+			'appIcon.changeFailed' => 'Иконата на приложението не можа да бъде сменена',
+			'appIcon.launcherHint' => 'Новата икона ще се появи на началния ви екран, след като излезете от Plezy.',
+			'appIcon.tvLauncherHint' => 'Новият банер ще се появи, след като излезете от Plezy. Android TV може да продължи да показва стария, докато телевизорът не бъде рестартиран.',
+			'appIcon.names.midnight' => 'Полунощ',
+			'appIcon.names.ember' => 'Жарава',
+			'appIcon.names.paper' => 'Хартия',
+			'appIcon.names.oled' => 'OLED',
+			'appIcon.names.line' => 'Линия',
+			'appIcon.names.ocean' => 'Океан',
+			'appIcon.names.ultraviolet' => 'Ултравиолет',
+			'appIcon.names.matcha' => 'Матча',
+			'appIcon.names.sunset' => 'Залез',
+			'appIcon.names.gold' => 'Злато',
+			'appIcon.names.titanium' => 'Титан',
+			'appIcon.names.glass' => 'Стъкло',
+			'appIcon.names.crt' => 'CRT',
+			'appIcon.names.vhs' => 'VHS',
+			'appIcon.names.synthwave' => 'Synthwave',
+			'appIcon.names.pixel' => 'Пиксел',
+			'appIcon.names.neon' => 'Неон',
+			'appIcon.names.sticker' => 'Стикер',
+			'appIcon.names.ticket' => 'Билет',
+			'appIcon.names.pop' => 'Поп',
+			'appIcon.names.strata' => 'Пластове',
+			'appIcon.names.facet' => 'Фасета',
+			'appIcon.names.tilde' => 'Тилда',
 			'auth.signInWithPlex' => 'Вход с Plex',
 			'auth.showQRCode' => 'Покажи QR код',
 			'auth.authenticate' => 'Удостовери се',
@@ -2720,6 +3439,7 @@ extension on TranslationsBg {
 			'auth.useBrowser' => 'Използвай браузър',
 			'auth.or' => 'или',
 			'auth.connectToMediaBrowser' => ({required Object product}) => 'Свържи се с ${product}',
+			'auth.quickConnect' => 'Quick Connect',
 			'auth.useQuickConnect' => 'Използвай Quick Connect',
 			'auth.quickConnectInstructions' => 'Отворете Quick Connect в Jellyfin и въведете този код.',
 			'auth.quickConnectWaiting' => 'Изчакване на одобрение…',
@@ -2759,6 +3479,7 @@ extension on TranslationsBg {
 			'common.mute' => 'Заглуши',
 			'common.ok' => 'OK',
 			'common.off' => 'Изкл.',
+			'common.options' => 'Опции',
 			'common.seasonNumber' => ({required Object number}) => 'Сезон ${number}',
 			'common.episodeNumberTitle' => ({required Object number, required Object title}) => 'Епизод ${number} - ${title}',
 			'common.chapterNumber' => ({required Object number}) => 'Глава ${number}',
@@ -2783,9 +3504,23 @@ extension on TranslationsBg {
 			'common.ratingSource.trakt' => 'Trakt',
 			'common.ratingSource.rottenTomatoesCritic' => 'Критиците на Rotten Tomatoes',
 			'common.ratingSource.rottenTomatoesAudience' => 'Публиката на Rotten Tomatoes',
+			'common.ratingSource.metacritic' => 'Metacritic',
+			'common.ratingSource.letterboxd' => 'Letterboxd',
 			'common.notAvailable' => 'Н/Д',
 			'common.url' => 'URL',
 			'common.letterKeys' => 'АБВ',
+			'common.mediaKind.movie' => 'Филм',
+			'common.mediaKind.show' => 'Сериал',
+			'common.mediaKind.season' => 'Сезон',
+			'common.mediaKind.episode' => 'Епизод',
+			'common.mediaKind.artist' => 'Изпълнител',
+			'common.mediaKind.album' => 'Албум',
+			'common.mediaKind.track' => 'Песен',
+			'common.mediaKind.collection' => 'Колекция',
+			'common.mediaKind.playlist' => 'Плейлист',
+			'common.mediaKind.clip' => 'Клип',
+			'common.mediaKind.photo' => 'Снимка',
+			'common.mediaKind.folder' => 'Папка',
 			'screens.licenses' => 'Лицензи',
 			'screens.switchProfile' => 'Смяна на профил',
 			'screens.subtitleStyling' => 'Стил на субтитрите',
@@ -2798,6 +3533,29 @@ extension on TranslationsBg {
 			'update.viewRelease' => 'Виж версията',
 			'update.latestVersion' => 'Използвате най-новата версия',
 			'update.checkFailed' => 'Неуспешна проверка за актуализации',
+			'supporter.title' => 'Пакет с теми и икони',
+			'supporter.intro' => 'Незадължителна еднократна покупка, която добавя козметични екстри:',
+			'supporter.presetThemes' => 'Готови теми',
+			'supporter.presetThemesDescription' => 'Жарава, Ледник, Гора, Слива и Хартия',
+			'supporter.customTheme' => 'Персонализирана тема',
+			'supporter.customThemeDescription' => 'Изберете всеки цвят сами',
+			'supporter.appIcons' => 'Икони на приложението',
+			'supporter.appIconsDescription' => 'Изберете алтернативна икона на Plezy',
+			'supporter.buy' => ({required Object price}) => 'Купи за ${price}',
+			'supporter.loadingPrice' => 'Зареждане на цената...',
+			'supporter.restore' => 'Възстанови покупките',
+			'supporter.pending' => 'Покупката ви очаква плащане или одобрение. Екстрите ще се отключат веднага щом магазинът я обработи.',
+			'supporter.thankYouTitle' => 'Благодарим ви за покупката',
+			'supporter.thankYouBody' => 'Пакетът с теми и икони е отключен.',
+			'supporter.tileSubtitle' => 'Отключете теми и икони на приложението с еднократна покупка',
+			'supporter.tileSubtitleThemesOnly' => 'Отключете теми с еднократна покупка',
+			'supporter.tileUnlocked' => 'Отключен — благодарим ви за покупката',
+			'supporter.errors.storeUnavailable' => 'Покупките не са налични. Проверете дали сте влезли в магазина и дали покупките са разрешени на това устройство.',
+			'supporter.errors.productNotFound' => 'Пакетът с теми и икони в момента не е наличен във вашия магазин.',
+			'supporter.errors.productQueryFailed' => 'Цената не можа да бъде заредена. Проверете връзката си и опитайте отново.',
+			'supporter.errors.purchaseFailed' => 'Покупката не беше осъществена. Опитайте отново.',
+			'supporter.errors.restoreFailed' => 'Няма връзка с магазина и покупката ви не можа да бъде възстановена. Опитайте отново.',
+			'supporter.errors.nothingToRestore' => 'Не е намерена покупка на пакета с теми и икони за този акаунт в магазина.',
 			'settings.title' => 'Настройки',
 			'settings.supportDeveloper' => 'Подкрепи Plezy',
 			'settings.supportDeveloperDescription' => 'Дарение чрез Liberapay за финансиране на разработката',
@@ -2821,10 +3579,19 @@ extension on TranslationsBg {
 			'settings.lightTheme' => 'Светла',
 			'settings.darkTheme' => 'Тъмна',
 			'settings.oledTheme' => 'OLED',
+			'settings.emberTheme' => 'Жарава',
+			'settings.glacierTheme' => 'Ледник',
+			'settings.forestTheme' => 'Гора',
+			'settings.plumTheme' => 'Слива',
+			'settings.paperTheme' => 'Хартия',
 			'settings.libraryDensity' => 'Плътност на библиотеката',
 			'settings.displayScale' => 'Мащаб на дисплея',
 			'settings.compact' => 'Компактна',
 			'settings.comfortable' => 'Удобна',
+			'settings.gridSpacing' => 'Разстояние на мрежата',
+			'settings.gridSpacingTight' => 'Плътно',
+			'settings.gridSpacingNormal' => 'Нормално',
+			'settings.gridSpacingSpacious' => 'Просторно',
 			'settings.tvCornerSpotlightBackdrop' => 'Фон с акцент в ъгъла',
 			'settings.tvCornerSpotlightBackdropDescription' => 'Показвай акцентното изображение в горния десен ъгъл, вместо на целия екран',
 			'settings.viewMode' => 'Режим на изглед',
@@ -2847,6 +3614,8 @@ extension on TranslationsBg {
 			'settings.alwaysKeepSidebarOpenDescription' => 'Страничната лента остава разгъната и зоната със съдържание се наглася да пасне',
 			'settings.showUnwatchedCount' => 'Показвай броя негледани',
 			'settings.showUnwatchedCountDescription' => 'Показвай броя негледани епизоди при сериали и сезони',
+			'settings.showWatchedIndicators' => 'Показвай индикатори за гледано',
+			'settings.showWatchedIndicatorsDescription' => 'Показвай отметка върху гледани филми, сериали и епизоди',
 			'settings.showEpisodeNumberOnCards' => 'Показвай номера на епизода върху картите',
 			'settings.showEpisodeNumberOnCardsDescription' => 'Показвай сезон и номер на епизод върху картите на епизодите',
 			'settings.showSeasonPostersOnTabs' => 'Показвай постери на сезоните в табовете',
@@ -2868,16 +3637,19 @@ extension on TranslationsBg {
 			'settings.mpv' => 'mpv',
 			'settings.hardwareDecoding' => 'Хардуерно декодиране',
 			'settings.hardwareDecodingDescription' => 'Използвай хардуерно ускорение, когато е налично',
-			'settings.bufferSize' => 'Размер на буфера',
-			'settings.bufferSizeMB' => ({required Object size}) => '${size} MB',
-			'settings.bufferSizeAuto' => 'Автоматично (препоръчително)',
-			'settings.bufferSizeWarning' => ({required Object heap, required Object size}) => 'Налична памет: ${heap} MB. Буфер от ${size} MB може да повлияе на възпроизвеждането.',
 			'settings.playbackBuffer' => 'Буфер за възпроизвеждане',
 			'settings.playbackBufferAuto' => 'Автоматично (препоръчително)',
 			'settings.playbackBufferLarge' => 'Голям',
 			'settings.playbackBufferExtraLarge' => 'Изключително голям',
 			'settings.playbackBufferDescription' => 'Буферира повече при нестабилни връзки. Също ограничен от размера на буфера.',
 			'settings.defaultQualityTitle' => 'Качество по подразбиране',
+			'settings.cellularQualityTitle' => 'Качество по подразбиране при мобилни данни',
+			'settings.cellularQualitySameAsDefault' => 'Същото като качеството по подразбиране',
+			'settings.directPlayCoveredQuality' => 'Пускай по-малките видеа в оригинално качество',
+			'settings.directPlayCoveredQualityDescription' => 'Възпроизвеждай директно видеата, които вече са в рамките на лимита за качество, вместо да ги транскодираш',
+			'settings.videoCodecs' => 'Видео кодеци',
+			'settings.videoCodecsDescription' => 'Сървърът транскодира кодеците без отметка',
+			'settings.videoCodecsAlwaysAccepted' => 'Винаги се приема',
 			'settings.musicQualityTitle' => 'Качество на музиката',
 			'settings.subtitleStyling' => 'Стил на субтитрите',
 			'settings.subtitleStylingDescription' => 'Настройване на вида на субтитрите',
@@ -2889,8 +3661,11 @@ extension on TranslationsBg {
 			'settings.minutesUnit' => ({required Object minutes}) => '${minutes} минути',
 			'settings.rememberTrackSelections' => 'Запомняй избора на аудио и субтитри за всеки сериал или филм',
 			'settings.rememberTrackSelectionsDescription' => 'Запомняй избора на аудиопътечка и субтитри за всяко заглавие',
+			'settings.rememberTrackSelectionsBackendRule' => 'Plex записва всеки избор на сървъра за всеки файл; Jellyfin също включва „Запомняне на изборите“ за акаунта; Emby не се поддържа',
 			'settings.followServerTrackSelections' => 'Използвай избора на пътечки от сървъра за всеки епизод',
 			'settings.followServerTrackSelectionsDescription' => 'При смяна на епизода прилагай избраните на сървъра аудио и субтитри, вместо да се пренася текущият избор',
+			'settings.resumeMusicOnLaunch' => 'Запомняне на музикалната сесия',
+			'settings.resumeMusicOnLaunchDescription' => 'При стартиране на приложението отваряй последната песен на пауза от мястото, докъдето е стигнала',
 			'settings.showChapterMarkersOnTimeline' => 'Показвай маркери на глави върху времевата линия',
 			'settings.showChapterMarkersOnTimelineDescription' => 'Разделяй времевата линия на сегменти по границите на главите',
 			'settings.specialsOrdering' => 'Специални епизоди в реда на епизодите',
@@ -2906,7 +3681,7 @@ extension on TranslationsBg {
 			'settings.videoPlayerNavigation' => 'Навигация във видео плейъра',
 			'settings.videoPlayerNavigationDescription' => 'Използвай стрелките за навигация в контролите на видео плейъра',
 			'settings.watchTogetherRelay' => 'Релеен сървър за гледане заедно',
-			'settings.watchTogetherRelayDescription' => 'Задай собствен релеен сървър. Всички трябва да използват един и същ сървър.',
+			'settings.watchTogetherRelayDescription' => 'Публичните релейни сървъри на Open Watch Party, освен ако не зададете свой',
 			'settings.watchTogetherRelayHint' => 'https://my-relay.example.com',
 			'settings.watchTogetherRelayInvalid' => 'Въведете валиден основен HTTP или HTTPS URL адрес на релейния сървър.',
 			'settings.crashReporting' => 'Докладване на сривове',
@@ -2932,6 +3707,7 @@ extension on TranslationsBg {
 			'settings.importSettingsInvalidFile' => 'Този файл не е валиден експорт на настройки от Plezy',
 			'settings.importSettingsNoUser' => 'Влезте, преди да импортирате настройки',
 			'settings.shortcutsReset' => 'Клавишните комбинации са нулирани до подразбиране',
+			'settings.resetShortcutsConfirm' => 'Това ще замени персонализираните ви клавишни комбинации с тези по подразбиране. Искате ли да продължите?',
 			'settings.about' => 'Относно',
 			'settings.aboutDescription' => 'Информация за приложението и лицензи',
 			'settings.updates' => 'Актуализации',
@@ -2944,11 +3720,24 @@ extension on TranslationsBg {
 			'settings.shortcutAlreadyAssigned' => ({required Object action}) => 'Клавишната комбинация вече е назначена за ${action}',
 			'settings.shortcutUpdated' => ({required Object action}) => 'Клавишната комбинация е обновена за ${action}',
 			'settings.saveFailed' => 'Промените не можаха да бъдат запазени. Опитайте отново.',
-			'settings.autoSkip' => 'Автоматично прескачане',
-			'settings.autoSkipIntro' => 'Автоматично прескачане на интро',
-			'settings.autoSkipIntroDescription' => 'Автоматично прескачай интро маркери след няколко секунди',
-			'settings.autoSkipCredits' => 'Автоматично прескачане на финални надписи',
-			'settings.autoSkipCreditsDescription' => 'Автоматично прескачай финалните надписи и пускай следващия епизод',
+			'settings.autoPlayAndSkip' => 'Автоматично пускане и прескачане',
+			'settings.autoPlayNextEpisode' => 'Автоматично пускане на следващия епизод',
+			'settings.autoPlayNextEpisodeDescription' => 'Пускай следващия епизод автоматично, когато текущият свърши',
+			'settings.shuffleStartsFromBeginning' => 'Разбъркано възпроизвеждане отначало',
+			'settings.shuffleStartsFromBeginningDescription' => 'При разбъркано възпроизвеждане започвай всеки епизод отначало, вместо да продължаваш',
+			'settings.playNextCountdown' => 'Отброяване до следващия епизод',
+			'settings.playNextCountdownImmediate' => 'Пусни веднага',
+			'settings.skipIntroMode' => 'Прескачане на интрото',
+			'settings.skipIntroModeOffDescription' => 'Пускай интротата нормално, без бутон за прескачане',
+			'settings.skipIntroModeButtonDescription' => 'Показвай бутон за прескачане, когато започне интро',
+			'settings.skipIntroModeAutoDescription' => 'Прескачай интротата автоматично след забавянето по-долу',
+			'settings.skipCreditsMode' => 'Прескачане на финалните надписи',
+			'settings.skipCreditsModeOffDescription' => 'Пускай финалните надписи нормално, без бутон за прескачане',
+			'settings.skipCreditsModeButtonDescription' => 'Показвай бутон за прескачане, когато започнат финалните надписи',
+			'settings.skipCreditsModeAutoDescription' => 'Прескачай финалните надписи автоматично и пускай следващия епизод',
+			'settings.skipMarkerModeOff' => 'Изключено',
+			'settings.skipMarkerModeButton' => 'Показвай бутон',
+			'settings.skipMarkerModeAuto' => 'Автоматично',
 			'settings.forceSkipMarkerFallback' => 'Принуди резервни маркери',
 			'settings.forceSkipMarkerFallbackDescription' => 'Използвай шаблони в заглавията на главите дори когато Plex има маркери',
 			'settings.autoSkipDelay' => 'Забавяне за автоматично прескачане',
@@ -2985,22 +3774,34 @@ extension on TranslationsBg {
 			'settings.manageLibrariesDescription' => 'Пренареждай и скривай библиотеки',
 			'settings.companionRemoteServer' => 'Сървър за дистанционно управление',
 			'settings.companionRemoteServerDescription' => 'Позволи на мобилни устройства във вашата мрежа да управляват това приложение',
+			'settings.companionRemoteServerStartFailed' => 'Сървърът за дистанционно управление не можа да бъде стартиран',
+			'settings.companionRemoteServerStopFailed' => 'Сървърът за дистанционно управление не можа да бъде спрян',
 			'settings.autoPip' => 'Автоматичен режим картина в картината',
 			'settings.autoPipDescription' => 'Автоматично включвай режима картина в картината при излизане от приложението по време на възпроизвеждане',
 			'settings.matchContentFrameRate' => 'Напасване към кадровата честота на съдържанието',
 			'settings.matchContentFrameRateDescription' => 'Напасни честотата на опресняване на дисплея към видео съдържанието',
+			'settings.matchContentResolution' => 'Съобразяване с разделителната способност на съдържанието',
+			'settings.matchContentResolutionDescription' => 'Превключва дисплея към собствената разделителна способност на видеото, за да се погрижи телевизорът за мащабирането. По време на възпроизвеждане менютата и субтитрите също се мащабират',
 			'settings.matchRefreshRate' => 'Напасване на честотата на опресняване',
 			'settings.matchRefreshRateDescription' => 'Напасни честотата на опресняване на дисплея при цял екран',
 			'settings.matchDynamicRange' => 'Напасване на динамичния диапазон',
 			'settings.matchDynamicRangeDescription' => 'Включи HDR за HDR съдържание, после върни към SDR',
 			'settings.displaySwitchDelay' => 'Забавяне при смяна на дисплея',
 			'settings.tunneledPlayback' => 'Тунелно възпроизвеждане',
-			'settings.tunneledPlaybackDescription' => 'Използвай видео тунелиране. Изключете, ако HDR възпроизвеждането показва черен екран.',
+			'settings.tunneledPlaybackDescription' => 'Използвай видео тунелиране. Изключете, ако HDR възпроизвеждането показва черен екран или движението прекъсва.',
 			'settings.audioPassthrough' => 'Директно предаване на аудио',
 			'settings.audioPassthroughDescription' => 'Изпращай Dolby/DTS звук към приемника или телевизора без прекодиране, за да запазиш съраунд звука. Изключи настройката, ако няма звук.',
-			'settings.audioPassthroughDescriptionAppleTv' => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. DTS и TrueHD продължават да се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.',
-			'settings.audioDownmix' => 'Смесване до стерео',
-			'settings.audioDownmixDescription' => 'Смесва съраунд звука до два канала за стерео тонколони или слушалки',
+			'settings.audioPassthroughDescriptionApple' => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. DTS и TrueHD продължават да се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.',
+			'settings.audioPassthroughDescriptionAppleSpatial' => 'Използвай вградения декодер на Apple за Dolby Digital Plus, включително Atmos. На iOS, iPadOS и tvOS 26 или по-нова версия TrueHD Atmos и DTS:X се възпроизвеждат като пространствено аудио. Останалите DTS и TrueHD пътечки се възпроизвеждат като многоканален PCM. Изключи настройката, ако няма звук.',
+			'settings.audioPassthroughOverriddenByNormalization' => 'Изключено, докато е включено нормализирането на силата на звука',
+			'settings.audioChannelLimit' => 'Аудио канали',
+			'settings.audioChannelLimitDescription' => 'Смесва декодираното аудио до по-малко канали за тонколони, слушалки или HDMI системи, които не могат да възпроизвеждат всички канали',
+			'settings.audioChannelLimitOriginal' => 'Оригинални',
+			'settings.audioChannelLimitOriginalDescription' => 'Възпроизвежда всички канали от пътечката',
+			'settings.audioChannelLimitSurround51' => 'До 5.1',
+			'settings.audioChannelLimitSurround51Description' => 'Смесва 7.1 до 5.1 за телевизори и приемници, които приемат само 5.1 PCM. Директното предаване не се засяга.',
+			'settings.audioChannelLimitStereo' => 'Стерео',
+			'settings.audioChannelLimitStereoDescription' => 'Смесва до два канала за стерео тонколони или слушалки. Изключва директното предаване.',
 			'settings.downmixCenterBoost' => 'Усилване на централния канал',
 			'settings.downmixCenterBoostValue' => ({required Object db}) => '${db} дБ',
 			'settings.downmixCenterBoostLabel' => 'Усилване (дБ)',
@@ -3008,7 +3809,7 @@ extension on TranslationsBg {
 			'settings.audioDownmixNormalize' => 'Нормализиране на звука при смесване',
 			'settings.audioDownmixNormalizeDescription' => 'Понижава микса, за да се предотврати клипинг. Изключете, за да запазите оригиналната сила на звука (възможни изкривявания при силни сцени).',
 			'settings.dvConversionMode' => 'Преобразуване на Dolby Vision',
-			'settings.dvConversionModeDescription' => 'Изберете как ExoPlayer обработва файлове с Dolby Vision Profile 7.',
+			'settings.dvConversionModeDescription' => 'Изберете как да се обработват файлове с Dolby Vision Profile 7.',
 			'settings.dvConversionAuto' => 'Автоматично',
 			'settings.dvConversionNative' => 'Директно / изключено',
 			'settings.dvConversionDv81' => 'P7 → P8.1',
@@ -3017,6 +3818,24 @@ extension on TranslationsBg {
 			'settings.dvConversionNativeDescription' => 'Принуждава директно възпроизвеждане на DV7 и изключва повторния опит за преобразуване',
 			'settings.dvConversionDv81Description' => 'Принуждава директно преобразуване на RPU към Dolby Vision Profile 8.1',
 			'settings.dvConversionHevcStripDescription' => 'Премахва слоевете Dolby Vision RPU/EL и подава обикновен HEVC поток',
+			'settings.disableDolbyVision' => 'Изключване на Dolby Vision',
+			'settings.disableDolbyVisionDescription' => 'Възпроизвежда слоя HDR10 или HLG на файла вместо Dolby Vision, когато има такъв',
+			'settings.hdrSdrConversion' => 'Преобразуване от HDR към SDR',
+			'settings.hdrSdrConversionDescription' => 'Изберете какво да преобразува HDR видеото, когато дисплеят не поддържа HDR.',
+			'settings.hdrSdrConversionAuto' => 'Автоматично',
+			'settings.hdrSdrConversionAutoDescription' => 'Устройство при Android 9 и по-нови, плейър при по-стари версии',
+			'settings.hdrSdrConversionDevice' => 'Устройство',
+			'settings.hdrSdrConversionDeviceDescription' => 'Видеохардуерът на устройството извършва преобразуването. Най-бързо, но цветовете зависят от устройството',
+			'settings.hdrSdrConversionPlayer' => 'Плейър',
+			'settings.hdrSdrConversionPlayerDescription' => 'Плейърът извършва преобразуването. Еднакви цветове, но 4K може да накъсва на слаби ТВ приставки',
+			'settings.deinterlace' => 'Деинтерлейсинг',
+			'settings.deinterlaceDescription' => 'Премахва гребеновидните артефакти от интерлейсирано видео (само за mpv плейъра)',
+			'settings.deinterlaceOff' => 'Изключено',
+			'settings.deinterlaceOffDescription' => 'Показва интерлейсираното видео така, както е декодирано',
+			'settings.deinterlaceVideo' => 'Видео',
+			'settings.deinterlaceVideoDescription' => 'Превръща всяко поле в пълен кадър. За видео, заснето за телевизия, като спорт, новини и концерти',
+			'settings.deinterlaceFilm' => 'Филм',
+			'settings.deinterlaceFilmDescription' => 'Възстановява оригиналните кадри на филми и анимация, преобразувани чрез телесине до 29,97 кадъра/с, което е често при NTSC DVD дисковете. Видео, заснето за телевизия, ще насича. Телевизията на живо използва „Видео“',
 			'settings.requireProfileSelectionOnOpen' => 'Питай за профил при отваряне на приложението',
 			'settings.requireProfileSelectionOnOpenDescription' => 'Показвай избор на профил всеки път при отваряне на приложението',
 			'settings.forceTvMode' => 'Принуди TV режим',
@@ -3034,30 +3853,90 @@ extension on TranslationsBg {
 			'settings.showExploreTabDescription' => 'Показва раздела „Открий“ със съдържание от Plex Discover и свързаните тракери',
 			'settings.liveTvDefaultFavorites' => 'По подразбиране към любими канали',
 			'settings.liveTvDefaultFavoritesDescription' => 'Показвай само любими канали при отваряне на телевизия на живо',
+			'settings.general' => 'Общи',
+			'settings.generalDescription' => 'Език, стартиране и поведение на прозореца',
+			'settings.languageAndRegion' => 'Език и регион',
+			'settings.startup' => 'Стартиране',
 			'settings.display' => 'Дисплей',
+			'settings.libraryAndCards' => 'Библиотека и карти',
 			'settings.homeScreen' => 'Начален екран',
 			'settings.navigation' => 'Навигация',
 			'settings.window' => 'Прозорец',
-			'settings.content' => 'Съдържание',
+			'settings.liveTv' => 'Телевизия на живо',
 			'settings.player' => 'Плейър',
-			'settings.subtitlesAndConfig' => 'Субтитри и конфигурация',
+			'settings.videoAndDisplay' => 'Видео и дисплей',
+			'settings.audio' => 'Аудио',
+			'settings.quality' => 'Качество',
+			'settings.subtitles' => 'Субтитри',
 			'settings.seekAndTiming' => 'Търсене и време',
 			'settings.behavior' => 'Поведение',
+			'settings.gestures' => 'Жестове',
+			'settings.gestureBrightnessSwipe' => 'Плъзгане за яркост',
+			'settings.gestureBrightnessSwipeDescription' => 'Плъзни нагоре или надолу по левия ръб, за да регулираш яркостта',
+			'settings.gestureVolumeSwipe' => 'Плъзгане за сила на звука',
+			'settings.gestureVolumeSwipeDescription' => 'Плъзни нагоре или надолу по десния ръб, за да регулираш силата на звука',
+			'settings.gesturePinchToZoom' => 'Стискане за мащабиране',
+			'settings.gesturePinchToZoomDescription' => 'Стисни видеото, за да увеличиш или намалиш мащаба',
+			'settings.rememberBrightnessLevel' => 'Запомняй нивото на яркостта',
+			'settings.rememberBrightnessLevelDescription' => 'Започвай възпроизвеждането с яркостта, зададена от последното плъзгане',
+			'settings.controls' => 'Контроли',
 			'settings.rememberPlayerChanges' => 'Запомняне на промените в плейъра',
 			'settings.rememberPlayerChangesDescription' => 'Къде се записва и откъде се прилага отново промяна, направена по време на възпроизвеждане',
 			'settings.scopePlaybackSpeed' => 'Скорост на възпроизвеждане',
 			'settings.scopeShaderPreset' => 'Предварителна настройка на шейдъра',
 			'settings.scopeAspectRatio' => 'Съотношение на страните',
+			'settings.scopeZoom' => 'Мащаб',
 			'settings.scopeSyncOffsets' => 'Синхронизация на аудио и субтитри',
 			'settings.playerScopeOff' => 'Не запазвай',
 			'settings.playerScopeGlobal' => 'Навсякъде',
 			'settings.playerScopeLibrary' => 'По библиотека',
 			'settings.playerScopeTitle' => 'По сериал или филм',
 			'settings.exportDialogTitle' => 'Експортиране на настройките на Plezy',
+			'themeEditor.builtIn' => 'Вградени',
+			'themeEditor.presets' => 'Готови теми',
+			'themeEditor.custom' => 'Персонализирана',
+			'themeEditor.customEmpty' => 'Все още не е създадена',
+			'themeEditor.editCustom' => 'Редактирай персонализираната тема',
+			'themeEditor.editCustomDescription' => 'Изберете всеки цвят сами',
+			'themeEditor.locked' => 'Отключва се с пакета с теми и икони',
+			'themeEditor.savedLocked' => 'Запазена — отключва се с пакета с теми и икони',
+			'themeEditor.title' => 'Персонализирана тема',
+			'themeEditor.startFrom' => 'Започни от',
+			'themeEditor.startFromDescription' => 'Копирай всички цветове от друга тема',
+			'themeEditor.colors' => 'Цветове',
+			'themeEditor.preview' => 'Визуализация',
+			'themeEditor.slots.bg' => 'Фон',
+			'themeEditor.slots.surface' => 'Повърхност',
+			'themeEditor.slots.outline' => 'Контур',
+			'themeEditor.slots.text' => 'Текст',
+			'themeEditor.slots.textMuted' => 'Вторичен текст',
+			_ => null,
+		} ?? switch (path) {
+			'themeEditor.slots.accent' => 'Акцент',
+			'themeEditor.opacity' => 'Непрозрачност',
+			'themeEditor.hexHint' => '#RRGGBB или #AARRGGBB',
+			'themeEditor.fromOtherThemes' => 'От други теми',
+			'themeEditor.swatchLabel' => ({required Object color, required Object theme}) => '${color} (${theme})',
+			'themeEditor.contrast.textOnBg' => 'Текст върху фона',
+			'themeEditor.contrast.textOnSurface' => 'Текст върху повърхността',
+			'themeEditor.contrast.textMutedOnBg' => 'Вторичен текст върху фона',
+			'themeEditor.contrast.textMutedOnSurface' => 'Вторичен текст върху повърхността',
+			'themeEditor.contrast.accentOnBg' => 'Акцент върху фона',
+			'themeEditor.contrast.accentOnSurface' => 'Акцент върху повърхността',
+			'themeEditor.contrast.labelOnAccent' => 'Надпис на бутон върху акцента',
+			'themeEditor.lowContrast' => ({required Object pair, required Object ratio, required Object minimum}) => '${pair}: ${ratio}:1, под препоръчителното ${minimum}:1',
+			'themeEditor.discardTitle' => 'Да се отхвърлят ли промените?',
+			'themeEditor.discardMessage' => 'Незапазените промени в цветовете ще бъдат загубени.',
+			'themeEditor.discard' => 'Отхвърли',
+			'themeEditor.previewCardTitle' => ({required Object number}) => 'Епизод ${number}',
+			'themeEditor.previewCardSubtitle' => ({required Object minutes}) => 'Остават ${minutes} мин',
+			'themeEditor.previewSwitch' => 'Автоматично пускане',
+			'themeEditor.previewMutedText' => 'Вторичният текст изглежда така',
 			'search.hint' => 'Търсене на филми, сериали, музика...',
 			'search.tryDifferentTerm' => 'Опитайте с различна дума за търсене',
 			'search.searchYourMedia' => 'Търсете в медийното си съдържание',
 			'search.enterTitleActorOrKeyword' => 'Въведете заглавие, актьор или ключова дума',
+			'search.people' => 'Хора',
 			'hotkeys.setShortcutFor' => ({required Object actionName}) => 'Задай клавишна комбинация за ${actionName}',
 			'hotkeys.clearShortcut' => 'Изчисти клавишната комбинация',
 			'hotkeys.noShortcutSet' => 'Няма зададена клавишна комбинация',
@@ -3222,8 +4101,6 @@ extension on TranslationsBg {
 			'mediaMenu.deleteMovieTitle' => 'Да изтрия ли този филм?',
 			'mediaMenu.deleteEpisodeConfirm' => 'Изтрий епизода',
 			'mediaMenu.deleteSeasonConfirm' => 'Изтрий сезона',
-			_ => null,
-		} ?? switch (path) {
 			'mediaMenu.deleteShowConfirm' => 'Изтрий сериала',
 			'mediaMenu.deleteMovieConfirm' => 'Изтрий филма',
 			'mediaMenu.deleteAnyway' => 'Изтрий въпреки това',
@@ -3331,20 +4208,22 @@ extension on TranslationsBg {
 			'videoControls.rotationLockButton' => 'Заключване на завъртането',
 			'videoControls.lockScreen' => 'Заключи екрана',
 			'videoControls.screenLockButton' => 'Заключване на екрана',
-			'videoControls.longPressToUnlock' => 'Задръж продължително за отключване',
 			'videoControls.timelineSlider' => 'Видео времева линия',
 			'videoControls.volumeSlider' => 'Ниво на звука',
 			'videoControls.endsAt' => ({required Object time}) => 'Свършва в ${time}',
 			'videoControls.pipActive' => 'Възпроизвеждане в режим картина в картината',
 			'videoControls.pipFailed' => 'Режимът картина в картината не успя да стартира',
 			'videoControls.screenshotSaved' => 'Екранната снимка е запазена',
+			'videoControls.screenshotFailed' => 'Екранната снимка не можа да бъде направена',
 			'videoControls.zoomPercent' => ({required Object percent}) => 'Мащаб ${percent}%',
+			'videoControls.volumePercent' => ({required Object percent}) => 'Звук ${percent}%',
 			'videoControls.pipErrors.androidVersion' => 'Изисква Android 8.0 или по-нова версия',
 			'videoControls.pipErrors.iosVersion' => 'Изисква iOS 15.0 или по-нова версия',
 			'videoControls.pipErrors.permissionDisabled' => 'Режимът картина в картината е изключен. Включете го от системните настройки.',
 			'videoControls.pipErrors.notSupported' => 'Устройството не поддържа режим картина в картината',
 			'videoControls.pipErrors.voSwitchFailed' => 'Неуспешна смяна на видео изхода за режим картина в картината',
 			'videoControls.pipErrors.failed' => 'Режимът картина в картината не успя да стартира',
+			'videoControls.pipErrors.prepareFailed' => 'Режимът картина в картината не можа да бъде подготвен',
 			'videoControls.pipErrors.unknown' => ({required Object error}) => 'Възникна грешка: ${error}',
 			'videoControls.chapters' => 'Глави',
 			'videoControls.noChaptersAvailable' => 'Няма налични глави',
@@ -3357,6 +4236,7 @@ extension on TranslationsBg {
 			'videoControls.subtitleDownloaded' => 'Субтитърът е изтеглен',
 			'videoControls.subtitleDownloadedNotApplied' => 'Субтитрите са изтеглени, но не можаха да бъдат избрани',
 			'videoControls.subtitleDownloadFailed' => 'Неуспешно изтегляне на субтитър',
+			'videoControls.subtitleDownloadTimedOut' => 'Субтитърът не се появи навреме. Изтеглянето може да е неуспешно',
 			'videoControls.searchLanguages' => 'Търсене на езици...',
 			'videoControls.skipIntro' => 'Пропусни интрото',
 			'videoControls.skipCredits' => 'Пропусни надписите',
@@ -3384,6 +4264,9 @@ extension on TranslationsBg {
 			'messages.playbackDataInvalid' => 'Сървърът върна невалидна информация за възпроизвеждането.',
 			'messages.playbackCancelled' => 'Възпроизвеждането беше отменено.',
 			'messages.playbackFailed' => 'Възпроизвеждането не можа да бъде стартирано.',
+			'messages.playbackFailedDetail' => ({required Object error}) => 'Възпроизвеждането не можа да бъде стартирано: ${error}',
+			'messages.audioOutputFailed' => 'Аудио изходът спря да отговаря. Проверете аудио връзката на телевизора или приемника; ако и други приложения нямат звук, рестартирайте устройството.',
+			'messages.mediaUnavailable' => 'Това съдържание вече не е налично.',
 			'messages.errorLoadingFileInfo' => ({required Object error}) => 'Грешка при зареждане на информация за файла: ${error}',
 			'messages.errorLoadingSeries' => 'Грешка при зареждане на сериала',
 			'messages.musicNotSupported' => 'Възпроизвеждането на музика все още не се поддържа',
@@ -3418,6 +4301,8 @@ extension on TranslationsBg {
 			'messages.mediaUnreadableBody' => 'Сървърът намери този елемент, но не можа да прочете файла му (HTTP 404). Файлът вероятно е бил преместен, изтрит или хранилището му е офлайн. Помолете собственика на сървъра да провери файла и да сканира отново библиотеката.',
 			'messages.serverBusyTitle' => 'Потокът не е наличен',
 			'messages.serverBusyBody' => 'Сървърът многократно отказа да предава този файл поточно (HTTP 503). Възможно е да се рестартира, да е зает или хранилището на файла да е офлайн. Опитайте отново след малко — ако проблемът продължи, помолете собственика на сървъра да провери сървъра и хранилището на файла.',
+			'messages.playbackNotAllowedTitle' => 'Възпроизвеждането не е разрешено',
+			'messages.playbackNotAllowedBody' => 'Сървърът отказа да предава този елемент поточно (HTTP 403). Възможно е профилът ви да няма разрешение да го възпроизвежда или сървърът да позволява възпроизвеждане само в локалната си мрежа.',
 			'messages.logsUploaded' => 'Логовете са качени',
 			'messages.logsUploadFailed' => 'Неуспешно качване на логовете',
 			'messages.logId' => 'ID на лога',
@@ -3427,6 +4312,7 @@ extension on TranslationsBg {
 			'messages.playbackDataNotPrepared' => 'Възпроизвеждането беше стартирано, преди данните за него да са готови',
 			'messages.streamSelectionUnavailable' => 'Изборът на потоци не е наличен за този източник',
 			'messages.streamSelectionFailed' => 'Избраните потоци не можаха да бъдат приложени',
+			'messages.trackSelectionNotRemembered' => 'Този избор на пътечка важи само за текущото възпроизвеждане.',
 			'messages.serverUnavailableForProfile' => 'Няма наличен сървър за активния профил',
 			'subtitlingStyling.text' => 'Текст',
 			'subtitlingStyling.border' => 'Контур',
@@ -3444,6 +4330,8 @@ extension on TranslationsBg {
 			'subtitlingStyling.overrideStrip' => 'Премахване на стиловете',
 			'subtitlingStyling.positionTop' => 'Горе',
 			'subtitlingStyling.positionBottom' => 'Долу',
+			'subtitlingStyling.useMargins' => 'Използвай полетата',
+			'subtitlingStyling.useMarginsDescription' => 'Позволява текстовите субтитри да се показват в пространството извън видеото. Стилизираните субтитри могат да запазят оригиналното си разположение.',
 			'subtitlingStyling.anchorToScreen' => 'Закрепване към екрана',
 			'subtitlingStyling.anchorToScreenDescription' => 'Показва текстовите субтитри в черните ленти под широкоекранното видео',
 			'subtitlingStyling.bold' => 'Получер',
@@ -3465,6 +4353,9 @@ extension on TranslationsBg {
 			'mpvConfig.presetDeleted' => 'Пресетът е изтрит',
 			'mpvConfig.confirmDeletePreset' => 'Сигурни ли сте, че искате да изтриете този пресет?',
 			'mpvConfig.configPlaceholder' => 'gpu-api=vulkan\nhwdec=auto\n# comment',
+			'mpvConfig.lineHint' => 'option=value',
+			'mpvConfig.addLine' => 'Добави ред',
+			'mpvConfig.removeLine' => 'Премахни ред',
 			'mpvConfig.embeddedVoHint' => 'vo, gpu-context и gpu-api се игнорират на Linux: вграденото видео винаги се рендерира през vo=libmpv върху видео равнината, а gpu-next (който е нужен за compute шейдъри като ArtCNN) не може да работи вградено.',
 			'dialog.confirmAction' => 'Потвърждение на действие',
 			'profiles.addPlezyProfile' => 'Добави Plezy профил',
@@ -3477,6 +4368,8 @@ extension on TranslationsBg {
 			'profiles.signOut' => 'Изход',
 			'profiles.signOutPlexTitle' => 'Изход от Plex?',
 			'profiles.signOutPlexMessage' => ({required Object displayName}) => 'Премахване на ${displayName} и всички Plex Home потребители? Можете да влезете отново по всяко време.',
+			'profiles.signOutPlexDeleteDownloads' => 'Изтрий и изтеглянията',
+			'profiles.signOutPlexDeleteDownloadsDescription' => 'Иначе те остават на това устройство и ще се появят отново, когато влезете пак в този акаунт.',
 			'profiles.signedOutPlex' => 'Излязохте от Plex.',
 			'profiles.signOutFailed' => 'Изходът е неуспешен.',
 			'profiles.sectionTitle' => 'Профили',
@@ -3513,7 +4406,7 @@ extension on TranslationsBg {
 			'profiles.borrowAddTo' => ({required Object displayName}) => 'Добави към ${displayName}',
 			'profiles.borrowExplain' => 'Използвай връзка от друг профил. PIN-защитените профили изискват PIN.',
 			'profiles.borrowEmpty' => 'Все още няма какво да се използва.',
-			'profiles.borrowEmptySubtitle' => 'Първо свържете Plex или Jellyfin към друг профил.',
+			'profiles.borrowEmptySubtitle' => 'Първо свържете Plex, Jellyfin или Emby към друг профил.',
 			'profiles.borrowLoadFailed' => 'Наличните връзки не можаха да бъдат заредени. Опитайте отново.',
 			'profiles.borrowFromProfile' => ({required Object displayName}) => 'От ${displayName}',
 			'profiles.borrowConnectionBorrowed' => 'Връзката е използвана.',
@@ -3531,14 +4424,75 @@ extension on TranslationsBg {
 			'profiles.pinsDontMatch' => 'PIN кодовете не съвпадат',
 			'profiles.tokenIdentityMismatch' => 'Токенът на профила в Plex съответства на неочакван сървър',
 			'connections.sectionTitle' => 'Връзки',
+			_ => null,
+		} ?? switch (path) {
 			'connections.addConnection' => 'Добави връзка',
-			'connections.addConnectionSubtitleNoProfile' => 'Влезте с Plex или свържете Jellyfin сървър',
-			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => 'Добави към ${displayName}: Plex, Jellyfin или връзка от друг профил',
+			'connections.addConnectionSubtitleNoProfile' => 'Влезте с Plex или свържете Jellyfin или Emby сървър',
+			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => 'Добави към ${displayName}: Plex, Jellyfin, Emby или връзка от друг профил',
 			'connections.sessionExpiredOne' => ({required Object name}) => 'Сесията за ${name} е изтекла',
 			'connections.sessionExpiredMany' => ({required Object count}) => 'Сесиите за ${count} сървъра са изтекли',
+			'connections.accessDeniedOne' => ({required Object name}) => '${name} отказа достъп за този профил',
+			'connections.accessDeniedMany' => ({required Object count}) => '${count} сървъра отказаха достъп за този профил',
 			'connections.signInAgain' => 'Влез отново',
 			'connections.editMediaBrowserTitle' => ({required Object product}) => 'Редактирай връзката с ${product}',
 			'connections.editMediaBrowserIntro' => ({required Object serverName}) => 'Добавете или премахнете URL адреси за ${serverName}. Plezy ще използва достъпния URL адрес с най-ниска латентност.',
+			'accountPreferences.sectionTitle' => 'Предпочитания на акаунта',
+			'accountPreferences.hubSubtitleSingle' => ({required Object account}) => 'Опции за аудио, субтитри и библиотека, запазени на ${account}',
+			'accountPreferences.hubSubtitleMultiple' => ({required Object count}) => 'Опции за аудио, субтитри и библиотека, запазени на ${count} акаунта',
+			'accountPreferences.pickAccount' => 'Всеки акаунт съхранява собствени предпочитания. Изберете кой да редактирате.',
+			'accountPreferences.storedOnAccount' => 'Тези опции се запазват на самия акаунт, така че всяко приложение, вписано в него, ги използва — включително Plezy на другите ви устройства.',
+			'accountPreferences.noAccounts' => 'Няма акаунти за настройка',
+			'accountPreferences.noAccountsHint' => 'Влезте в Plex или свържете Jellyfin или Emby сървър и предпочитанията, запазени на този акаунт, ще се появят тук.',
+			'accountPreferences.unavailable' => 'Акаунтът не може да бъде достигнат',
+			'accountPreferences.loadFailed' => 'Предпочитанията не можаха да бъдат заредени',
+			'accountPreferences.noPreference' => 'Без предпочитание',
+			'accountPreferences.notSet' => 'Не е зададено',
+			'accountPreferences.groups.audioAndSubtitles' => 'Аудио и субтитри',
+			'accountPreferences.groups.libraryDisplay' => 'Библиотека',
+			'accountPreferences.groups.personalMedia' => 'Лична медия',
+			'accountPreferences.preferredAudioLanguage' => 'Предпочитан аудио език',
+			'accountPreferences.autoSelectAudio' => 'Избирай аудио по език',
+			'accountPreferences.autoSelectAudioDescription' => 'При изключено се запазва аудиопътечката, която файлът маркира като подразбираща се.',
+			'accountPreferences.preferredSubtitleLanguage' => 'Предпочитан език за субтитри',
+			'accountPreferences.subtitleMode' => 'Включване на субтитри',
+			'accountPreferences.subtitleModes.none' => 'Ръчно избрани',
+			'accountPreferences.subtitleModes.noneDescription' => 'Никога не включвай субтитри автоматично.',
+			'accountPreferences.subtitleModes.defaultMode' => 'Следвай флаговете на пътечката',
+			'accountPreferences.subtitleModes.defaultModeDescription' => 'Използвай флаговете по подразбиране и принудителните, съхранени на всяка пътечка със субтитри.',
+			'accountPreferences.subtitleModes.always' => 'Винаги включени',
+			'accountPreferences.subtitleModes.alwaysDescription' => 'Включвай пътечка със субтитри на предпочитания език, когато има такава.',
+			'accountPreferences.subtitleModes.onlyForced' => 'Само принудителни субтитри',
+			'accountPreferences.subtitleModes.onlyForcedDescription' => 'Зареждай само пътечките, маркирани като принудителни.',
+			'accountPreferences.subtitleModes.smart' => 'Показване при чуждоезично аудио',
+			'accountPreferences.subtitleModes.smartDescription' => 'Включвай субтитри само когато аудиото е на друг език.',
+			'accountPreferences.subtitleAccessibility' => 'SDH субтитри',
+			'accountPreferences.subtitleAccessibilityOptions.preferNonSdh' => 'Предпочитай субтитри без SDH',
+			'accountPreferences.subtitleAccessibilityOptions.preferSdh' => 'Предпочитай SDH субтитри',
+			'accountPreferences.subtitleAccessibilityOptions.onlySdh' => 'Само SDH субтитри',
+			'accountPreferences.subtitleAccessibilityOptions.onlyNonSdh' => 'Само субтитри без SDH',
+			'accountPreferences.forcedSubtitles' => 'Принудителни субтитри',
+			'accountPreferences.forcedSubtitleOptions.preferNonForced' => 'Предпочитай субтитри без принудителни',
+			'accountPreferences.forcedSubtitleOptions.preferForced' => 'Предпочитай принудителни субтитри',
+			'accountPreferences.forcedSubtitleOptions.onlyForced' => 'Само принудителни субтитри',
+			'accountPreferences.forcedSubtitleOptions.onlyNonForced' => 'Само субтитри без принудителни',
+			'accountPreferences.displayMissingEpisodes' => 'Показвай липсващи епизоди',
+			'accountPreferences.displayMissingEpisodesDescription' => 'Изброявай епизоди, за които сървърът знае, но няма файл.',
+			'accountPreferences.hidePlayedInLatest' => 'Скривай изгледаните елементи в „Последни“',
+			'accountPreferences.hidePlayedInLatestDescription' => 'Не включвай вече изгледаните елементи в редовете „Последни“ на сървъра.',
+			'accountPreferences.displayCollectionsView' => 'Показвай изгледа „Колекции“',
+			'accountPreferences.displayCollectionsViewDescription' => 'Предлагай изгледа „Колекции“ на сървъра редом с библиотеките ви.',
+			'accountPreferences.rewatchingInNextUp' => 'Запазвай повторно гледаните сериали в „Следва“',
+			'accountPreferences.rewatchingInNextUpDescription' => 'Когато завършите сериал и го пуснете отново, „Следва“ проследява повторното гледане, вместо да премахва сериала.',
+			'accountPreferences.watchedIndicator' => 'Индикатори за изгледано',
+			'accountPreferences.watchedIndicatorOptions.none' => 'Никога',
+			'accountPreferences.watchedIndicatorOptions.moviesAndShows' => 'Филми и ТВ сериали',
+			'accountPreferences.watchedIndicatorOptions.movies' => 'Само филми',
+			'accountPreferences.watchedIndicatorOptions.shows' => 'Само ТВ сериали',
+			'accountPreferences.mediaReviewsVisibility' => 'Оценки и ревюта',
+			'accountPreferences.mediaReviewsOptions.usersAndCritics' => 'Потребители и критици',
+			'accountPreferences.mediaReviewsOptions.usersOnly' => 'Само потребители',
+			'accountPreferences.mediaReviewsOptions.criticsOnly' => 'Само критици',
+			'accountPreferences.mediaReviewsOptions.nobody' => 'Скрити',
 			'discover.title' => 'Открий',
 			'discover.noContentAvailable' => 'Няма налично съдържание',
 			'discover.addMediaToLibraries' => 'Добавете медия към библиотеките си',
@@ -3564,6 +4518,11 @@ extension on TranslationsBg {
 			'discover.minutesLeft' => ({required Object minutes}) => 'Остават ${minutes} мин',
 			'discover.moreLikeThis' => 'Подобно на това',
 			'discover.titleCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('bg'))(n, one: '${n} заглавие', other: '${n} заглавия', ), 
+			'discover.person.born' => 'Дата на раждане',
+			'discover.person.died' => 'Дата на смърт',
+			'discover.person.birthplace' => 'Място на раждане',
+			'discover.person.dateWithAge' => ({required Object date, required Object age}) => '${date} (на ${age} г.)',
+			'discover.person.dateWithAgeAtDeath' => ({required Object date, required Object age}) => '${date} (на ${age} г.)',
 			'errors.searchFailed' => ({required Object error}) => 'Търсенето е неуспешно: ${error}',
 			'errors.searchUnavailable' => 'Търсенето не можа да достигне до нито един медиен сървър.',
 			'errors.connectionTimeout' => ({required Object context}) => 'Изтече времето за връзка при зареждане на ${context}',
@@ -3576,6 +4535,13 @@ extension on TranslationsBg {
 			'errors.failedToSwitchProfile' => ({required Object displayName}) => 'Неуспешна смяна към ${displayName}',
 			'errors.failedToDeleteProfile' => ({required Object displayName}) => 'Неуспешно изтриване на ${displayName}',
 			'errors.failedToRate' => 'Оценката не можа да бъде обновена',
+			'errors.reasonTimedOut' => 'времето за връзка изтече',
+			'errors.reasonUnreachable' => 'сървърът не може да бъде достигнат',
+			'errors.reasonRefused' => 'сървърът отхвърли заявката',
+			'errors.reasonNotFound' => 'елементът вече не е на сървъра',
+			'errors.reasonServerError' => 'сървърът докладва грешка',
+			'errors.reasonCancelled' => 'заявката беше отменена',
+			'errors.reasonUnexpected' => 'възникна неочаквана грешка',
 			'libraries.title' => 'Библиотеки',
 			'libraries.fallbackTitle' => 'Библиотека',
 			'libraries.scanLibraryFiles' => 'Сканирай файловете на библиотеката',
@@ -3638,6 +4604,7 @@ extension on TranslationsBg {
 			'libraries.filterCategories.unwatched' => 'Негледани',
 			'libraries.filterCategories.unplayed' => 'Непускани',
 			'libraries.filterCategories.favorites' => 'Любими',
+			'libraries.filterCategories.filePath' => 'Път до файла',
 			'libraries.sortLabels.title' => 'Заглавие',
 			'libraries.sortLabels.dateAdded' => 'Дата на добавяне',
 			'libraries.sortLabels.releaseDate' => 'Дата на излизане',
@@ -3658,13 +4625,43 @@ extension on TranslationsBg {
 			'libraries.sortLabels.dateShared' => 'Дата на споделяне',
 			'libraries.sortLabels.latestEpisodeAirDate' => 'Дата на излъчване на последния епизод',
 			'libraries.sortLabels.lastEpisodeDateAdded' => 'Дата на добавяне на последния епизод',
+			'libraries.sortLabels.dateDownloaded' => 'Дата на изтегляне',
+			'libraries.sortLabels.size' => 'Размер',
+			'libraries.sortLabels.library' => 'Библиотека',
+			'libraries.advancedFilters.include' => 'Включи',
+			'libraries.advancedFilters.exclude' => 'Изключи',
+			'libraries.advancedFilters.any' => 'Без значение',
+			'libraries.advancedFilters.yes' => 'Да',
+			'libraries.advancedFilters.no' => 'Не',
+			'libraries.advancedFilters.not' => ({required Object value}) => 'Без ${value}',
+			'libraries.advancedFilters.valueCount' => ({required Object count}) => '${count} избрани',
+			'libraries.advancedFilters.valueCountExcluded' => ({required Object count}) => '${count} изключени',
+			'libraries.advancedFilters.searchValues' => 'Търсене на стойности',
+			'libraries.advancedFilters.noValues' => 'Няма стойности',
+			'libraries.advancedFilters.matchContains' => 'Съдържа',
+			'libraries.advancedFilters.matchNotContains' => 'Не съдържа',
+			'libraries.advancedFilters.matchIs' => 'Е',
+			'libraries.advancedFilters.matchIsNot' => 'Не е',
+			'libraries.advancedFilters.matchBeginsWith' => 'Започва с',
+			'libraries.advancedFilters.matchEndsWith' => 'Завършва на',
+			'libraries.advancedFilters.textHint' => 'Въведете текст за съвпадение',
+			'libraries.advancedFilters.from' => 'От',
+			'libraries.advancedFilters.to' => 'До',
+			'libraries.advancedFilters.range' => ({required Object from, required Object to}) => '${from} – ${to}',
+			'libraries.advancedFilters.atLeast' => ({required Object value}) => '${value} и повече',
+			'libraries.advancedFilters.atMost' => ({required Object value}) => 'До ${value}',
+			'libraries.advancedFilters.dateLastDays' => ({required Object count}) => 'Последните ${count} дни',
+			'libraries.advancedFilters.dateLastYear' => 'Последната година',
+			'libraries.advancedFilters.dateOlderThanDays' => ({required Object count}) => 'Преди повече от ${count} дни',
+			'libraries.advancedFilters.dateOlderThanYear' => 'Преди повече от година',
 			'about.title' => 'Относно',
 			'about.openSourceLicenses' => 'Лицензи с отворен код',
 			'about.versionLabel' => ({required Object version}) => 'Версия ${version}',
-			'about.appDescription' => 'Красив клиент за Plex и Jellyfin, създаден с Flutter',
+			'about.appDescription' => 'Красив клиент за Plex, Jellyfin и Emby, създаден с Flutter',
 			'about.viewLicensesDescription' => 'Виж лицензите на библиотеки на трети страни',
 			'serverSelection.noServersFoundForAccount' => ({required Object username, required Object email}) => 'Не са намерени сървъри за ${username} (${email})',
 			'serverSelection.failedToLoadServers' => ({required Object error}) => 'Неуспешно зареждане на сървъри: ${error}',
+			'serverSelection.noValidServers' => 'Не бяха намерени използваеми сървъри в този акаунт',
 			'hubDetail.title' => 'Заглавие',
 			'hubDetail.releaseYear' => 'Година на излизане',
 			'hubDetail.dateAdded' => 'Дата на добавяне',
@@ -3736,8 +4733,6 @@ extension on TranslationsBg {
 			'explore.characters' => 'Герои',
 			'explore.addToWatchlist' => 'Добави в списъка за гледане',
 			'explore.removeFromWatchlist' => 'Премахни от списъка за гледане',
-			_ => null,
-		} ?? switch (path) {
 			'explore.addedToWatchlist' => 'Добавено към списъка за гледане',
 			'explore.removedFromWatchlist' => 'Премахнато от списъка за гледане',
 			'explore.watchlistUpdateFailed' => 'Неуспешно обновяване на списъка за гледане',
@@ -3745,6 +4740,7 @@ extension on TranslationsBg {
 			'explore.notInLibrary' => 'Не е в твоята библиотека',
 			'explore.inTheseLibraries' => 'В тези библиотеки',
 			'explore.checkingLibrary' => 'Проверка на твоята библиотека...',
+			'explore.libraryCheckFailed' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('bg'))(n, one: 'Неуспешна проверка на ${n} сървър', other: 'Неуспешна проверка на ${n} сървъра', ), 
 			'explore.emptyTitle' => 'Тук все още няма нищо',
 			'explore.emptyMessage' => ({required Object source}) => 'Редовете от ${source} ще се появят тук, когато има съдържание.',
 			'explore.searchHint' => ({required Object source}) => 'Търсене в ${source}',
@@ -3809,6 +4805,7 @@ extension on TranslationsBg {
 			'explore.sourceMaterial.webComic' => 'Уеб комикс',
 			'explore.sourceMaterial.musicRelease' => 'Музика',
 			'explore.sourceMaterial.otherMedia' => 'Друго',
+			'explore.creditRole.actor' => 'Актьор',
 			'explore.creditRole.director' => 'Режисьор',
 			'explore.creditRole.writer' => 'Сценарист',
 			'explore.creditRole.producer' => 'Продуцент',
@@ -3844,6 +4841,8 @@ extension on TranslationsBg {
 			'explore.detail.watchOn' => 'Гледай в',
 			'explore.detail.watchTrailer' => 'Гледай трейлъра',
 			'explore.detail.openOn' => ({required Object site}) => 'Отвори в ${site}',
+			'explore.detail.trailerUnavailable' => 'Трейлърът не можа да се отвори на това устройство',
+			'explore.detail.linkUnavailable' => 'Връзката не можа да се отвори на това устройство',
 			'explore.detail.crew' => 'Екип',
 			'explore.detail.ratings' => 'Оценки',
 			'explore.detail.schedule' => 'Програма',
@@ -3870,6 +4869,11 @@ extension on TranslationsBg {
 			'liveTv.unknownChannel' => 'Неизвестен канал',
 			'liveTv.live' => 'НА ЖИВО',
 			'liveTv.reloadGuide' => 'Презареди ТВ програмата',
+			'liveTv.searchGuide' => 'Търсене в програмата',
+			'liveTv.searchHint' => 'Търсене на канали и предавания',
+			'liveTv.searchNoResults' => ({required Object query}) => 'Няма съвпадения за "${query}"',
+			'liveTv.channelsSection' => 'Канали',
+			'liveTv.programsSection' => 'Предавания',
 			'liveTv.now' => 'Сега',
 			'liveTv.today' => 'Днес',
 			'liveTv.tomorrow' => 'Утре',
@@ -3923,13 +4927,27 @@ extension on TranslationsBg {
 			'liveTv.editRuleAction' => 'Редактирай',
 			'liveTv.recordingRuleUpdated' => 'Правилото за запис е обновено',
 			'liveTv.guideReloadRequested' => 'Заявено е опресняване на ТВ програмата',
+			'liveTv.guideReloadFailed' => 'ТВ програмата не можа да бъде презаредена',
 			'liveTv.rulesProcessRequested' => 'Заявена е преоценка на правилата',
+			'liveTv.rulesProcessFailed' => 'Правилата за записване не можаха да бъдат обработени отново',
 			'liveTv.recordShow' => 'Запиши предаването',
+			'liveTv.recordSettings.startEarly' => 'Започване по-рано (секунди)',
+			'liveTv.recordSettings.endLate' => 'Приключване по-късно (секунди)',
+			'liveTv.recordSettings.newOnly' => 'Само нови епизоди',
+			'liveTv.recordSettings.anyChannel' => 'Записване от всеки канал',
+			'liveTv.recordSettings.anyTime' => 'Записване по всяко време',
+			'liveTv.recordSettings.skipInLibrary' => 'Пропускане на епизоди, които вече са в библиотеката',
+			'liveTv.recordSettings.keepUpTo' => 'Епизоди за запазване',
+			_ => null,
+		} ?? switch (path) {
+			'liveTv.recordSettings.keepUpToHint' => '0 запазва всички епизоди',
 			'liveTv.startingInMinutes' => ({required Object minutes}) => 'Започва след ${minutes} мин',
 			'liveTv.dayAtTime' => ({required Object day, required Object time}) => '${day} в ${time}',
 			'liveTv.invalidPlaybackData' => ({required Object product}) => '${product} върна невалидни данни за възпроизвеждане на телевизия на живо',
 			'liveTv.failedToStartChannel' => 'Каналът на живо не можа да бъде пуснат',
 			'liveTv.failedToBuildStreamUrl' => 'URL за потока не можа да бъде създаден',
+			'liveTv.playbackStartFailed' => ({required Object reason}) => 'Каналът не можа да бъде стартиран: ${reason}',
+			'liveTv.channelSwitchFailed' => ({required Object reason}) => 'Каналът не можа да бъде сменен: ${reason}',
 			'collections.title' => 'Колекции',
 			'collections.collection' => 'Колекция',
 			'collections.empty' => 'Колекцията е празна',
@@ -3999,76 +5017,159 @@ extension on TranslationsBg {
 			'music.repeatAll' => 'Повтаряне на всички',
 			'music.repeatOne' => 'Повтаряне на една',
 			'music.instantMixNoServer' => 'Няма наличен сървър за незабавен микс',
+			'music.instantMixFailed' => 'Мигновеният микс не можа да бъде зареден',
+			'music.instantMixEmpty' => 'Мигновеният микс не върна песни',
 			'music.noAudioUrl' => ({required Object track}) => 'Няма наличен URL за аудиото на ${track}',
 			'music.discography.singlesAndEps' => 'Сингли и EP',
 			'music.discography.live' => 'Концертни',
 			'music.discography.compilations' => 'Компилации',
 			'watchTogether.title' => 'Гледане заедно',
 			'watchTogether.description' => 'Гледайте съдържание синхронизирано с приятели и семейство',
-			'watchTogether.createSession' => 'Създай сесия',
-			'watchTogether.creating' => 'Създаване...',
-			'watchTogether.joinSession' => 'Присъедини се към сесия',
-			'watchTogether.joining' => 'Присъединяване...',
-			'watchTogether.controlMode' => 'Режим на управление',
-			'watchTogether.controlModeQuestion' => 'Кой може да управлява възпроизвеждането?',
-			'watchTogether.hostOnly' => 'Само организаторът',
-			'watchTogether.anyone' => 'Всеки',
-			'watchTogether.hostingSession' => 'Организирана сесия',
-			'watchTogether.inSession' => 'В сесия',
-			'watchTogether.sessionCode' => 'Код на сесията',
-			'watchTogether.openSessionControls' => 'Отвори контролите за сесията „Гледане заедно“',
-			'watchTogether.copySessionCode' => 'Копирай кода на сесията',
-			'watchTogether.hostControlsPlayback' => 'Организаторът управлява възпроизвеждането',
-			'watchTogether.anyoneCanControl' => 'Всеки може да управлява възпроизвеждането',
-			'watchTogether.hostControls' => 'Контроли на организатора',
-			'watchTogether.anyoneControls' => 'Всеки управлява',
-			'watchTogether.participants' => 'Участници',
-			'watchTogether.host' => 'Организатор',
-			'watchTogether.hostBadge' => 'ОРГАНИЗАТОР',
-			'watchTogether.youAreHost' => 'Вие сте организаторът',
-			'watchTogether.watchingWithOthers' => 'Гледате с други',
-			'watchTogether.endSession' => 'Край на сесията',
-			'watchTogether.leaveSession' => 'Напусни сесията',
-			'watchTogether.endSessionQuestion' => 'Край на сесията?',
-			'watchTogether.leaveSessionQuestion' => 'Напускане на сесията?',
-			'watchTogether.endSessionConfirm' => 'Това ще прекрати сесията за всички участници.',
-			'watchTogether.leaveSessionConfirm' => 'Ще бъдете премахнати от сесията.',
-			'watchTogether.endSessionConfirmOverlay' => 'Това ще прекрати сесията за гледане за всички участници.',
-			'watchTogether.leaveSessionConfirmOverlay' => 'Ще бъдете изключени от сесията за гледане.',
-			'watchTogether.end' => 'Край',
-			'watchTogether.leave' => 'Напусни',
-			'watchTogether.syncing' => 'Синхронизиране...',
-			'watchTogether.joinWatchSession' => 'Присъедини се към сесия за гледане',
-			'watchTogether.enterCodeHint' => 'Въведете 5-символен код',
-			'watchTogether.pasteFromClipboard' => 'Постави от клипборда',
-			'watchTogether.pleaseEnterCode' => 'Моля, въведете код на сесия',
-			'watchTogether.codeMustBe5Chars' => 'Кодът на сесията трябва да е 5 символа',
-			'watchTogether.joinInstructions' => 'Въведете кода на сесията от организатора, за да се присъедините.',
-			'watchTogether.failedToCreate' => 'Неуспешно създаване на сесия',
-			'watchTogether.failedToJoin' => 'Неуспешно присъединяване към сесия',
-			'watchTogether.sessionCodeCopied' => 'Кодът на сесията е копиран в клипборда',
-			'watchTogether.relayUnreachable' => 'Релейният сървър е недостъпен. Възможно е интернет доставчикът да блокира гледането заедно.',
-			'watchTogether.reconnectingToHost' => 'Повторно свързване с организатора...',
-			'watchTogether.currentPlayback' => 'Текущо възпроизвеждане',
-			'watchTogether.joinCurrentPlayback' => 'Присъедини се към текущото възпроизвеждане',
-			'watchTogether.joinCurrentPlaybackDescription' => 'Върнете се към това, което организаторът гледа в момента',
-			'watchTogether.failedToOpenCurrentPlayback' => 'Неуспешно отваряне на текущото възпроизвеждане',
-			'watchTogether.participantJoined' => ({required Object name}) => '${name} се присъедини',
-			'watchTogether.participantLeft' => ({required Object name}) => '${name} напусна',
-			'watchTogether.participantPaused' => ({required Object name}) => '${name} постави на пауза',
-			'watchTogether.participantResumed' => ({required Object name}) => '${name} продължи',
-			'watchTogether.participantSeeked' => ({required Object name}) => '${name} промени позицията на възпроизвеждане',
-			'watchTogether.participantBuffering' => ({required Object name}) => '${name} буферира',
-			'watchTogether.participantNeedsUpdate' => ({required Object name}) => '${name} е с по-стара версия на приложението — синхронизирането не е налично',
-			'watchTogether.resumingWithout' => ({required Object name}) => 'Продължаване без ${name}',
-			'watchTogether.waitingForParticipants' => 'Изчакване другите да заредят...',
-			'watchTogether.waitingForName' => ({required Object name}) => 'Изчакване на ${name}...',
+			'watchTogether.createRoom' => 'Създай стая',
+			'watchTogether.creatingRoom' => 'Създаване на стая...',
+			'watchTogether.joinRoom' => 'Присъедини се към стая',
+			'watchTogether.joiningRoom' => 'Присъединяване към стаята...',
+			'watchTogether.connecting' => 'Свързване...',
+			'watchTogether.relayPublic' => 'Стаите използват публичните релейни сървъри на Open Watch Party.',
+			'watchTogether.relayCustom' => ({required Object url}) => 'Стаите използват вашия релеен сървър на ${url}.',
 			'watchTogether.recentRooms' => 'Скорошни стаи',
+			'watchTogether.roomActions' => 'Действия за стаята',
 			'watchTogether.renameRoom' => 'Преименувай стая',
 			'watchTogether.removeRoom' => 'Премахни',
-			'watchTogether.guestSwitchUnavailable' => 'Превключването не е възможно — сървърът е недостъпен за синхронизация',
-			'watchTogether.guestSwitchFailed' => 'Превключването не е възможно — съдържанието не е намерено на този сървър',
-			'watchTogether.defaultDisplayName' => 'Потребител',
+			'watchTogether.enterRoomCode' => 'Въведете 6-символния код от организатора.',
+			'watchTogether.roomCode' => 'Код на стаята',
+			'watchTogether.paste' => 'Постави',
+			'watchTogether.noCodeInClipboard' => 'В клипборда няма код на стая',
+			'watchTogether.copyCode' => 'Копирай кода',
+			'watchTogether.codeCopied' => 'Кодът на стаята е копиран',
+			'watchTogether.shareInvite' => 'Сподели покана',
+			'watchTogether.inviteCopied' => 'Поканата е копирана. Поставете я в съобщение.',
+			'watchTogether.inviteMessage' => ({required Object code}) => 'Присъедини се към моята стая в Plezy: отвори „Гледане заедно“, избери „Присъедини се към стая“ и въведи ${code}.',
+			'watchTogether.openSessionControls' => 'Отвори контролите за сесията „Гледане заедно“',
+			'watchTogether.reconnecting' => 'Повторно свързване...',
+			'watchTogether.reconnectingDescription' => 'Връзката прекъсна. Ще се присъедините отново към стаята автоматично.',
+			'watchTogether.connected' => 'Свързано',
+			'watchTogether.disconnected' => 'Връзката е прекъсната',
+			'watchTogether.youAreHost' => 'Вие сте организаторът',
+			'watchTogether.hostedBy' => ({required Object name}) => 'Организатор: ${name}',
+			'watchTogether.hostControlsPlayback' => 'Организаторът управлява възпроизвеждането',
+			'watchTogether.anyoneCanControl' => 'Всеки може да управлява възпроизвеждането',
+			'watchTogether.roomLocked' => 'Стаята е заключена',
+			'watchTogether.nowPlaying' => 'Сега се възпроизвежда',
+			'watchTogether.nothingPlaying' => 'Нищо не се възпроизвежда',
+			'watchTogether.nothingPlayingHost' => 'Пуснете нещо от която и да е библиотека, за да го споделите със стаята.',
+			'watchTogether.nothingPlayingGuest' => 'Когато организаторът пусне нещо, то ще се отвори тук.',
+			'watchTogether.notShareable' => 'Това видео няма съответствие в каталога, затова могат да го пуснат само хора с достъп до същия сървър.',
+			'watchTogether.searching' => 'Търсене на видеото в библиотеките ви...',
+			'watchTogether.yourCopy' => 'Вашето копие',
+			'watchTogether.sharingYourCopy' => 'Споделяте своето копие',
+			'watchTogether.playingOtherLength' => ({required Object difference}) => 'Пуска се вашето копие: ${difference}',
+			'watchTogether.mismatchTitle' => 'Вашето копие е с различна дължина',
+			'watchTogether.mismatchDescription' => ({required Object difference}) => 'Най-близкото ви копие е ${difference} от видеото на стаята. Може да е друга версия или монтаж.',
+			'watchTogether.playAnyway' => 'Пусни въпреки това',
+			'watchTogether.chooseAnotherCopy' => 'Избери друго копие',
+			'watchTogether.dontPlay' => 'Не пускай',
+			'watchTogether.unavailableTitle' => 'Нямате това видео',
+			'watchTogether.unavailableDescription' => 'Plezy не можа да го намери в библиотеките ви. Изберете копие сами или потърсете отново.',
+			'watchTogether.chooseCopy' => 'Избери копие',
+			'watchTogether.searchAgain' => 'Търси отново',
+			'watchTogether.noCandidates' => 'В библиотеките ви не са намерени копия.',
+			'watchTogether.choiceFailed' => 'Това копие не можа да бъде пуснато за стаята',
+			'watchTogether.lengthLonger' => ({required Object duration}) => 'с ${duration} по-дълго',
+			'watchTogether.lengthShorter' => ({required Object duration}) => 'с ${duration} по-късо',
+			'watchTogether.lengthSame' => 'същата дължина',
+			'watchTogether.lengthUnknown' => 'неизвестна дължина',
+			'watchTogether.joinCurrentPlayback' => 'Присъедини се към текущото възпроизвеждане',
+			'watchTogether.joinCurrentPlaybackDescription' => 'Върнете се към това, което организаторът гледа в момента',
+			'watchTogether.stopMedia' => 'Спри видеото за всички',
+			'watchTogether.syncOffset' => 'Отместване на синхронизацията',
+			'watchTogether.syncOffsetDescription' => 'Отместете видеото си, ако избързва или изостава спрямо стаята.',
+			'watchTogether.offsetHint' => ({required Object difference}) => 'Вашето копие е ${difference} от видеото на стаята.',
+			'watchTogether.applyDifference' => ({required Object offset}) => 'Приложи ${offset}',
+			'watchTogether.offsetMinusSecond' => '-1 с',
+			'watchTogether.offsetMinusTenth' => '-100 мс',
+			'watchTogether.offsetPlusTenth' => '+100 мс',
+			'watchTogether.offsetPlusSecond' => '+1 с',
+			'watchTogether.participants' => 'Участници',
+			'watchTogether.participantCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('bg'))(n, one: '${n} участник', other: '${n} участници', ), 
+			'watchTogether.hostBadge' => 'ОРГАНИЗАТОР',
+			'watchTogether.nameYou' => ({required Object name}) => '${name} (Вие)',
+			'watchTogether.playerIdle' => 'Неактивен',
+			'watchTogether.playerLoading' => 'Зареждане',
+			'watchTogether.playerReady' => 'Готов',
+			'watchTogether.playerBuffering' => 'Буфериране',
+			'watchTogether.matchSearching' => 'Търсене',
+			'watchTogether.matchMatched' => 'Има видеото',
+			'watchTogether.matchMismatched' => 'Различна дължина',
+			'watchTogether.matchUnavailable' => 'Няма видеото',
+			'watchTogether.participantOffset' => ({required Object offset}) => 'Отместване ${offset}',
+			'watchTogether.makeHost' => 'Направи организатор',
+			'watchTogether.makeHostQuestion' => 'Предаване на ролята на организатор?',
+			'watchTogether.makeHostConfirm' => ({required Object name}) => '${name} ще управлява възпроизвеждането и ще води сесията за всички.',
+			'watchTogether.transfer' => 'Предай',
+			'watchTogether.removeParticipant' => 'Премахни от стаята',
+			'watchTogether.removeParticipantQuestion' => ({required Object name}) => 'Да се премахне ли ${name}?',
+			'watchTogether.removeParticipantConfirm' => ({required Object name}) => '${name} ще напусне стаята. Може да се присъедини отново с кода, освен ако не заключите стаята.',
+			'watchTogether.remove' => 'Премахни',
+			'watchTogether.roomSettings' => 'Настройки на стаята',
+			'watchTogether.letEveryoneControl' => 'Разреши на всички да управляват възпроизвеждането',
+			'watchTogether.lockRoom' => 'Заключи стаята',
+			'watchTogether.lockRoomDescription' => 'Никой нов не може да се присъедини',
+			'watchTogether.leaveRoom' => 'Напусни стаята',
+			'watchTogether.leaveRoomQuestion' => 'Да напуснете ли стаята?',
+			'watchTogether.leaveRoomConfirm' => 'Можете да се присъедините отново с кода на стаята.',
+			'watchTogether.leave' => 'Напусни',
+			'watchTogether.endRoom' => 'Закрий стаята',
+			'watchTogether.endRoomQuestion' => 'Да закриете ли стаята?',
+			'watchTogether.endRoomConfirm' => 'Това ще закрие стаята за всички.',
+			'watchTogether.end' => 'Край',
+			'watchTogether.playBlockedTitle' => 'Възпроизвеждането не започна',
+			'watchTogether.playBlockedDescription' => 'Натиснете „Пусни“, за да започнете да гледате заедно със стаята.',
+			'watchTogether.notices.pressedPlay' => ({required Object name}) => '${name} пусна възпроизвеждането',
+			'watchTogether.notices.playbackStarted' => 'Възпроизвеждането започна',
+			'watchTogether.notices.paused' => ({required Object name}) => '${name} постави на пауза',
+			'watchTogether.notices.playbackPaused' => 'Възпроизвеждането е на пауза',
+			'watchTogether.notices.jumpedTo' => ({required Object name, required Object position}) => '${name} превъртя до ${position}',
+			'watchTogether.notices.roomJumpedTo' => ({required Object position}) => 'Превъртяно до ${position}',
+			'watchTogether.notices.changedSpeed' => ({required Object name, required Object speed}) => '${name} промени скоростта на ${speed}',
+			'watchTogether.notices.speedChanged' => ({required Object speed}) => 'Скоростта е зададена на ${speed}',
+			'watchTogether.notices.startedMedia' => ({required Object name, required Object title}) => '${name} пусна ${title}',
+			'watchTogether.notices.mediaStarted' => ({required Object title}) => 'Сега се възпроизвежда: ${title}',
+			'watchTogether.notices.stoppedMedia' => ({required Object name}) => '${name} спря видеото',
+			'watchTogether.notices.mediaStopped' => 'Видеото спря',
+			'watchTogether.notices.waitingFor' => ({required Object name}) => 'Изчакване на ${name}...',
+			'watchTogether.notices.waitingForSomeone' => 'Изчакване някой да навакса...',
+			'watchTogether.notices.finished' => 'Завършено',
+			'watchTogether.notices.hostChangedTo' => ({required Object name}) => '${name} вече е организатор',
+			'watchTogether.notices.youAreNowHost' => 'Вече сте организаторът',
+			'watchTogether.notices.joined' => ({required Object name}) => '${name} се присъедини',
+			'watchTogether.notices.left' => ({required Object name}) => '${name} напусна',
+			'watchTogether.notices.controlRefused' => 'Само организаторът може да управлява възпроизвеждането',
+			'watchTogether.notices.searchFailed' => 'Видеото на стаята не можа да бъде потърсено в някои сървъри',
+			'watchTogether.notices.playBlocked' => 'Натиснете „Пусни“, за да започнете',
+			'watchTogether.notices.shareFailed' => 'Това видео не можа да бъде споделено със стаята',
+			'watchTogether.notices.downloadNotShared' => 'Изтеглянията не се споделят със стаята, докато сървърът им е офлайн',
+			'watchTogether.notices.openFailed' => 'Видеото на стаята не можа да бъде отворено',
+			'watchTogether.ended.ended' => 'Организаторът закри стаята',
+			'watchTogether.ended.kicked' => 'Бяхте премахнати от стаята',
+			'watchTogether.ended.expired' => 'Срокът на стаята изтече',
+			'watchTogether.ended.replaced' => 'Присъединихте се към тази стая от друго устройство',
+			'watchTogether.ended.lost' => 'Връзката със стаята беше загубена',
+			'watchTogether.errors.invalidCode' => 'Това не е код на стая. Кодовете се състоят от 6 букви и цифри, без 0, 1, I, L или O.',
+			'watchTogether.errors.roomNotFound' => 'Няма стая с този код. Може вече да е закрита.',
+			'watchTogether.errors.roomFull' => 'Тази стая е пълна.',
+			'watchTogether.errors.roomLocked' => 'Организаторът е заключил тази стая.',
+			'watchTogether.errors.relayFull' => 'Услугата „Гледане заедно“ в момента е претоварена. Опитайте отново по-късно.',
+			'watchTogether.errors.unreachable' => 'Релейният сървър за „Гледане заедно“ не е достъпен. Проверете връзката си.',
+			'watchTogether.errors.rateLimited' => 'Твърде много опити. Изчакайте малко и опитайте отново.',
+			'watchTogether.errors.clientBlocked' => 'Тази версия на Plezy не може да използва релейния сървър. Актуализирайте приложението.',
+			'watchTogether.errors.forbidden' => 'Само организаторът може да направи това.',
+			'watchTogether.errors.notInRoom' => 'Не сте в стая.',
+			'watchTogether.errors.alreadyInRoom' => 'Вече сте в стая.',
+			'watchTogether.errors.resumeFailed' => 'Повторното присъединяване към стаята е неуспешно.',
+			'watchTogether.errors.unsupported' => 'Релейният сървър не поддържа това.',
+			'watchTogether.errors.generic' => 'Нещо се обърка. Опитайте отново.',
+			'watchTogether.untitledEpisode' => ({required Object number}) => 'Епизод ${number}',
 			'downloads.title' => 'Изтегляния',
 			'downloads.manage' => 'Управление',
 			'downloads.tvShows' => 'ТВ сериали',
@@ -4083,10 +5184,14 @@ extension on TranslationsBg {
 			'downloads.downloadQueued' => 'Изтеглянето е добавено в опашката',
 			'downloads.downloadResumed' => 'Изтеглянето е възобновено',
 			'downloads.serverErrorBitrate' => 'Грешка на сървъра: файлът може да надвишава лимита за отдалечен битрейт',
-			'downloads.storageFull' => 'Изтеглянията бяха спрени, защото паметта на устройството е пълна. Освободете място и опитайте отново.',
+			'downloads.storageFull' => 'Изтеглянията бяха спрени, за да се запази свободното място. Освободете място или изберете друго място за изтегляне и опитайте отново.',
+			'downloads.storageUnavailable' => 'Изтеглянията бяха спрени, защото наличното място не можа да бъде проверено. Проверете местоположението за изтегляне и опитайте отново.',
 			'downloads.episodesQueued' => ({required Object count}) => '${count} епизода са добавени в опашката за изтегляне',
 			'downloads.downloadDeleted' => 'Изтеглянето е изтрито',
 			'downloads.deleteConfirm' => ({required Object title}) => 'Да се изтрие ли "${title}" от това устройство?',
+			'downloads.deleteCollectionDownloads' => 'Изтрий изтеглянията',
+			'downloads.deleteCollectionDownloadsConfirm' => ({required Object title}) => 'Да се изтрият ли всички изтегляния от „${title}“ от това устройство?',
+			'downloads.collectionDownloadsDeleted' => 'Изтеглянията са изтрити',
 			'downloads.cancelledDownloadTitle' => 'Отменено изтегляне',
 			'downloads.cancelledDownloadMessage' => 'Това изтегляне беше отменено. Какво искате да направите?',
 			'downloads.allEpisodesAlreadyDownloaded' => 'Всички епизоди вече са изтеглени',
@@ -4104,6 +5209,8 @@ extension on TranslationsBg {
 			'downloads.noDownloadsTree' => 'Няма изтегляния',
 			'downloads.pauseAll' => 'Пауза на всички',
 			'downloads.resumeAll' => 'Продължи всички',
+			'downloads.retryAll' => 'Опитай всички отново',
+			'downloads.retryFailed' => 'Опитай отново неуспешните изтегляния',
 			'downloads.deleteAll' => 'Изтрий всички',
 			'downloads.selectVersion' => 'Избери версия',
 			'downloads.allEpisodes' => 'Всички епизоди',
@@ -4140,6 +5247,7 @@ extension on TranslationsBg {
 			'downloads.syncRuleAvailable' => 'Налично',
 			'downloads.syncRuleOffline' => 'Офлайн',
 			'downloads.syncRuleSignInRequired' => 'Изисква се вход',
+			'downloads.syncRuleAccessDenied' => 'Достъпът е отказан',
 			'downloads.syncRuleNotAvailableForProfile' => 'Не е налично за текущия профил',
 			'downloads.syncRuleUnknownServer' => 'Неизвестен сървър',
 			'downloads.syncRuleListCreated' => 'Правилото за синхронизация е създадено',
@@ -4169,13 +5277,23 @@ extension on TranslationsBg {
 			'downloads.backgroundWarning.statusUnknown' => 'Все още не е проверено',
 			'downloads.backgroundWarning.settingsUnavailable' => 'Системните настройки не можаха да се отворят на това устройство',
 			'downloads.backgroundWarning.linkUnavailable' => 'dontkillmyapp.com не можа да се отвори на това устройство',
+			'downloads.options' => 'Опции за изтеглянията',
+			'downloads.groupings.library' => 'Библиотека',
+			'downloads.groupings.collections' => 'Колекции',
+			'downloads.unknownLibrary' => 'Неизвестна библиотека',
 			'downloads.unknownShow' => 'Неизвестен сериал',
 			'downloads.unknownSeason' => 'Неизвестен сезон',
 			'downloads.unknownAlbum' => 'Неизвестен албум',
 			'downloads.completedOfTotal' => ({required Object completed, required Object total}) => 'Завършени: ${completed}/${total}',
 			'downloads.errorFileNotFound' => 'Файлът не е намерен (404)',
+			'downloads.errorDownloadNotAllowed' => 'Сървърът не разрешава изтеглянето (403)',
 			'downloads.errorDownloadFailed' => 'Изтеглянето е неуспешно',
-			'downloads.errorPostProcessing' => ({required Object error}) => 'Последващата обработка е неуспешна: ${error}',
+			'downloads.errorDownloadFailedWithReason' => ({required Object reason}) => 'Изтеглянето е неуспешно: ${reason}',
+			'downloads.errorHttpStatus' => ({required Object status}) => 'Изтеглянето е неуспешно (HTTP ${status})',
+			'downloads.errorPostProcessing' => ({required Object reason}) => 'Последващата обработка е неуспешна: ${reason}',
+			'downloads.reasonFileNotSaved' => 'файлът не можа да бъде запазен на това устройство',
+			'downloads.reasonCannotResume' => 'частичното изтегляне не можа да бъде продължено',
+			'downloads.reasonDeviceStorageFull' => 'на това устройство няма свободно място',
 			'downloads.notificationDownloading' => 'Изтегляне...',
 			'downloads.notificationComplete' => 'Изтеглянето завърши',
 			'downloads.notificationPaused' => 'Изтеглянето е на пауза',
@@ -4208,6 +5326,7 @@ extension on TranslationsBg {
 			'companionRemote.session.startServer' => 'Стартирай сървър',
 			'companionRemote.session.stopServer' => 'Спри сървър',
 			'companionRemote.session.minimize' => 'Минимизирай',
+			'companionRemote.session.manualAddressHint' => 'Ръчен адрес за връзка:',
 			'companionRemote.pairing.discoveryDescription' => 'Plezy устройства със същия Plex акаунт се показват тук',
 			'companionRemote.pairing.hostAddressHint' => '192.168.1.100:48632',
 			'companionRemote.pairing.connecting' => 'Свързване...',
@@ -4250,8 +5369,6 @@ extension on TranslationsBg {
 			'companionRemote.remote.subtitles' => 'Субтитри',
 			'companionRemote.remote.audio' => 'Аудио',
 			'companionRemote.remote.searchHint' => 'Търсене на настолен компютър...',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.errors.noNetworkInterface' => 'Не е намерен мрежов интерфейс',
 			'companionRemote.errors.authenticationFailed' => 'Неуспешно удостоверяване',
 			'companionRemote.errors.serverStartFailed' => ({required Object error}) => 'Неуспешно стартиране на сървъра за дистанционно управление: ${error}',
@@ -4284,7 +5401,7 @@ extension on TranslationsBg {
 			'videoSettings.audioOutputSpatial' => 'Пространствено аудио',
 			'videoSettings.audioOutputStereo' => 'Стерео',
 			'videoSettings.audioNormalization' => 'Нормализиране на силата на звука',
-			'videoSettings.audioDownmix' => 'Смесване до стерео',
+			'videoSettings.audioNormalizationDisablesPassthrough' => 'Декодира аудиото до PCM; директното предаване е изключено, докато това е включено',
 			'performanceOverlay.color' => 'Цвят',
 			'performanceOverlay.performance' => 'Производителност',
 			'performanceOverlay.buffer' => 'Буфер',
@@ -4292,10 +5409,18 @@ extension on TranslationsBg {
 			'performanceOverlay.decoder' => 'Декодер',
 			'performanceOverlay.rawDecoder' => 'Суров декодер',
 			'performanceOverlay.tunneling' => 'Тунелиране',
+			'performanceOverlay.passthrough' => 'Директно предаване',
 			'performanceOverlay.aspect' => 'Съотношение',
 			'performanceOverlay.rotation' => 'Завъртане',
 			'performanceOverlay.dvSource' => 'DV източник',
 			'performanceOverlay.dvPath' => 'DV път',
+			'performanceOverlay.dvRouteDecoder' => 'Dolby Vision декодер',
+			'performanceOverlay.dvRouteDecoderP81' => 'Dolby Vision декодер (P7→8.1)',
+			'performanceOverlay.dvRouteBaseLayer' => 'Базов слой',
+			'performanceOverlay.dvRouteBaseLayerHdr10' => 'Базов слой HDR10',
+			'performanceOverlay.dvRouteBaseLayerHlg' => 'Базов слой HLG',
+			'performanceOverlay.dvRouteBaseLayerSdr' => 'Базов слой SDR',
+			'performanceOverlay.dvRouteReshaped' => 'Преоформено с RPU (gpu-next)',
 			'performanceOverlay.p7Conversion' => 'P7 конв.',
 			'performanceOverlay.sampleRate' => 'Честота',
 			'performanceOverlay.pixelFormat' => 'Пикселен формат',
@@ -4327,6 +5452,8 @@ extension on TranslationsBg {
 			'performanceOverlay.decoderMediatekHw' => 'MediaTek HW',
 			'performanceOverlay.decoderExynosHw' => 'Exynos HW',
 			'performanceOverlay.decoderSoftware' => 'Софтуерен',
+			_ => null,
+		} ?? switch (path) {
 			'performanceOverlay.decoderHardware' => 'Хардуерен',
 			'performanceOverlay.tunnelingActive' => 'Активно',
 			'performanceOverlay.dvRpuFailed' => ({required Object converted, required Object failures}) => '${converted} (неуспешни: ${failures})',
@@ -4420,6 +5547,7 @@ extension on TranslationsBg {
 			'metadataEdit.country' => 'Държава',
 			'metadataEdit.collection' => 'Колекция',
 			'metadataEdit.label' => 'Етикет',
+			'metadataEdit.quickTag' => 'Бърз таг...',
 			'matchScreen.match' => 'Съпостави...',
 			'matchScreen.fixMatch' => 'Поправи съвпадение...',
 			'matchScreen.unmatch' => 'Премахни съвпадение',
@@ -4466,6 +5594,10 @@ extension on TranslationsBg {
 			'seerr.qualityProfile' => 'Профил за качество',
 			'seerr.rootFolder' => 'Основна папка',
 			'seerr.languageProfile' => 'Езиков профил',
+			'seerr.tags' => 'Етикети',
+			'seerr.noTags' => 'Няма етикети',
+			'seerr.defaultOption' => ({required Object name}) => '${name} (по подразбиране)',
+			'seerr.animeNote' => 'Този сериал е аниме.',
 			'seerr.requestSubmitted' => 'Заявката е изпратена',
 			'seerr.requestFailed' => ({required Object error}) => 'Заявката се провали: ${error}',
 			'seerr.requestsLoadFailed' => 'Неуспешно зареждане на опциите за заявка',
@@ -4474,8 +5606,12 @@ extension on TranslationsBg {
 			'seerr.statusPartiallyAvailable' => 'Частично налично',
 			'seerr.statusRequested' => 'Заявено',
 			'seerr.statusProcessing' => 'Обработва се',
+			'seerr.statusBlocklisted' => 'В списъка с блокирани',
 			'seerr.couldNotReach' => ({required Object url, required Object error}) => 'Неуспешна връзка с ${url}: ${error}',
 			'seerr.noInstanceAtUrl' => ({required Object url, required Object status}) => 'На ${url} няма инстанция на Seerr (HTTP ${status})',
+			'seerr.behindAuthProxy' => 'Вместо Seerr отговори удостоверяващ обратен прокси (SSO или HTTP удостоверяване). Plezy не може да влезе през него: настройте пътя /api/v1 на Seerr да заобикаля проксито за това приложение или използвайте адрес, който достига Seerr директно.',
+			'seerr.invalidUrl' => 'Въведете адрес на сървър като https://seerr.example.com',
+			'seerr.quickConnectUnsupported' => 'Тази Seerr инстанция не поддържа Quick Connect. Изисква се Seerr 3.4 или по-нова версия.',
 			'seerr.notInitialized' => 'Тази инстанция на Seerr не е завършила първоначалната настройка',
 			'seerr.noPlexTokenForReauth' => 'Няма наличен Plex токен за повторен вход',
 			'seerr.noStoredCredentials' => 'Няма запазени данни за повторен вход',
@@ -4484,8 +5620,11 @@ extension on TranslationsBg {
 			'seerr.freshCookieRejected' => 'Seerr отхвърли новата бисквитка за сесията',
 			'seerr.noUserInformation' => 'Seerr не върна информация за потребителя',
 			'seerr.sessionRejectedAfterReauth' => 'Сесията беше отхвърлена след повторния вход',
+			'seerr.permissionDenied' => 'Seerr отказа това действие: акаунтът ви вече няма необходимото разрешение',
+			'seerr.permissionRevoked' => 'Вече нямате разрешение да заявявате това',
 			'services.title' => 'Услуги',
 			'services.hubSubtitle' => 'Синхронизирай прогреса на гледане и заявявай нови заглавия.',
+			'services.integrations' => 'Интеграции',
 			'services.notConnected' => 'Няма връзка',
 			'services.connectedAs' => ({required Object username}) => 'Свързан като @${username}',
 			'services.scrobble' => 'Проследявай прогреса автоматично',
@@ -4498,6 +5637,8 @@ extension on TranslationsBg {
 			'services.names.simkl' => 'Simkl',
 			'services.names.seerr' => 'Seerr',
 			'services.names.mdblist' => 'MDBList',
+			'services.simklReconnect.title' => 'Свържи отново Simkl',
+			'services.simklReconnect.subtitle' => 'Simkl спира поддръжката на метода за вход, който използва тази връзка. Повторното свързване отваря simkl.com, за да одобрите Plezy — Plezy никога не вижда паролата ви. Историята ви на гледане остава в Simkl.',
 			'services.deviceCode.title' => ({required Object service}) => 'Активиране на Plezy в ${service}',
 			'services.deviceCode.instructions' => 'Сканирайте QR кода или посетете адреса по-долу и въведете този код:',
 			'services.deviceCode.openToActivate' => ({required Object service}) => 'Отворете ${service}, за да активирате',
@@ -4551,6 +5692,7 @@ extension on TranslationsBg {
 			'addServer.borrowFromAnotherProfileSubtitle' => 'Използвай връзка от друг профил. PIN-защитените профили изискват PIN.',
 			'addServer.invalidCredentials' => 'Невалидно потребителско име или парола',
 			'addServer.authResponseNotJson' => 'Отговорът при удостоверяване не беше валиден JSON',
+			'addServer.authResponseIncomplete' => 'Отговорът за вход от сървъра беше непълен',
 			'addServer.quickConnectRejected' => 'Quick Connect беше отхвърлен от сървъра',
 			'addServer.quickConnectNotJson' => 'Отговорът на Quick Connect не беше валиден JSON',
 			'addServer.quickConnectMissingFields' => 'В отговора на Quick Connect липсва код или таен ключ',

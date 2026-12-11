@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/database/download_operations.dart';
 import 'package:plezy/database/tvos_database_recovery_store.dart';
+import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/main.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/models/download_models.dart';
@@ -19,6 +20,8 @@ import 'package:plezy/services/prefs_recovery.dart';
 import 'package:plezy/services/settings_service.dart' as settings;
 import 'package:plezy/services/startup_diagnostics.dart';
 import 'package:plezy/theme/mono_theme.dart';
+import 'package:plezy/utils/dialogs.dart';
+import 'package:plezy/utils/layout_constants.dart';
 import 'package:plezy/widgets/startup_failure_view.dart';
 
 import 'test_helpers/download_fixtures.dart';
@@ -81,7 +84,7 @@ void main() {
   });
 
   // The window behind Flutter already holds the launch colour: on Android
-  // `MainActivity` restores the persisted one and the television resource
+  // `PlezyActivity` restores the persisted one and the television resource
   // qualifier pins the default to black. Anything the loading frame paints
   // over it lasts the whole gate, so #1833 saw a near-white #F7F7F8 sheet in
   // place of a black TV splash.
@@ -115,8 +118,8 @@ void main() {
         StartupBootstrap<int>(
           initialize: () => completion.future,
           buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
-          lightTheme: monoTheme(dark: false),
-          darkTheme: monoTheme(dark: true),
+          lightTheme: monoTheme(MonoPalette.light),
+          darkTheme: monoTheme(MonoPalette.dark),
           transparentWhileLoading: true,
         ),
       ),
@@ -137,13 +140,13 @@ void main() {
         StartupBootstrap<int>(
           initialize: () => completion.future,
           buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
-          lightTheme: monoTheme(dark: false),
-          darkTheme: monoTheme(dark: true),
+          lightTheme: monoTheme(MonoPalette.light),
+          darkTheme: monoTheme(MonoPalette.dark),
         ),
       ),
     );
 
-    expect(await windowPixel(tester), monoTheme(dark: false).scaffoldBackgroundColor.toARGB32());
+    expect(await windowPixel(tester), monoTheme(MonoPalette.light).scaffoldBackgroundColor.toARGB32());
 
     completion.complete(1);
     await tester.pump();
@@ -155,8 +158,8 @@ void main() {
         StartupBootstrap<int>(
           initialize: () async => throw StateError('database unavailable'),
           buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
-          lightTheme: monoTheme(dark: false),
-          darkTheme: monoTheme(dark: true),
+          lightTheme: monoTheme(MonoPalette.light),
+          darkTheme: monoTheme(MonoPalette.dark),
           transparentWhileLoading: true,
         ),
       ),
@@ -164,7 +167,7 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(startupBootstrapFailureKey), findsOneWidget);
-    expect(await windowPixel(tester), monoTheme(dark: false).scaffoldBackgroundColor.toARGB32());
+    expect(await windowPixel(tester), monoTheme(MonoPalette.light).scaffoldBackgroundColor.toARGB32());
   });
 
   testWidgets('adopts the persisted theme instead of platform brightness', (tester) async {
@@ -180,17 +183,18 @@ void main() {
       StartupBootstrap<int>(
         initialize: () => completion.future,
         buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
-        lightTheme: monoTheme(dark: false),
-        darkTheme: monoTheme(dark: true),
+        lightTheme: monoTheme(MonoPalette.light),
+        darkTheme: monoTheme(MonoPalette.dark),
         resolveTheme: () => resolved.future,
       ),
     );
 
-    expect(bootstrapTheme(tester).scaffoldBackgroundColor, monoTheme(dark: false).scaffoldBackgroundColor);
+    expect(bootstrapTheme(tester).scaffoldBackgroundColor, monoTheme(MonoPalette.light).scaffoldBackgroundColor);
 
     resolved.complete((
-      themeMode: ThemeProvider.materialThemeModeFor(settings.ThemeMode.oled),
-      darkTheme: ThemeProvider.darkThemeFor(settings.ThemeMode.oled),
+      themeMode: ThemeProvider.materialThemeModeFor(MonoPalette.oled),
+      lightTheme: ThemeProvider.lightThemeFor(MonoPalette.oled),
+      darkTheme: ThemeProvider.darkThemeFor(MonoPalette.oled),
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -201,6 +205,44 @@ void main() {
     completion.complete(1);
     await tester.pump();
   });
+
+  for (final (mode, platformBrightness) in [
+    (settings.ThemeMode.ember, Brightness.light),
+    (settings.ThemeMode.paper, Brightness.dark),
+  ]) {
+    testWidgets('adopts the persisted ${mode.name} preset whatever the platform brightness', (tester) async {
+      tester.platformDispatcher.platformBrightnessTestValue = platformBrightness;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+
+      final resolved = Completer<StartupThemeResolution>();
+      final completion = Completer<int>();
+
+      await tester.pumpWidget(
+        StartupBootstrap<int>(
+          initialize: () => completion.future,
+          buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
+          lightTheme: monoTheme(MonoPalette.light),
+          darkTheme: monoTheme(MonoPalette.dark),
+          resolveTheme: () => resolved.future,
+        ),
+      );
+
+      final palette = ThemeProvider.paletteFor(mode)!;
+      resolved.complete((
+        themeMode: ThemeProvider.materialThemeModeFor(palette),
+        lightTheme: ThemeProvider.lightThemeFor(palette),
+        darkTheme: ThemeProvider.darkThemeFor(palette),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(bootstrapTheme(tester).brightness, palette.brightness);
+      expect(bootstrapTheme(tester).scaffoldBackgroundColor, palette.bg);
+
+      completion.complete(1);
+      await tester.pump();
+    });
+  }
 
   testWidgets('a theme preference that cannot be read does not block the gate', (tester) async {
     final completion = Completer<int>();
@@ -253,6 +295,33 @@ void main() {
     // The phase and concrete type are what turn "Error" into a report.
     expect(find.textContaining('database'), findsOneWidget);
     expect(find.textContaining('FormatException'), findsOneWidget);
+  });
+
+  testWidgets('the failure screen lays out text in the app language', (tester) async {
+    // Every Text inherits the app's Localizations locale, which selects CJK
+    // glyph forms; Flutter's en-US default drew Chinese with Japanese glyphs on
+    // Windows (#2752).
+    await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.zhHant));
+    addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+
+    await tester.pumpWidget(
+      StartupBootstrap<int>(
+        initialize: () async => throw StateError('database unavailable'),
+        buildApp: (_, value) => Text('ready $value'),
+      ),
+    );
+    await tester.pump();
+
+    final failureText = find.descendant(of: find.byKey(startupBootstrapFailureKey), matching: find.byType(RichText));
+    expect(
+      tester.renderObject<RenderParagraph>(failureText.first).locale,
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant', countryCode: 'TW'),
+    );
+    final context = tester.element(find.byKey(startupBootstrapRetryKey));
+    expect(
+      MaterialLocalizations.of(context).cancelButtonLabel,
+      isNot(const DefaultMaterialLocalizations().cancelButtonLabel),
+    );
   });
 
   testWidgets('expands the full detail block on request', (tester) async {
@@ -396,6 +465,70 @@ void main() {
     // that a stuck user can still get the diagnostic out.
     expect(find.byKey(startupFailureCopyKey), findsOneWidget);
     expect(find.byKey(startupFailureUploadKey), findsOneWidget);
+  });
+
+  testWidgets('repair receives a context below the bootstrap MaterialApp that can show its dialogs', (tester) async {
+    // Regression: _repair used to pass the gate State's own context, which
+    // sits above the bootstrap MaterialApp — no Navigator, no
+    // MaterialLocalizations — so the consent dialog threw and the Repair
+    // button on the startup-failure screen could never work.
+    await tester.pumpWidget(
+      StartupBootstrap<int>(
+        initialize: () async => throw CorruptPreferenceStoreException(const FormatException('bad'), StackTrace.current),
+        buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
+        repair: (context, _, _) async {
+          final confirmed = await showConfirmDialog(
+            context,
+            title: t.startup.repairTitle,
+            message: 'the cost',
+            confirmText: t.startup.repairConfirm,
+          );
+          return confirmed ? StartupRepairResult.retry : StartupRepairResult.none;
+        },
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(startupFailureRepairKey));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text(t.startup.repairTitle), findsOneWidget);
+
+    // The dialog is live, not just painted: cancelling resolves the repair
+    // and hands the failure screen back.
+    await tester.tap(find.text(t.common.cancel));
+    await tester.pumpAndSettle();
+
+    expect(find.text(t.startup.repairTitle), findsNothing);
+    expect(find.byKey(startupBootstrapFailureKey), findsOneWidget);
+  });
+
+  testWidgets('a repair that throws reports the failure via the bootstrap snackbar without throwing', (tester) async {
+    // Regression: the catch used the same above-MaterialApp context for
+    // showErrorSnackBar, so reporting the repair failure threw a second
+    // exception (no ScaffoldMessenger). The gate's own MaterialApp must carry
+    // the snackbar — rootScaffoldMessengerKey is not mounted during bootstrap.
+    await tester.pumpWidget(
+      StartupBootstrap<int>(
+        initialize: () async => throw CorruptPreferenceStoreException(const FormatException('bad'), StackTrace.current),
+        buildApp: (_, value) => MaterialApp(home: Text('ready $value')),
+        repair: (_, _, _) async => throw StateError('repair blew up'),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(startupFailureRepairKey));
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text(t.startup.repairFailed), findsOneWidget);
+    expect(find.byKey(startupBootstrapFailureKey), findsOneWidget);
+
+    // Let the snackbar's dismiss timer elapse so the test ends clean.
+    await tester.pump(AppDurations.snackBarLong);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('persists the failure so it can be reported once the reporter is up', (tester) async {
