@@ -447,7 +447,9 @@ jobs:
         include:
           - arch: x64
             runner: windows-latest
-            flutter_setup: action
+            # TeeJS fork: subosito/flutter-action needs unzip, which the windows-latest
+            # runner lacks when there is no cached SDK. Use the git setup like arm64.
+            flutter_setup: git
             native_cache_path: build/windows/x64/_deps
           - arch: arm64
             runner: windows-11-arm
