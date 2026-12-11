@@ -452,7 +452,7 @@ class Translations$watchlist$en {
 	String get removed => 'Removed from Plex Watchlist';
 
 	/// en: 'Couldn't update Plex watchlist'
-	String get actionFailed => 'Couldn't update Plex watchlist';
+	String get actionFailed => 'Couldn\'t update Plex watchlist';
 }
 
 // Path: supporter
@@ -8302,7 +8302,7 @@ extension on Translations {
 			'watchlist.remove' => 'Remove from Plex Watchlist',
 			'watchlist.added' => 'Added to Plex Watchlist',
 			'watchlist.removed' => 'Removed from Plex Watchlist',
-			'watchlist.actionFailed' => 'Couldn't update Plex watchlist',
+			'watchlist.actionFailed' => 'Couldn\'t update Plex watchlist',
 			'supporter.title' => 'Theme & Icon Pack',
 			'supporter.intro' => 'An optional one-time purchase that adds cosmetic extras:',
 			'supporter.presetThemes' => 'Preset themes',
